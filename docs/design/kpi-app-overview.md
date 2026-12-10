@@ -72,8 +72,8 @@ disimpan di aplikasi karena TaskMgr tidak menyimpannya.
 - Daftar resmi produk/sistem dan client, supaya tidak ada ejaan ganda.
 - Taksonomi untuk semua form: jenis catatan (training, dokumentasi, sharing knowledge, code review, process
   improvement), status POA, jenis tiket (bug, support, task). Ini data, bukan rumus.
-- **Produk yang disinkronkan dipilih Lead.** TaskMgr memuat semua produk organisasi; hanya produk yang dipegang
-  tim app yang ditarik task-nya.
+- **Produk yang disinkronkan dipilih Lead lewat halaman Produk.** TaskMgr memuat semua produk organisasi;
+  hanya produk dicentang yang task-nya ditarik, dan pilihannya bisa diubah kapan saja.
 
 ### 5.2 Parameter KPI: sengaja tidak dibangun
 Tidak ada master indikator/target/bobot/rumus. KPI berganti tiap tahun — bahkan antar kuartal — jadi
