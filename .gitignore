@@ -1,9 +1,25 @@
 *.log
 .DS_Store
+Thumbs.db
+
+# Environment — never commit real values, keep the template
 .env
-.env.backup
-.env.production
+.env.*
+!.env.example
+
+# Dependency + build output (any depth)
+node_modules/
+target/
+dist/
+*.tsbuildinfo
+/public/build
+/public/hot
+/bootstrap/ssr
+
+# Cargo/tooling local overrides
 /.cargo/config.local.toml
+
+# Editor/agent scratch
 /.codex
 /.cursor/
 /.idea
@@ -11,10 +27,8 @@
 /.vite
 /.vscode
 /.zed
-/bootstrap/ssr
-/node_modules
-/public/build
-/public/hot
+
+# App runtime state
 /storage/framework/sessions/
-/target
-Thumbs.db
+/storage/framework/cache/
+/storage/framework/views/
