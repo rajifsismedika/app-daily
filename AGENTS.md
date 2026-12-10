@@ -19,6 +19,8 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 ## Product Docs
 
 - `docs/design/kpi-app-overview.md` — overview aplikasi KPI Tim Developer (tujuan, fitur per fase, peta layar, keputusan terbuka). Baca ini sebelum menyentuh domain KPI.
+- `docs/design/kpi-app-execution-plan.md` — rencana eksekusi Day-1: prasyarat, peta modul, skema data, aturan wajib, urutan slice + kriteria penerimaan, pembagian kerja.
+- `docs/progress.md` — entrypoint status untuk melanjutkan tanpa riwayat chat: fase, slice, blocker, perintah verifikasi + hasil terakhir, catatan lingkungan & kuirk.
 
 ## Commands
 

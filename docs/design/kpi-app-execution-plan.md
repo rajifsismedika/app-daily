@@ -57,7 +57,8 @@ login TaskMgr berhasil, dipakai hanya saat TaskMgr tidak merespons. Tanpa masa b
 produk TaskMgr; `is_synced` diatur Lead lewat halaman Produk dan boleh diubah kapan saja.
 
 **tasks_cache** — `id`, `taskmgr_task_id` (unik), `product_code`, `module_code`, `title`, `type_code`,
-`severity_code`, `status`, `assignee_username`, `dev_done_at`, `qc_done_at`, `synced_at`.
+`severity_code`, `status`, `pre_assigned_user_id`, `taken_by_user_id`, `dev_done_at`, `qc_done_at`,
+`synced_at`.
 
 **plan_items** — `id`, `week` (tanggal Senin, date), `employee_id`, `product_code`, `taskmgr_task_id`
 (nullable), `title`, `exec_date` (nullable), `priority` (high/medium/low), `is_adhoc`, `carry_over`,
