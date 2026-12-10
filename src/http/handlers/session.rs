@@ -1,0 +1,103 @@
+use laravel::auth::Auth;
+use laravel::config::Section;
+use laravel::hash::Password;
+use laravel::inertia::{self, Inertia, Page};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::validation::Valid;
+
+use crate::actions::taskmgr::{self, Outcome};
+use crate::config::services::TaskMgr;
+use crate::models::User;
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct Login {
+    #[validate(required, max_length(100))]
+    pub username: String,
+    #[validate(required)]
+    pub password: Password,
+}
+
+#[laravel::auth::page(login)]
+pub async fn show() -> Page {
+    inertia::render("Auth/Login", ())
+}
+
+pub async fn login(
+    auth: Auth<User>,
+    taskmgr: Section<TaskMgr>,
+    session: Session,
+    form: Valid<Login>,
+) -> laravel::Result<Redirect> {
+    let username = form.username.trim().to_string();
+
+    match taskmgr::authenticate(&taskmgr.base_url, &username, form.password.as_str()).await {
+        Outcome::Authenticated(remote) => {
+            let user = find_or_create_user(&username, &remote.user.id).await?;
+            taskmgr::store_fallback(user.id, form.password.as_str()).await?;
+
+            session.put("taskmgr_token", remote.access_token);
+            session.put("limited_mode", false);
+            auth.login(&user).await?;
+
+            Ok(Redirect::to("/"))
+        }
+
+        Outcome::Rejected => Ok(rejected("Username atau password TaskMgr tidak cocok.")),
+
+        Outcome::Unreachable => {
+            let stored = match User::first_where(User::taskmgr_username.eq(&username)).await? {
+                Some(user) => taskmgr::fallback::verify(&user, form.password.as_str())
+                    .await?
+                    .then_some(user),
+                None => None,
+            };
+
+            match stored {
+                Some(user) => {
+                    session.put("limited_mode", true);
+                    auth.login(&user).await?;
+
+                    Ok(Redirect::to("/"))
+                }
+                None => Ok(rejected(
+                    "TaskMgr tidak bisa dihubungi dan tidak ada kredensial tersimpan yang cocok.",
+                )),
+            }
+        }
+    }
+}
+
+pub async fn logout(auth: Auth<User>, inertia: Inertia, session: Session) -> laravel::Result<Redirect> {
+    session.forget("taskmgr_token");
+    session.forget("limited_mode");
+    auth.logout().await?;
+    inertia.clear_history();
+
+    Ok(Redirect::to("/login"))
+}
+
+fn rejected(message: &str) -> Redirect {
+    Redirect::to("/login").with("error", message)
+}
+
+async fn find_or_create_user(username: &str, taskmgr_user_id: &str) -> laravel::Result<User> {
+    if let Some(mut user) = User::first_where(User::taskmgr_username.eq(username)).await? {
+        update!(user {
+            taskmgr_user_id: Some(taskmgr_user_id.to_string()),
+        })
+        .await?;
+
+        return Ok(user);
+    }
+
+    create!(User {
+        name: username.to_string(),
+        email: format!("{username}@taskmgr.local"),
+        password: laravel::str::random(40),
+        taskmgr_username: Some(username.to_string()),
+        taskmgr_user_id: Some(taskmgr_user_id.to_string()),
+    })
+    .await
+}

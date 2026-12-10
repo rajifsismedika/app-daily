@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, civil::Date};
 
 #[model]
 #[derive(Authenticatable)]
@@ -14,6 +14,12 @@ pub struct User {
     pub password: PasswordHash,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    pub taskmgr_username: Option<String>,
+    pub taskmgr_user_id: Option<String>,
+    #[default]
+    pub level: String,
+    pub joined_at: Option<Date>,
+    pub left_at: Option<Date>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -33,5 +39,14 @@ impl UserFactory {
 
     pub fn unverified(self) -> Self {
         self.state(|user, _| user.email_verified_at(None::<Timestamp>))
+    }
+
+    pub fn taskmgr(self, username: &str) -> Self {
+        let username = username.to_string();
+
+        self.state(move |user, _| {
+            user.taskmgr_username(Some(username.clone()))
+                .email(format!("{username}@taskmgr.local"))
+        })
     }
 }
