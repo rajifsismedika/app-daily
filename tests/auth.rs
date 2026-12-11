@@ -63,11 +63,7 @@ async fn wrong_credentials_keep_the_guest_out(app: Application) {
 
 #[laravel::test]
 async fn taskmgr_outage_falls_back_to_the_stored_password(app: Application) {
-    let user = User::factory()
-        .taskmgr("rajif")
-        .create()
-        .await
-        .expect("user created");
+    let user = User::factory().taskmgr("rajif").create().await.expect("user created");
 
     app::actions::taskmgr::store_fallback(user.id, "secret")
         .await
@@ -83,12 +79,31 @@ async fn taskmgr_outage_falls_back_to_the_stored_password(app: Application) {
 }
 
 #[laravel::test]
-async fn the_fallback_rejects_a_wrong_password(app: Application) {
-    let user = User::factory()
-        .taskmgr("rajif")
+async fn a_member_who_left_the_team_cannot_log_in(app: Application) {
+    let mut user = User::factory()
+        .taskmgr("former.dev")
         .create()
         .await
         .expect("user created");
+
+    laravel::model::update!(user {
+        left_at: Some("2020-01-01".parse::<laravel::time::civil::Date>().expect("date")),
+    })
+    .await
+    .expect("user updated");
+
+    let _http = client::fake().with("*/api/v1/auth/login", taskmgr_login_response());
+
+    app.post("/login")
+        .from("/login")
+        .form([("username", "former.dev"), ("password", "secret")])
+        .await
+        .assert_redirect_to("/login");
+}
+
+#[laravel::test]
+async fn the_fallback_rejects_a_wrong_password(app: Application) {
+    let user = User::factory().taskmgr("rajif").create().await.expect("user created");
 
     app::actions::taskmgr::store_fallback(user.id, "secret")
         .await

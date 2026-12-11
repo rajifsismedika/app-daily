@@ -1,8 +1,9 @@
 # Aplikasi KPI Tim Developer — Overview Plan & Fitur
 
-Status: draft, belum ada detail teknis dan belum ada kode. Pemilik: Rajif. Revisi 11 Des 2026.
+Status: mengikat sebagai overview; implementasi sudah berjalan (lihat `docs/progress.md` — S0/S1 selesai, S2
+dikerjakan). Pemilik: Rajif. Revisi 11 Des 2026.
 Isi: apa yang dibangun, untuk siapa, dan fase rilisnya. Skema data, endpoint, urutan slice, dan estimasi
-masuk dokumen rencana eksekusi terpisah.
+masuk dokumen rencana eksekusi; batas sistem dan kepemilikan data masuk `integration-architecture.md`.
 
 ---
 
@@ -35,8 +36,8 @@ sulam. Arah: **bangun ulang dari nol sebagai satu aplikasi terpadu.**
 | --- | --- | --- |
 | Backend | Laravel for Rust (`laravel-rust` 0.3, Axum) | Satu aplikasi, bukan kumpulan service |
 | Database | PostgreSQL | Skema forward-only via migration |
-| Frontend | Inertia v3 + React + TypeScript + Tailwind v4 | Halaman server-rendered props |
-| Antrean & jadwal | Queue database/Redis + scheduler | Pengiriman worklog, sinkronisasi task, ringkasan, notifikasi |
+| Frontend | Inertia v3 + Vue 3 + TypeScript + Tailwind v4 | Halaman server-rendered props (single-file components) |
+| Antrean & jadwal | Queue database/Redis + scheduler | Pengiriman worklog, sinkronisasi task, ringkasan, notifikasi. Queue sudah aktif (`QUEUE_CONNECTION=database`); scheduler belum didaftarkan di `src/app.rs` |
 | Berkas bukti | Storage lokal aplikasi | Sertifikat, materi, lampiran |
 | TaskMgr — task & master data | REST API `/api/v1` (JWT) | Produk, modul, client, task, ubah status; create task membalas ID |
 | TaskMgr — worklog | Form web `/tasks/:id/worklogs` (cookie sesi + CSRF) | Tidak ada API resmi; balasan HTML tanpa ID |
@@ -55,15 +56,36 @@ Prinsip:
 5. **Setiap angka bisa ditelusuri** ke barisnya: item plan mana, entri worklog mana, catatan mana, diverifikasi
    siapa.
 
+### 3.1 Posisi & batas integrasi
+
+Dirinci dan mengikat di [`integration-architecture.md`](integration-architecture.md). Ringkasnya:
+
+- TaskMgr tetap **sistem pencatat task** (identitas task, status, akun). Aplikasi ini **workspace harian +
+  lapisan data KPI**, bukan task manager kedua. Tidak ada task yang hanya hidup di sini.
+- Layar tidak memanggil TaskMgr saat request; semua baca dari salinan lokal (read model). Semua tulis ke
+  sistem lain lewat antrean keluar. Aplikasi lain mengintegrasikan diri lewat API berversi + webhook, tidak
+  pernah lewat database.
+- Rujukan ke sistem lain disimpan di satu tabel `external_refs`; kolom `<sistem>_task_id` tidak ditambah lagi.
+- Nama produk/modul/karyawan disimpan sebagai kode, diresolusi dari salinan; yang boleh berupa teks bebas
+  hanya isian naratif (judul plan, deskripsi worklog, masalah support, catatan penilaian).
+
 ## 4. Pengguna dan hak akses
 
 | Peran | Siapa | Bisa melakukan |
 | --- | --- | --- |
-| Anggota | Junior / Senior Developer | Plan mingguan sendiri, worklog, catatan training/dokumentasi/sharing/code review + bukti, catat support, lihat ringkasan sendiri |
-| Lead | Rajif | Semua di atas + verifikasi/tolak bukti, penilaian atasan, ubah PIC & status plan, backfill, kunci periode, ekspor |
+| Anggota | Junior / Senior Developer | Plan mingguan sendiri, worklog, catatan training/dokumentasi/sharing/code review + bukti, catat support, lihat ringkasan sendiri, cari task dari produk yang disinkronkan |
+| Lead | Ditunjuk lewat `users:role`, bukan hardcode | Semua di atas + verifikasi/tolak bukti, penilaian atasan, ubah PIC & status plan, backfill, kunci periode, ekspor, halaman Produk, halaman Karyawan |
 
 Tidak ada role Viewer: laporan untuk atasan/HR selalu lewat ekspor akun Lead. Level (Junior/Senior/Lead)
 disimpan di aplikasi karena TaskMgr tidak menyimpannya.
+
+Aturan pelaksanaan role (sudah berjalan, berbasis `spatie-laravel-permission`):
+
+- Anggota adalah peran default saat login pertama; daftar peran ada di `src/actions/roles.rs`.
+- Perubahan peran dan data karyawan hanya boleh dilakukan Lead; backend menolak, bukan hanya menyembunyikan
+  tombol. Data orang lain menghasilkan 404, halaman khusus Lead menghasilkan 403.
+- Peran dibaca dari DB setiap request. Lead pertama ditetapkan dengan `laravel users:role <username> lead`.
+- Lead terakhir tidak bisa menurunkan dirinya sendiri. Setiap perubahan peran dicatat ke log aplikasi.
 
 ## 5. Fitur
 
@@ -112,6 +134,8 @@ Aplikasi tidak menampilkan skor KPI dan tidak menyimpan angka hasil penilaian.
 - Entri disimpan lokal dulu, lalu dikirim ke **TaskMgr** lewat form web `/tasks/:id/worklogs` memakai cookie
   sesi TaskMgr pengguna + token CSRF. **Tidak ada penulisan ke Odoo**; Odoo hanya dibaca Lead di akhir periode.
 - Kalau TaskMgr down, entri masuk antrean keluar dan dikirim saat layanan kembali.
+- Entri di aplikasi adalah **catatan asli**; salinan di TaskMgr adalah proyeksi. Tidak pernah dibaca balik
+  untuk menimpa versi lokal (lihat `integration-architecture.md` §5.4).
 
 Batasan yang mengikuti:
 
@@ -165,6 +189,12 @@ formulir pendek, tiga hasil:
 Nilai tipe/severity/prioritas/status awal **di-hardcode dulu**, disesuaikan saat development melihat perilaku
 API TaskMgr. Kalau TaskMgr down, catatan tertunda dan dikirim saat layanan kembali; kalau issue sudah punya
 tiket, isi nomor tiket dan pembuatan task dilewati.
+
+**Saat TaskMgr tidak merespons**, yang disimpan lokal adalah *niat* (`support_captures` berstatus `queued`
+dengan `correlation_id`), bukan task. Job membuat task begitu layanan hidup, lalu menulis `external_refs` dan
+menautkan item plan. UI menandai "menunggu TaskMgr"; item tidak pernah tampil sebagai task resmi sebelum ID
+TaskMgr ada. Aplikasi tidak pernah membuat nomor task sendiri
+(`integration-architecture.md` §2 butir 1, §5.2).
 
 ### 5.7 Bug & support: klasifikasi dan durasi — F2
 - Klasifikasi bug/support/task dari jenis tiket dan kata kunci.
@@ -311,6 +341,13 @@ Sudah diambil:
 | 9 | Atribut task support di-hardcode dulu, disesuaikan saat development melihat API TaskMgr |
 | 10 | Penyelesaian di akhir dijamin: antrean tidak kedaluwarsa, terkirim otomatis setelah login ulang berhasil |
 | 11 | Ekspor weekly plan dipertahankan formatnya (TSV, judul task tanpa ID); kolom tambahan seperti PIC boleh menyusul, penyesuaian manual diterima |
+| 12 | TaskMgr tetap sistem pencatat task; aplikasi ini workspace harian + lapisan KPI, bukan task manager kedua |
+| 13 | Status task milik TaskMgr; status plan dan status catatan adalah hal berbeda dan tidak ditampilkan sebagai satu kolom |
+| 14 | Tidak ada task maupun nomor task lokal; saat TaskMgr mati yang disimpan adalah niat, task menyusul |
+| 15 | Nama master disimpan sebagai kode dan diresolusi dari salinan; rujukan ke sistem lain lewat `external_refs` |
+| 16 | Aplikasi lain berintegrasi hanya lewat API berversi + webhook, bukan lewat database |
+
+Detail keputusan 12–16 dan batas sistemnya ada di [`integration-architecture.md`](integration-architecture.md).
 
 Batasan teknis:
 

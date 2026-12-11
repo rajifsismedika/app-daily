@@ -1,4 +1,4 @@
-use laravel::auth::{Authenticatable, RememberToken};
+use laravel::auth::{Access, Authenticatable, Authorizable, RememberToken, policy};
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::{Timestamp, civil::Date};
@@ -48,5 +48,27 @@ impl UserFactory {
             user.taskmgr_username(Some(username.clone()))
                 .email(format!("{username}@taskmgr.local"))
         })
+    }
+}
+
+pub struct UserPolicy;
+
+#[policy]
+impl UserPolicy {
+    pub async fn update(user: &User, target: &User) -> Access {
+        if user.id == target.id {
+            // Users cannot change their own role/level/left_at.
+            return Access::deny("Tidak bisa mengubah peran atau level sendiri.");
+        }
+        // Only Lead can manage employees.
+        let can = user
+            .can(spatie_permission::permission_to("employees.manage"), ())
+            .await
+            .unwrap_or(false);
+        if can {
+            Access::allow()
+        } else {
+            Access::deny_as_not_found()
+        }
     }
 }

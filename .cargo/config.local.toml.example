@@ -1,0 +1,20 @@
+# .cargo/config.local.toml — User/machine overrides (gitignored)
+# Copy from config.local.toml.example if present, or create your own.
+# This file is optional and not committed.
+
+# Override linker if mold not available
+# [target.x86_64-apple-darwin]
+# linker = "clang"
+# rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+# Disable sccache if not installed
+# [build]
+# rustc-wrapper = ""
+
+# Limit parallel jobs on low-RAM machines
+# [build]
+# jobs = 4
+
+# Enable verbose output
+# [term]
+# verbose = true

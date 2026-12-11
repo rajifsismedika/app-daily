@@ -1,8 +1,13 @@
 import '../css/app.css';
-import { createInertiaApp, router } from '@inertiajs/react';
+import { createInertiaApp, router } from '@inertiajs/vue3';
+
+import AppLayout from '@/layouts/AppLayout.vue';
+
+const pagesWithoutLayout = new Set(['Auth/Login', 'Error', 'Welcome']);
 
 void createInertiaApp({
     serverHead: true,
+    layout: (name) => (pagesWithoutLayout.has(name) ? null : AppLayout),
     progress: {
         color: '#F53003',
     },

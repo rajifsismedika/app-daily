@@ -14,7 +14,8 @@ Sasaran: jalur harian hidup sebelum 1 Januari 2027. F2/F3 hanya dicantumkan seba
 | PostgreSQL lokal | **jalan** | Container OrbStack `kpi-postgres` (postgres:17-alpine, volume `kpi_pgdata`, port 5432). Migration awal sudah dijalankan |
 | Node + cargo | ada | `npm run dev` menjalankan server, queue, vite sekaligus |
 | Dokumen framework | ada | `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs` → `laravel-rust-0.3.0/docs` |
-| Kredensial TaskMgr | ada | Login per pengguna; tidak disimpan di repo |
+| Kredensial TaskMgr | ada di sisi pengguna | Login per pengguna; tidak disimpan di repo |
+| Env TaskMgr | **belum diisi** | `TASKMGR_BASE_URL` punya default, tetapi `TASKMGR_API_TOKEN` belum ada di `.env`/`.env.example`. Aplikasi tetap boot tanpa variabel ini (nilainya kosong), jadi kegagalannya baru muncul sebagai 401 saat sinkron produk/master — isi dulu sebelum menguji S2 |
 | Daftar produk yang disinkronkan | perlu diputuskan Lead | Hanya produk yang dipegang tim app |
 | Konfigurasi Documenso | ada di `~/www/task-mgr-mgr/.env` | Baru dipakai di F2 |
 
@@ -27,25 +28,41 @@ Ikuti struktur skeleton; satu domain satu modul, tanpa lapisan abstraksi tambaha
 
 | Domain | Model (`src/models/`) | Handler (`src/http/handlers/`) | Lain |
 | --- | --- | --- | --- |
-| Identitas & karyawan | `employee.rs`, `login_fallback.rs` | `session.rs`, `employees.rs` | `src/actions/taskmgr/authenticate.rs` |
-| TaskMgr (klien) | — | — | `src/actions/taskmgr/{client,tasks,worklogs}.rs` |
+| Identitas & karyawan | `employee.rs`, `employee_account.rs`, `login_fallback.rs` | `session.rs`, `employees.rs` | `src/integration/taskmgr/authenticate.rs` |
+| TaskMgr (klien) | — | — | `src/integration/taskmgr/{client,catalog,tasks,worklogs}.rs` + trait `TaskCatalog`/`TaskWriter` |
+| Rujukan eksternal | `external_ref.rs` | — | dipanggil dari action lain (`link`/`ref_of`) |
+| Antrean keluar & webhook | `integration_outbox.rs`, `webhook_subscription.rs` | — | `src/actions/outbox/dispatch.rs` |
+| API konsumen | `api_client.rs` | `src/http/handlers/api/*.rs` | `src/http/middleware/authenticate_api_client.rs`, `docs/api/openapi.yaml` |
 | Perencanaan | `plan_item.rs` | `plan.rs` | `src/actions/plan/carry_over.rs` |
-| Produk terpilih | `product.rs` | `products.rs` | `src/jobs/sync_tasks.rs` |
-| Worklog | `worklog_entry.rs` | `worklog.rs` | `src/jobs/push_worklog.rs` |
-| Support cepat | `support_capture.rs` | `support.rs` | `src/jobs/publish_support.rs` |
+| Produk terpilih | `product.rs` | `products.rs` | `src/actions/sync.rs` (`SyncProductJob`, `SyncAllProductsJob`) |
+| Worklog | `worklog_entry.rs` | `worklog.rs` | `src/actions/worklog/push.rs` (job `PushWorklog`) |
+| Support cepat | `support_capture.rs` | `support.rs` | `src/actions/support/publish.rs` (job `PublishSupport`) |
 | Catatan & bukti | `note.rs`, `evidence.rs` | `notes.rs`, `evidence.rs` | — |
 | Penilaian | `assessment.rs` | `assessments.rs` | — |
 | Periode & ekspor | `period.rs`, `export_run.rs` | `periods.rs`, `exports.rs` | `src/actions/export/{weekly_plan,period}.rs` |
 | Audit | `audit_event.rs` | — | dipanggil dari action lain |
 
-Klien TaskMgr adalah satu modul sendiri (`src/actions/taskmgr/`) karena ia satu-satunya jalur yang bergantung
-pada perilaku pihak luar: REST API untuk task, form web untuk worklog. Kalau TaskMgr berubah, hanya folder ini
-yang tersentuh.
+Klien TaskMgr adalah satu modul sendiri (`src/integration/taskmgr/`) karena ia satu-satunya jalur yang
+bergantung pada perilaku pihak luar: REST API untuk task, form web untuk worklog. Kalau TaskMgr berubah, hanya
+folder ini yang tersentuh. Domain memanggilnya lewat trait `TaskCatalog` (baca) dan `TaskWriter` (tulis),
+dengan satu implementasi; lapisan multi-provider tidak dibangun sebelum ada sistem kedua nyata
+(`integration-architecture.md` §7).
+
+Semua penunjukan ke objek di sistem lain lewat `external_refs`, tidak lewat kolom `<sistem>_id` di tabel
+domain. Batasnya dan tabel pendukung lain dijelaskan di [`integration-architecture.md`](integration-architecture.md).
+
+Job antrean diletakkan di modul action domainnya (contoh nyata: `src/actions/sync.rs`), bukan di folder
+`src/jobs/` terpisah — folder itu hanya dipakai bila satu job dipakai lintas domain.
 
 ## 3. Skema data
 
 Semua nama Inggris, migration forward-only, satu tabel satu migration (`laravel migrate:fresh` boleh selama
 belum deploy).
+
+Catatan keadaan S1: karyawan saat ini masih di tabel `users` yang diperluas (`taskmgr_username`,
+`taskmgr_user_id`, `level`, `joined_at`, `left_at`) ditambah `login_fallbacks`. Pemisahan `employees` +
+`employee_accounts` (lihat `integration-architecture.md` §4) dilakukan saat modul karyawan/penilaian
+dibangun (S7), bukan sebagai migrasi ulang sekarang.
 
 **employees** — `id`, `name`, `level` (junior/senior/lead), `taskmgr_username` (unik), `joined_at`, `left_at`
 (nullable), `timestamps`.
@@ -56,24 +73,27 @@ login TaskMgr berhasil, dipakai hanya saat TaskMgr tidak merespons. Tanpa masa b
 **products** — `id`, `code` (unik), `name`, `is_synced` (bool), `synced_at` (nullable). Baris dibuat dari master
 produk TaskMgr; `is_synced` diatur Lead lewat halaman Produk dan boleh diubah kapan saja.
 
-**tasks_cache** — `id`, `taskmgr_task_id` (unik), `product_code`, `module_code`, `title`, `type_code`,
-`severity_code`, `status`, `pre_assigned_user_id`, `taken_by_user_id`, `dev_done_at`, `qc_done_at`,
+**tasks_cache** — **salinan baca**, hanya job sinkronisasi yang menulis. `id`, `system` ('taskmgr'),
+`external_id` (unik per sistem; gabungan `unique (system, external_id)`), `product_code`, `module_code`, `title`,
+`type_code`, `severity_code`, `status`, `pre_assigned_user_id`, `taken_by_user_id`, `dev_done_at`, `qc_done_at`,
 `synced_at`.
 
-**plan_items** — `id`, `week` (tanggal Senin, date), `employee_id`, `product_code`, `taskmgr_task_id`
-(nullable), `title`, `exec_date` (nullable), `priority` (high/medium/low), `is_adhoc`, `carry_over`,
-`first_planned` (date), `blocker`, `status` (not_started/in_progress/blocked/done/declined),
-`done_date` (nullable), `origin` (planned/adhoc/support/unplanned_done), `created_by_employee_id`,
-`backfilled_at` (nullable), `backfilled_by_employee_id` (nullable), `timestamps`. Unique: (`week`, `employee_id`,
-`taskmgr_task_id`) bila ada task; untuk POA tanpa tiket dipakai `id`.
+**plan_items** — `id`, `week` (tanggal Senin, date), `employee_id`, `product_code`, `title`, `exec_date`
+(nullable), `priority` (high/medium/low), `is_adhoc`, `carry_over`, `first_planned` (date), `blocker`, `status`
+(not_started/in_progress/blocked/done/declined), `done_date` (nullable), `origin`
+(planned/adhoc/support/unplanned_done), `created_by_employee_id`, `backfilled_at` (nullable),
+`backfilled_by_employee_id` (nullable), `timestamps`. Rujukan task tidak disimpan sebagai kolom; dipakai baris
+`external_refs` (`system='taskmgr'`). Unique: (`week`, `employee_id`, `external_ref`) bila ada rujukan task;
+untuk POA tanpa tiket dipakai `id`.
 
-**worklog_entries** — `id`, `employee_id`, `taskmgr_task_id`, `work_date`, `hours` (numeric 4,2),
+**worklog_entries** — `id`, `employee_id`, rujukan task di `external_refs`, `work_date`, `hours` (numeric 4,2),
 `description`, `idempotency_key` (unik), `status` (queued/sending/sent/needs_check/already_exists/cancelled),
 `attempts`, `last_error`, `sent_at`, `resolved_by_employee_id` (nullable), `resolved_at`, `timestamps`.
 
 **support_captures** — `id`, `employee_id`, `product_code`, `module_code`, `problem`, `source`
-(chat_group/pm/qa/client), `hours`, `work_date`, `reported_by`, `existing_task_id` (nullable),
-`created_task_id` (nullable), `plan_item_id` (nullable), `status` (draft/queued/published/failed), `timestamps`.
+(chat_group/pm/qa/client), `hours`, `work_date`, `reported_by`, `correlation_id` (unik; dipakai mencocokkan
+setelah task dibuat), rujukan task lama/baru di `external_refs` (nullable), `plan_item_id` (nullable), `status`
+(draft/queued/published/failed), `timestamps`. Saat `queued`, yang tersimpan adalah niat — belum ada task.
 
 **notes** — `id`, `employee_id`, `kind` (training/documentation/sharing/code_review/process_improvement),
 `title`, `detail`, `occurred_at`, `status` (draft/submitted/verified/rejected), `reviewed_by_employee_id`,
@@ -94,8 +114,29 @@ produk TaskMgr; `is_synced` diatur Lead lewat halaman Produk dan boleh diubah ka
 **audit_events** — `id`, `actor_employee_id`, `action`, `target_type`, `target_id`, `before` (jsonb),
 `after` (jsonb), `created_at`.
 
-**sync_runs** — `id`, `kind` (tasks), `started_at`, `finished_at`, `status`, `records_seen`, `records_changed`,
-`error`.
+**sync_runs** — `id`, `product_code`, `kind` (tasks), `started_at`, `finished_at`, `status`,
+`fetched_count`, `upserted_count`, `error_message`. Satu baris per upaya sinkron; menjadi watermark
+"sinkron terakhir" per produk.
+
+**external_refs** — satu-satunya penghubung entitas aplikasi ke objek di sistem lain. `id`, `entity_type`
+(plan_item/worklog_entry/task_cache/support_capture/note), `entity_id`, `system` (taskmgr/odoo/…),
+`external_id`, `external_url` (nullable), `synced_at`, `meta` (jsonb), `timestamps`.
+Unique: (`system`, `entity_type`, `entity_id`); index: (`system`, `external_id`).
+
+**employee_accounts** — akun karyawan per sistem, supaya aplikasi baru tidak menambah kolom di `users`.
+`id`, `employee_id`, `system`, `external_id`, `username`, `meta` (jsonb), `timestamps`.
+Unique: (`system`, `external_id`).
+
+**api_clients** — konsumen mesin dari API publik. `id`, `name`, `token_hash`, `scopes` (jsonb), `active`,
+`last_used_at`, `timestamps`.
+
+**integration_outbox** — antrean keluar umum (menggantikan pola khusus worklog). `id`, `system`, `event_type`
+(plan.changed/note.verified/worklog.sent/task.created), `entity_type`, `entity_id`, `payload` (jsonb),
+`status` (pending/sending/sent/failed/needs_check), `attempts`, `last_error`, `next_attempt_at`, `sent_at`,
+`timestamps`.
+
+**webhook_subscriptions** — konsumen yang ingin diberi tahu. `id`, `consumer`, `url`, `secret`, `events`
+(jsonb), `active`, `timestamps`.
 
 ## 4. Aturan yang tidak boleh dilanggar implementasi
 
@@ -118,11 +159,20 @@ produk TaskMgr; `is_synced` diatur Lead lewat halaman Produk dan boleh diubah ka
 8. **Periode terkunci menolak tulisan**; koreksi hanya lewat revisi bernomor yang tercatat di `audit_events`.
 9. **Tidak ada skor** yang dihitung atau disimpan. Ekspor memuat fakta.
 10. **Backfill** selalu mengisi `backfilled_at` + `backfilled_by_employee_id`, tidak pernah menimpa jejak asli.
+11. **Tidak ada task lokal.** Task selalu lahir di TaskMgr dan punya ID TaskMgr; aplikasi tidak membuat nomor
+    task sendiri. Saat TaskMgr mati yang disimpan adalah niat (`support_captures` `queued` + `correlation_id`).
+12. **Layar tidak memanggil sistem eksternal saat request.** Semua baca dari salinan lokal; semua tulis keluar
+    lewat antrean (`integration_outbox` / job domain). Rujukan ke sistem lain hanya lewat `external_refs`.
+13. **Nama master tidak disimpan sebagai teks bebas.** Produk/modul/karyawan/tipe/status disimpan sebagai kode
+    atau ID dan diresolusi dari salinan saat render maupun ekspor.
+14. **Data KPI tidak pernah ditimpa hasil baca TaskMgr.** Arah salinan satu arah: TaskMgr → `tasks_cache`.
+15. **Aplikasi lain tidak mengakses database aplikasi ini**; integrasi lewat `/api/v1` + webhook, dengan
+    `api_clients` (token + scope) dan `Idempotency-Key` pada setiap tulisan.
 
 ## 5. Urutan slice Day-1
 
-Status 10 Des 2026: **S0 dan S1 selesai** (login TaskMgr + fallback + tabel karyawan, 6 tes hijau). Slice
-berikutnya: S2.
+Status 11 Des 2026: **S0 dan S1 selesai** (login TaskMgr + fallback + tabel karyawan, 8 tes hijau).
+Slice berikutnya: S2, digabung dengan P0 arsitektur integrasi. Aturan batas sistem: `integration-architecture.md`.
 
 Setiap slice harus lulus kriteria penerimaan sebelum slice berikutnya dimulai. Estimasi orang-hari.
 
@@ -141,6 +191,11 @@ berubah, job `sync_tasks` menarik task produk yang baru dicentang dan berhenti m
 tetap tersimpan, hanya tidak diperbarui). `sync_runs` mencatat hasil; banner menampilkan sinkron terakhir.
 *Selesai bila:* mencentang produk baru memunculkan task-nya di aplikasi, melepas centang menghentikan
 pembaruan tanpa menghapus data lama, produk lain tidak pernah ikut tertarik.
+
+Ikut dikerjakan di S2 (P0 `integration-architecture.md` §8, biaya nyaris nol selama tabel belum dipakai):
+`tasks_cache` memakai `system` + `external_id`; tabel `external_refs` + helper `link`/`ref_of`; klien TaskMgr
+pindah ke `src/integration/taskmgr/` di balik trait `TaskCatalog`/`TaskWriter`; `sync_runs` tetap jadi
+watermark yang ditampilkan sebagai "sinkron terakhir".
 
 **S3 — Plan POA inline + ekspor weekly plan (4)** · Tabel editable (PIC, produk, judul, tanggal, prioritas,
 status, blocker), POA tanpa tiket, carry-over satu klik dengan `first_planned`, item selesai tak terencana
@@ -212,7 +267,7 @@ Kalau tim hanya dua orang: kerjakan berurutan S0→S1→S2→S3→S4→S5, lalu 
 ## 9. Risiko yang mengubah rencana
 
 - **Form worklog TaskMgr berubah** (nama field, CSRF, alur) → S4 meleset. Mitigasi: isolasi di
-  `src/actions/taskmgr/worklogs.rs` + tes yang gagal keras saat bentuk respons berubah.
+  `src/integration/taskmgr/worklogs.rs` + tes yang gagal keras saat bentuk respons berubah.
 - **API create task tidak menerima atribut support** yang diasumsikan → S5 menyusut jadi "catat + worklog"
   tanpa pembuatan task otomatis; item plan tetap dibuat.
 - **PostgreSQL belum siap** → seluruh slice tertahan; ini prasyarat, bukan risiko.

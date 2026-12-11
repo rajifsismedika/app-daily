@@ -1,5 +1,6 @@
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
+use spatie_permission::HasRoles;
 
 use crate::models::User;
 
@@ -14,6 +15,17 @@ impl inertia::Middleware for HandleInertiaRequests {
             .and_then(|session| session.get("limited_mode"))
             .unwrap_or(false);
 
+        let can = if let Some(ref user) = user {
+            let perms = user.get_permission_names().await.unwrap_or_default();
+            let roles = user.get_role_names().await.unwrap_or_default();
+            serde_json::json!({
+                "permissions": perms,
+                "roles": roles,
+            })
+        } else {
+            serde_json::json!({ "permissions": [], "roles": [] })
+        };
+
         Ok(props! {
             name => laravel::config().app.name.clone(),
             auth => user.map(|user| serde_json::json!({
@@ -23,6 +35,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                 "taskmgrUsername": user.taskmgr_username,
             })),
             limitedMode => limited_mode,
+            can,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
             error => request.session().ok().and_then(|session| session.get::<String>("error")),
         })

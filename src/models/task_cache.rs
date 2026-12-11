@@ -1,0 +1,45 @@
+use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::time::Timestamp;
+use serde::Deserialize;
+
+#[model]
+#[derive(Deserialize)]
+pub struct TaskCache {
+    pub id: i64,
+    pub taskmgr_task_id: String,
+    pub product_code: String,
+    pub module_code: Option<String>,
+    pub title: String,
+    pub type_code: Option<String>,
+    pub severity_code: Option<String>,
+    pub status: String,
+    pub pre_assigned_user_id: Option<String>,
+    pub taken_by_user_id: Option<String>,
+    pub dev_done_at: Option<Timestamp>,
+    pub qc_done_at: Option<Timestamp>,
+    pub synced_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+#[factory(TaskCache)]
+pub struct TaskCacheFactory;
+
+impl TaskCacheFactory {
+    pub fn definition(fake: &mut Faker) -> impl IntoCreate<TaskCache> {
+        create!(TaskCache {
+            taskmgr_task_id: fake.uuid().to_string(),
+            product_code: format!("PRD-{:04}", fake.number(1..=9999)),
+            module_code: Some(fake.word()),
+            title: fake.sentence(),
+            type_code: Some(fake.word()),
+            severity_code: Some(fake.word()),
+            status: "open".to_string(),
+            pre_assigned_user_id: Some(fake.uuid().to_string()),
+            taken_by_user_id: None,
+            dev_done_at: None,
+            qc_done_at: None,
+            synced_at: Some(laravel::now()),
+        })
+    }
+}

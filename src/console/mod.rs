@@ -1,8 +1,10 @@
 mod inspire;
 
 use laravel::schedule::{self, Schedule};
+pub mod roles;
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
+    // schedule.command("users:role").every_minute(); // not a scheduled command
 }

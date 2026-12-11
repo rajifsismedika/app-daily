@@ -11,6 +11,9 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_providers(|providers| {
+            providers.add(spatie_permission::service_provider::<User, spatie_permission::Role>());
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })

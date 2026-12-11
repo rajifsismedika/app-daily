@@ -1,1 +1,45 @@
 include = [{ path = "config.local.toml", optional = true }]
+
+# Faster cargo check/build for laravel-rust projects
+# Uncomment and install tools to enable:
+
+# mold linker (Rust 1.76+). Much faster than lld/ld.
+# Install: cargo install mold  (or: brew install mold / apt install mold)
+# [target.x86_64-apple-darwin]
+# linker = "clang"
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+#
+# [target.aarch64-apple-darwin]
+# linker = "clang"
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+#
+# [target.x86_64-unknown-linux-gnu]
+# linker = "clang"
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+# sccache — global compilation cache across branches, sessions, machines.
+# Install: cargo install sccache
+# Start server: sccache --start-server (or let it auto-start)
+# [build]
+# rustc-wrapper = "sccache"
+
+# Dev profile tweaks for faster iteration (always active)
+[profile.dev]
+opt-level = 0
+debug = 1
+split-debuginfo = "unpacked"       # macOS: faster link, smaller incremental
+debug-assertions = true
+overflow-checks = true
+rpath = false
+
+# Optional: share generics across codegen units (nightly only)
+# [profile.dev]
+# rustflags = ["-Zshare-generics=y"]
+
+# Reduce parallelism if RAM is tight (default = CPU cores)
+# [build]
+# jobs = 4
+
+# Quiet output by default (override with -v)
+# [term]
+# verbose = false

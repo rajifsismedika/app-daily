@@ -1,6 +1,7 @@
 use laravel::auth::Auth;
 use laravel::config::Section;
 use laravel::hash::Password;
+use laravel::head::{self, Head};
 use laravel::inertia::{self, Inertia, Page};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -21,6 +22,8 @@ pub struct Login {
 
 #[laravel::auth::page(login)]
 pub async fn show() -> Page {
+    head::merge(Head::new().title("Masuk"));
+
     inertia::render("Auth/Login", ())
 }
 
@@ -36,6 +39,15 @@ pub async fn login(
         Outcome::Authenticated(remote) => {
             let user = find_or_create_user(&username, &remote.user.id).await?;
             taskmgr::store_fallback(user.id, form.password.as_str()).await?;
+
+            // Check if user has left the team.
+            let now = laravel::time::today();
+            if !crate::actions::roles::is_active_member(&user, now) {
+                return Ok(Redirect::to("/login").with("error", "Akun ini sudah tidak aktif."));
+            }
+
+            // Ensure default role.
+            crate::actions::roles::ensure_default_role(&user).await?;
 
             session.put("taskmgr_token", remote.access_token);
             session.put("limited_mode", false);
@@ -56,6 +68,15 @@ pub async fn login(
 
             match stored {
                 Some(user) => {
+                    // Check if user has left the team.
+                    let now = laravel::time::today();
+                    if !crate::actions::roles::is_active_member(&user, now) {
+                        return Ok(Redirect::to("/login").with("error", "Akun ini sudah tidak aktif."));
+                    }
+
+                    // Ensure default role.
+                    crate::actions::roles::ensure_default_role(&user).await?;
+
                     session.put("limited_mode", true);
                     auth.login(&user).await?;
 
