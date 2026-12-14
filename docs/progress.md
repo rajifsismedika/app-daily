@@ -99,8 +99,29 @@ Berkas: `resources/js/pages/Products/Tasks.vue`, `resources/js/pages/Tasks/Index
   (`https://taskmanager.apps.sismedika.com/tasks/{external_id}`) dan tombol Ambil / Dev Done / Worklog.
 - Kolom baru `tasks_cache`: `blocked` (flag manual, tidak ditimpa sync), `parent_external_id`, `is_subtask`.
 
-**Belum jalan:** tombol Ambil / Dev Done / Worklog memanggil `/api/tm/*` dan `/api/worklog`, dan endpoint itu
-belum ada di backend Rust — lihat "Langkah berikutnya" 1–2. `actorUserID` masih string kosong.
+**Belum jalan:** tombol Worklog memanggil `/api/worklog` (endpoint scrape belum ada) — lihat "Langkah berikutnya" 2.
+
+### Aksi tulis TaskMgr via outbox (14 Des sore)
+
+Berkas: `database/migrations/2026_12_14_143000_create_integration_outbox_table.rs`,
+`database/migrations/2026_12_14_220000_create_task_assignment_history_table.rs`,
+`src/models/integration_outbox.rs`, `src/models/task_assignment_history.rs`,
+`src/actions/task_actions.rs`, `src/http/handlers/{products,tasks}.rs`,
+`src/routes/web.rs`, `tests/task_actions.rs`.
+
+- **`integration_outbox`**: tabel antrean keluar umum (`system`, `event_type`, `entity_type`, `entity_id`,
+  `payload`, `status`, `attempts`, `last_error`, `next_attempt_at`, `sent_at`). Worker `SendTaskActionJob`
+  (queue `sync`, retry 3× dengan backoff 30s/2m/10m) memproses antrean.
+- **Take / Dev Done**: POST ke `/tasks/{id}/take` dan `/tasks/{id}/dev-done` (Authenticate).
+  - Take: `REPORTED` (klaim baru), `IN_DEV` (takeover/reassign), `HOLD` — sesuai perilaku TaskMgr.
+  - Dev Done: hanya oleh pengambil task atau Lead, status `IN_DEV`/`DEV_DONE`.
+  - Response: Redirect + flash (success/error), tidak alert. UI menampilkan badge "Menunggu TaskMgr" / "Gagal dikirim".
+- **`task_assignment_history`**: mencatat riwayat penugasan untuk KPI.
+  - `action`: `taken` | `dev_done` (nanti: `reassigned`, `released`, `hold`, `unhold`).
+  - `previous_assignee_id`, `new_assignee_id` diisi dari respons TaskMgr.
+  - `meta.status_after` menyimpan status TaskMgr pasca-aksi.
+- **Authorization** memakai `spatie-laravel-permission` (role `anggota`/`lead`).
+- Tes 7 skenario baru di `tests/task_actions.rs` (guest blocked, queueing, takeover, delivery success/fail).
 
 ## Selesai yang perlu diketahui
 
