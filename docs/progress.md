@@ -227,19 +227,22 @@ server `Masuk · KPI Tim Developer`; `GET /` → 302 ke `/login`. Ulang via `car
 
 ## Langkah berikutnya
 
-1. **Aksi tulis ke TaskMgr (Take / Dev Done)** — handler baru `POST /products/{code}/tasks/{id}/actions/{action}`
-   memakai `taskmgr_token` milik pengguna dari sesi login (sudah disimpan saat login), jadi aksi tercatat atas
-   nama user yang benar. Tanpa ini halaman Task masih baca-saja.
-   - **UI sudah siap 14 Des** (tombol Ambil / Dev Done / Worklog di panel detail + aksi baris tabel), tetapi
-     masih memanggil `/api/tm/api/v1/tasks/{id}/take` dan `/dev-done` — **endpoint itu belum ada di backend
-     Laravel Rust**. Rujukan perilaku: `task-mgr-mgr/task-viewer` (`tmPost`, body `{ actorUserID }`).
-2. **Worklog** — TaskMgr tidak punya API worklog; penulisan hanya lewat form web `POST /tasks/:id/worklogs`
-   dengan cookie sesi + `X-CSRF-Token`. Perlu keputusan: simpan cookie sesi user, atau jalankan proxy terpisah
-   seperti `task-mgr-mgr/task-viewer`. Rujukan: `task-mgr-mgr/task-viewer/server/routes/worklog.js`
-   (body `taskId`, `description`, `date`, `hours`; form-urlencoded).
-3. Lanjut S3 (Plan POA inline + ekspor TSV) — format ekspor wajib mengikuti §5.11 overview; rujukan task
-   lewat `external_refs`, bukan kolom baru.
-4. Setelah S4–S6 hidup, kerjakan sisa P1 integrasi (`design/integration-architecture.md` §8): `api_clients` +
+1. **Worklog** — TaskMgr tidak punya API worklog; penulisan hanya lewat form web `POST /tasks/:id/worklogs`
+   dengan cookie sesi + `X-CSRF-Token`. Perlu keputusan:
+   - Opsi A: Simpan cookie TaskMgr di sesi user (browser), proxy via backend `/api/worklog` (scrape)
+   - Opsi B: Jalankan proxy terpisah seperti `task-mgr-mgr/task-viewer` (Node/Express)
+   Rujukan implementasi: `task-mgr-mgr/task-viewer/server/routes/worklog.js`
+   (body `taskId`, `description`, `date`, `hours`; form-urlencoded; response HTML redirect).
+   UI sudah siap (tombol Worklog di detail panel); butuh form inline + endpoint.
+2. **S3 — Plan POA inline + ekspor TSV** (tidak tergantung TaskMgr hidup)
+   - Kolom per task: `poa_date`, `poa_hours`, `target_done_date` (kode, bukan nama master)
+   - Simpan di tabel baru `plan_items` (rujuk task via `external_refs` → `tasks_cache`)
+   - Inline edit di detail panel; validasi jam vs kapasitas harian
+   - Ekspor TSV format §5.11 overview (kode product/module/type/status, bukan nama)
+3. **S4–S6** — Support capture (ticket masuk), Evidence/Notes (bukti/komentar), Assessments (penilaian)
+   - Semua local-first, nanti disinkronkan via `integration_outbox` (`event_type: support.created`, `evidence.verified`, dll.)
+4. **S7–S10** — Backfill historis, Periode KPI (lock/rollback), Ekspor KPI (rollup), Cutover
+5. Setelah S4–S6 hidup, kerjakan sisa P1 integrasi (`design/integration-architecture.md` §8): `api_clients` +
    endpoint baca `/api/v1/*`, `integration_outbox` + satu konsumen webhook nyata.
 
 Utang teknis yang diketahui: filter blocker/sprint menunggu tabel tag. Kolom `parent_external_id` + `is_subtask`
