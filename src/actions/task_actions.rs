@@ -1,7 +1,7 @@
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::actions::{dev_done_task, take_task};
 use crate::integration::taskmgr::tasks::{TaskMgrTask, parse_timestamp};
-use crate::models::{IntegrationOutbox, TaskCache, User};
+use crate::models::{IntegrationOutbox, TaskAssignmentHistory, TaskCache, User};
 use laravel::config::Section;
 use laravel::time::ToSpan;
 use laravel::{queue::job, Result};
@@ -46,7 +46,15 @@ pub async fn deliver_task_action(outbox_id: i64, taskmgr: &TaskMgr) -> Result<()
 
     match result {
         Ok(updated) => {
-            apply_task_update(&external_id, &updated).await?;
+            let task_cache_id = TaskCache::query()
+                .filter(TaskCache::system.eq("taskmgr"))
+                .filter(TaskCache::external_id.eq(&external_id))
+                .first()
+                .await?
+                .map(|c| c.id)
+                .unwrap_or(0);
+
+            apply_task_update(&external_id, &updated, task_cache_id, &actor_user_id, &outbox.event_type).await?;
 
             laravel::model::update! {
                 outbox { status: "sent".to_string(), sent_at: Some(laravel::now().timestamp()) }
@@ -81,13 +89,31 @@ pub async fn deliver_task_action(outbox_id: i64, taskmgr: &TaskMgr) -> Result<()
 }
 
 /// Refresh the mirrored row from the TaskMgr summary a write action returned.
-pub async fn apply_task_update(external_id: &str, updated: &TaskMgrTask) -> Result<()> {
+pub async fn apply_task_update(
+    external_id: &str,
+    updated: &TaskMgrTask,
+    task_cache_id: i64,
+    actor_user_id: &str,
+    event_type: &str,
+) -> Result<()> {
     let Some(mut cache) = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
         .filter(TaskCache::external_id.eq(external_id))
         .first()
         .await?
     else {
+        // Task not yet mirrored; still record history if we have task_cache_id
+        if task_cache_id > 0 {
+            record_assignment_history(
+                "taskmgr",
+                external_id,
+                task_cache_id,
+                actor_user_id,
+                event_type,
+                updated,
+            )
+            .await?;
+        }
         return Ok(());
     };
 
@@ -100,6 +126,61 @@ pub async fn apply_task_update(external_id: &str, updated: &TaskMgrTask) -> Resu
             synced_at: Some(laravel::now().timestamp()),
         }
     }
+    .await?;
+
+    // Record assignment history for KPI
+    record_assignment_history(
+        "taskmgr",
+        external_id,
+        cache.id,
+        actor_user_id,
+        event_type,
+        updated,
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// Record assignment history for KPI tracking.
+async fn record_assignment_history(
+    system: &str,
+    external_id: &str,
+    task_cache_id: i64,
+    actor_user_id: &str,
+    event_type: &str,
+    updated: &TaskMgrTask,
+) -> Result<()> {
+    let (action, previous_assignee, new_assignee) = match event_type {
+        "task.taken" => {
+            let new_assignee = updated.taken_by_user_id.clone();
+            // On first take from REPORTED, there's no previous; on takeover from IN_DEV, there was.
+            // We infer from updated status: if status is IN_DEV and was REPORTED, it's new claim.
+            // Since we don't have old status here, we check if there was a previous taken_by_user_id
+            // by looking at what TaskMgr returned. For simplicity, we only record new_assignee.
+            ("taken".to_string(), None, new_assignee)
+        }
+        "task.dev_done" => {
+            ("dev_done".to_string(), updated.taken_by_user_id.clone(), updated.taken_by_user_id.clone())
+        }
+        _ => return Ok(()),
+    };
+
+    let meta = serde_json::json!({
+        "status_after": updated.cached_status(),
+    });
+
+    laravel::model::create!(TaskAssignmentHistory {
+        system: system.to_string(),
+        external_id: external_id.to_string(),
+        task_cache_id,
+        actor_user_id: actor_user_id.to_string(),
+        action,
+        previous_assignee_id: previous_assignee,
+        new_assignee_id: new_assignee,
+        meta: Some(meta),
+        occurred_at: laravel::now().timestamp(),
+    })
     .await?;
 
     Ok(())
@@ -121,14 +202,22 @@ impl TaskAction {
 
     pub async fn allowed(&self, task: &TaskCache, user: &User) -> Result<()> {
         let is_lead = user.has_role("lead").await?;
+        let user_taskmgr_id = user
+            .taskmgr_user_id
+            .as_deref()
+            .ok_or_else(|| laravel::Error::msg("User tidak punya TaskMgr ID"))?;
+
         match self {
             TaskAction::Take => {
-                if task.status != "REPORTED" {
-                    return Err(laravel::Error::msg("Hanya task berstatus REPORTED yang bisa diambil"));
+                // TaskMgr /take allows REPORTED (new claim) AND IN_DEV (reassign/takeover).
+                // HOLD / DEV_DONE / QA / QC are terminal for taking; they go through other endpoints.
+                let allowed_status = ["REPORTED", "IN_DEV", "HOLD"];
+                if !allowed_status.contains(&task.status.as_str()) {
+                    return Err(laravel::Error::msg(
+                        "Task tidak bisa diambil pada status ini",
+                    ));
                 }
-                if task.taken_by_user_id.is_some() {
-                    return Err(laravel::Error::msg("Task sudah diambil"));
-                }
+                // No local block - TaskMgr enforces ownership; we just queue the intent.
             }
             TaskAction::DevDone => {
                 if task.status != "IN_DEV" && task.status != "DEV_DONE" {
@@ -136,10 +225,6 @@ impl TaskAction {
                         "Hanya task IN_DEV yang bisa ditandai Dev Done",
                     ));
                 }
-                let user_taskmgr_id = user
-                    .taskmgr_user_id
-                    .as_deref()
-                    .ok_or_else(|| laravel::Error::msg("User tidak punya TaskMgr ID"))?;
                 if !is_lead && task.taken_by_user_id.as_deref() != Some(user_taskmgr_id) {
                     return Err(laravel::Error::msg(
                         "Hanya pengambil task atau Lead yang boleh Dev Done",

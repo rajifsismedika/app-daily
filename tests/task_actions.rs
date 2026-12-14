@@ -119,7 +119,8 @@ async fn taking_a_reported_task_queues_one_outbox_row_and_dispatches_a_job(app: 
 #[laravel::test]
 async fn taking_a_task_that_is_not_reported_is_rejected_without_queueing(app: Application) {
     let user = user_with_role("dev.user", "tm-dev-1", "anggota").await;
-    task_row("T-2", "IN_DEV", Some("tm-dev-1")).await;
+    // DEV_DONE is terminal for taking (not REPORTED/IN_DEV/HOLD)
+    task_row("T-2", "DEV_DONE", Some("tm-dev-1")).await;
 
     let queue = laravel::queue::fake();
 
