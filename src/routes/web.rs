@@ -17,6 +17,8 @@ pub fn routes(route: &mut Router) {
 
         route.get("/tasks", tasks::index);
         route.get("/tasks/export", tasks::export);
+        route.post("/tasks/{external_id}/take", tasks::take);
+        route.post("/tasks/{external_id}/dev-done", tasks::dev_done);
 
         route.prefix("/products").group(|route| {
             route.get("", products::index);
@@ -25,6 +27,8 @@ pub fn routes(route: &mut Router) {
             route.post("/batch-sync", products::batch_sync);
             route.post("/toggle-sync", products::toggle_sync);
             route.get("/{product_code}/tasks", products::tasks);
+            route.post("/tasks/{external_id}/take", products::take);
+            route.post("/tasks/{external_id}/dev-done", products::dev_done);
         });
 
         route.prefix("/employees").group(|route| {

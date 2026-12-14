@@ -83,10 +83,19 @@ interface TaskDetail {
     };
 }
 
+interface QueuedAction {
+    task_id: number;
+    external_id: string;
+    event_type: string;
+    status: string;
+    last_error: string | null;
+}
+
 const props = defineProps<{
     product: Product;
     tasks: TaskCache[];
     sync_runs: SyncRun[];
+    task_actions: QueuedAction[];
 }>();
 
 const page = usePage();
@@ -403,33 +412,18 @@ function closeTaskDetail() {
     uiState.selectedTask = null;
 }
 
+// The action is queued, not sent inline: the worker delivers it and the page reload refreshes state.
 async function handleTaskAction(task: TaskCache, action: 'take' | 'dev_done' | 'worklog') {
     uiState.actionLoading.add(task.id);
     try {
-        const baseUrl = '/api/tm';
         if (action === 'take') {
-            const res = await fetch(`${baseUrl}/api/v1/tasks/${encodeURIComponent(task.external_id)}/take`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'same-origin',
-                body: JSON.stringify({ actorUserID: /* current user id from auth */ '' }),
+            await router.post(`/products/tasks/${encodeURIComponent(task.external_id)}/take`, {
+                external_id: task.external_id,
             });
-            if (!res.ok) throw new Error(await res.text());
-            // Refresh task data from response
-            const updated = await res.json();
-            Object.assign(task, updated);
-            alert('✓ Task diambil');
         } else if (action === 'dev_done') {
-            const res = await fetch(`${baseUrl}/api/v1/tasks/${encodeURIComponent(task.external_id)}/dev-done`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'same-origin',
-                body: JSON.stringify({ actorUserID: /* current user id from auth */ '' }),
+            await router.post(`/products/tasks/${encodeURIComponent(task.external_id)}/dev-done`, {
+                external_id: task.external_id,
             });
-            if (!res.ok) throw new Error(await res.text());
-            const updated = await res.json();
-            Object.assign(task, updated);
-            alert('✓ Dev Done');
         } else if (action === 'worklog') {
             // Open worklog modal or inline form
             alert('Worklog — butuh form description, date, hours. POST ke /api/worklog (scrape endpoint)');
@@ -440,6 +434,10 @@ async function handleTaskAction(task: TaskCache, action: 'take' | 'dev_done' | '
     } finally {
         uiState.actionLoading.delete(task.id);
     }
+}
+
+function queuedActionFor(taskId: number): QueuedAction | undefined {
+    return props.task_actions.find((action) => action.task_id === taskId);
 }
 
 async function retrySyncRun(syncRun: SyncRun) {
@@ -1063,6 +1061,28 @@ function handleKeydown(e: KeyboardEvent) {
                                     Worklog
                                 </button>
                             </div>
+
+                            <p
+                                v-if="queuedActionFor(uiState.selectedTask!.id)"
+                                class="mt-3 inline-flex flex-wrap items-start gap-1.5 rounded-md px-2 py-1 text-xs font-medium"
+                                :class="
+                                    queuedActionFor(uiState.selectedTask!.id)!.status === 'failed'
+                                        ? 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                                        : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
+                                "
+                            >
+                                <span>
+                                    {{
+                                        queuedActionFor(uiState.selectedTask!.id)!.status === 'failed'
+                                            ? 'Gagal dikirim ke TaskMgr'
+                                            : 'Menunggu TaskMgr'
+                                    }}
+                                    — {{ queuedActionFor(uiState.selectedTask!.id)!.event_type }}
+                                </span>
+                                <span v-if="queuedActionFor(uiState.selectedTask!.id)!.last_error" class="font-normal">
+                                    ({{ queuedActionFor(uiState.selectedTask!.id)!.last_error }})
+                                </span>
+                            </p>
                         </div>
                     </div>
 

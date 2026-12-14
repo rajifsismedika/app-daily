@@ -1,12 +1,13 @@
-use laravel::auth::Authenticated;
+use crate::actions::task_actions::{queue_task_action, queued_actions, TaskAction};
+use crate::models::{Product, TaskCache, User};
+use laravel::auth::{Access, Authenticated, policy};
 use laravel::db::{self, Builder, Condition, col};
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, civil::Date};
+use laravel::validation::Valid;
 use serde::Serialize;
-
-use crate::models::{Product, TaskCache, User};
 
 const PAGE_SIZE: u64 = 50;
 const EXPORT_LIMIT: u64 = 10_000;
@@ -91,16 +92,19 @@ pub async fn index(_user: Authenticated<User>, Query(filters): Query<TaskFilters
         last_page: tasks.last_page(),
     };
     let options = filter_options(products, &codes).await?;
+    let items = tasks.into_items();
+    let task_actions = queued_actions(&items).await?;
 
     head::merge(Head::new().title("Task"));
 
     Ok(inertia::render(
         "Tasks/Index",
         props! {
-            tasks => tasks.into_items(),
+            tasks => items,
             pagination,
             filters => applied_filters(&filters),
             options,
+            task_actions,
         },
     ))
 }
@@ -322,4 +326,56 @@ fn date_cell(date: Timestamp) -> String {
 
 fn date_cell_opt(date: Option<Timestamp>) -> String {
     date.map(date_cell).unwrap_or_default()
+}
+
+pub struct TaskPolicy;
+
+#[policy]
+impl TaskPolicy {
+    pub async fn manage(_user: &User) -> Access {
+        // Any authenticated user can act on tasks; per-action rules live in the action layer.
+        Access::allow()
+    }
+}
+
+#[laravel::input]
+#[validate(authorize(TaskPolicy::manage))]
+pub struct TaskActionInput {
+    pub external_id: String,
+}
+
+pub async fn take(
+    user: Authenticated<User>,
+    Valid(input): Valid<TaskActionInput>,
+) -> laravel::Result<Redirect> {
+    let task = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(&input.external_id))
+        .first()
+        .await?;
+
+    let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
+
+    match queue_task_action(&user, &task, TaskAction::Take).await {
+        Ok(_) => Ok(Redirect::back().with("success", "Permintaan ambil task dikirim ke TaskMgr")),
+        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
+    }
+}
+
+pub async fn dev_done(
+    user: Authenticated<User>,
+    Valid(input): Valid<TaskActionInput>,
+) -> laravel::Result<Redirect> {
+    let task = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(&input.external_id))
+        .first()
+        .await?;
+
+    let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
+
+    match queue_task_action(&user, &task, TaskAction::DevDone).await {
+        Ok(_) => Ok(Redirect::back().with("success", "Permintaan Dev Done dikirim ke TaskMgr")),
+        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
+    }
 }

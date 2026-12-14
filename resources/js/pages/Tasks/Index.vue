@@ -40,11 +40,20 @@ interface Pagination {
     last_page: number;
 }
 
+interface QueuedAction {
+    task_id: number;
+    external_id: string;
+    event_type: string;
+    status: string;
+    last_error: string | null;
+}
+
 const props = defineProps<{
     tasks: TaskRow[];
     pagination: Pagination;
     filters: TaskFiltersEcho;
     options: TaskFilterOptions;
+    task_actions: QueuedAction[];
 }>();
 
 const selectedTask = ref<TaskRow | null>(null);
@@ -95,31 +104,21 @@ function closeTask() {
     selectedTask.value = null;
 }
 
+// Actions are queued, not sent inline: the worker delivers them and the next visit shows the result.
+function queuedActionFor(taskId: number): QueuedAction | undefined {
+    return props.task_actions.find((action) => action.task_id === taskId);
+}
+
 async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'worklog') {
     try {
-        const baseUrl = '/api/tm';
         if (action === 'take') {
-            const res = await fetch(`${baseUrl}/api/v1/tasks/${encodeURIComponent(task.external_id)}/take`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'same-origin',
-                body: JSON.stringify({ actorUserID: '' }),
+            await router.post(`/tasks/${encodeURIComponent(task.external_id)}/take`, {
+                external_id: task.external_id,
             });
-            if (!res.ok) throw new Error(await res.text());
-            const updated = await res.json();
-            Object.assign(task, updated);
-            alert('✓ Task diambil');
         } else if (action === 'dev_done') {
-            const res = await fetch(`${baseUrl}/api/v1/tasks/${encodeURIComponent(task.external_id)}/dev-done`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'same-origin',
-                body: JSON.stringify({ actorUserID: '' }),
+            await router.post(`/tasks/${encodeURIComponent(task.external_id)}/dev-done`, {
+                external_id: task.external_id,
             });
-            if (!res.ok) throw new Error(await res.text());
-            const updated = await res.json();
-            Object.assign(task, updated);
-            alert('✓ Dev Done');
         } else if (action === 'worklog') {
             alert('Worklog — butuh form description, date, hours. POST ke /api/worklog (scrape endpoint)');
         }
@@ -491,6 +490,28 @@ function handleKeydown(event: KeyboardEvent) {
                             Worklog
                         </button>
                     </div>
+
+                    <p
+                        v-if="queuedActionFor(selectedTask.id)"
+                        class="mt-3 inline-flex flex-wrap items-start gap-1.5 rounded-md px-2 py-1 text-xs font-medium"
+                        :class="
+                            queuedActionFor(selectedTask.id)!.status === 'failed'
+                                ? 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                                : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
+                        "
+                    >
+                        <span>
+                            {{
+                                queuedActionFor(selectedTask.id)!.status === 'failed'
+                                    ? 'Gagal dikirim ke TaskMgr'
+                                    : 'Menunggu TaskMgr'
+                            }}
+                            — {{ queuedActionFor(selectedTask.id)!.event_type }}
+                        </span>
+                        <span v-if="queuedActionFor(selectedTask.id)!.last_error" class="font-normal">
+                            ({{ queuedActionFor(selectedTask.id)!.last_error }})
+                        </span>
+                    </p>
                 </div>
             </aside>
         </div>

@@ -45,7 +45,7 @@ pub struct TaskMgrTask {
 }
 
 impl TaskMgrTask {
-    fn cached_status(&self) -> String {
+    pub fn cached_status(&self) -> String {
         if self.is_deleted {
             "DELETED".to_string()
         } else if self.is_on_hold {
@@ -184,6 +184,6 @@ pub async fn sync_product_tasks(taskmgr: &TaskMgr, product_code: &str) -> Result
     Ok((total_fetched, total_upserted))
 }
 
-fn parse_timestamp(value: Option<&str>) -> Option<Timestamp> {
+pub fn parse_timestamp(value: Option<&str>) -> Option<Timestamp> {
     value.and_then(|value| value.parse().ok())
 }

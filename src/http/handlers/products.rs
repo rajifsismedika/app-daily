@@ -1,4 +1,5 @@
 use crate::actions::sync::SyncProductJob;
+use crate::actions::task_actions::{queue_task_action, queued_actions, TaskAction};
 use crate::actions::taskmgr::{pull_master_products, start_sync_run};
 use crate::models::{Product, SyncRun, TaskCache};
 use laravel::auth::{Access, policy};
@@ -181,5 +182,52 @@ pub async fn tasks(
         .get()
         .await?;
 
-    Ok(inertia::render("Products/Tasks", props! { product, tasks, sync_runs }))
+    let task_actions = queued_actions(&tasks).await?;
+
+    Ok(inertia::render(
+        "Products/Tasks",
+        props! { product, tasks, sync_runs, task_actions },
+    ))
+}
+
+#[laravel::input]
+#[validate(authorize(ProductPolicy::manage))]
+pub struct TaskActionInput {
+    pub external_id: String,
+}
+
+pub async fn take(
+    user: laravel::auth::Authenticated<crate::models::User>,
+    Valid(input): Valid<TaskActionInput>,
+) -> laravel::Result<Redirect> {
+    let task = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(&input.external_id))
+        .first()
+        .await?;
+
+    let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
+
+    match queue_task_action(&user, &task, TaskAction::Take).await {
+        Ok(_) => Ok(Redirect::back().with("success", "Permintaan ambil task dikirim ke TaskMgr")),
+        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
+    }
+}
+
+pub async fn dev_done(
+    user: laravel::auth::Authenticated<crate::models::User>,
+    Valid(input): Valid<TaskActionInput>,
+) -> laravel::Result<Redirect> {
+    let task = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(&input.external_id))
+        .first()
+        .await?;
+
+    let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
+
+    match queue_task_action(&user, &task, TaskAction::DevDone).await {
+        Ok(_) => Ok(Redirect::back().with("success", "Permintaan Dev Done dikirim ke TaskMgr")),
+        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
+    }
 }
