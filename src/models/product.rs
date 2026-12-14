@@ -29,4 +29,8 @@ impl ProductFactory {
             last_synced_at: None,
         })
     }
+
+    pub fn is_synced(self, is_synced: bool) -> Self {
+        self.state(move |product, _| product.is_synced(is_synced))
+    }
 }

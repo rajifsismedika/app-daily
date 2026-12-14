@@ -27,7 +27,7 @@ include = [{ path = "config.local.toml", optional = true }]
 [profile.dev]
 opt-level = 0
 debug = 1
-split-debuginfo = "unpacked"       # macOS: faster link, smaller incremental
+split-debuginfo = "unpacked" # macOS: faster link, smaller incremental
 debug-assertions = true
 overflow-checks = true
 rpath = false

@@ -1,0 +1,286 @@
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+
+use app::models::{Product, TaskCache, User};
+
+async fn member() -> User {
+    User::factory()
+        .taskmgr("member.user")
+        .create()
+        .await
+        .expect("user created")
+}
+
+async fn synced_product(code: &str, name: &str) -> Product {
+    let now: Timestamp = laravel::now().into();
+
+    Product::create()
+        .product_code(code.to_string())
+        .name(name.to_string())
+        .is_synced(true)
+        .created_at(now)
+        .updated_at(now)
+        .await
+        .expect("product created")
+}
+
+async fn task_row(product_code: &str, external_id: &str, status: &str, title: &str) -> TaskCache {
+    task_row_at(product_code, external_id, status, title, laravel::now().into()).await
+}
+
+async fn task_row_at(
+    product_code: &str,
+    external_id: &str,
+    status: &str,
+    title: &str,
+    reported_at: Timestamp,
+) -> TaskCache {
+    TaskCache::create()
+        .system("taskmgr".to_string())
+        .external_id(external_id.to_string())
+        .product_code(product_code.to_string())
+        .title(title.to_string())
+        .status(status.to_string())
+        .synced_at(reported_at)
+        .created_at(reported_at)
+        .updated_at(reported_at)
+        .blocked(false)
+        .is_subtask(false)
+        .await
+        .expect("task created")
+}
+
+async fn task_taken_by(product_code: &str, external_id: &str, user_id: &str) -> TaskCache {
+    let now: Timestamp = laravel::now().into();
+
+    TaskCache::create()
+        .system("taskmgr".to_string())
+        .external_id(external_id.to_string())
+        .product_code(product_code.to_string())
+        .title(format!("Task {external_id}"))
+        .status("OPEN".to_string())
+        .taken_by_user_id(user_id.to_string())
+        .synced_at(now)
+        .created_at(now)
+        .updated_at(now)
+        .blocked(false)
+        .is_subtask(false)
+        .await
+        .expect("task created")
+}
+
+#[laravel::test]
+async fn guests_are_redirected_to_login(app: Application) {
+    app.get("/tasks").await.assert_redirect_to("/login");
+    app.get("/tasks/export").await.assert_redirect_to("/login");
+}
+
+#[laravel::test]
+async fn the_task_page_renders_synced_tasks_for_members(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    synced_product("PRD-BETA", "Beta").await;
+    task_row(&alpha.product_code, "TSK-1", "OPEN", "Login gagal").await;
+
+    let now: Timestamp = laravel::now().into();
+    Product::create()
+        .product_code("PRD-OFF".to_string())
+        .name("Off".to_string())
+        .is_synced(false)
+        .created_at(now)
+        .updated_at(now)
+        .await
+        .expect("product created");
+    task_row("PRD-OFF", "TSK-OFF", "OPEN", "Tidak boleh tampil").await;
+
+    let name = laravel::config().app.name.clone();
+    app.get("/tasks")
+        .acting_as(&user)
+        .await
+        .assert_head()
+        .title(&format!("Task · {name}"));
+
+    app.get("/tasks")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .has_count("tasks", 1)
+        .has_count("options.products", 2)
+        .equals("tasks.0.external_id", "TSK-1")
+        .equals("pagination.total", 1u64)
+        .equals("pagination.page_size", 50u64)
+        .equals("pagination.last_page", 1u64);
+}
+
+#[laravel::test]
+async fn the_product_filter_narrows_to_the_selected_products(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let beta = synced_product("PRD-BETA", "Beta").await;
+    task_row(&alpha.product_code, "TSK-A", "OPEN", "Alpha satu").await;
+    task_row(&beta.product_code, "TSK-B", "OPEN", "Beta satu").await;
+
+    app.get(format!("/tasks?product={}", alpha.product_code))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-A")
+        .has_count("filters.product", 1);
+
+    app.get(format!("/tasks?product={},{}", alpha.product_code, beta.product_code))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 2);
+}
+
+#[laravel::test]
+async fn the_search_matches_titles_and_task_ids(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-1", "OPEN", "Ekspor laporan bulanan").await;
+    task_row(&alpha.product_code, "TSK-2", "OPEN", "Login gagal").await;
+
+    app.get("/tasks?q=laporan")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-1");
+
+    app.get("/tasks?q=TSK-2")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-2");
+}
+
+#[laravel::test]
+async fn the_status_filter_hides_deleted_tasks_until_they_are_asked_for(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-1", "OPEN", "Masih hidup").await;
+    task_row(&alpha.product_code, "TSK-2", "DELETED", "Sudah dihapus").await;
+
+    app.get("/tasks")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-1");
+
+    app.get("/tasks?status=DELETED")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-2");
+
+    app.get("/tasks?status=__all__")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 2);
+}
+
+#[laravel::test]
+async fn the_assignee_filter_accepts_user_ids_and_the_unassigned_token(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_taken_by(&alpha.product_code, "TSK-1", "user-taken").await;
+    task_row(&alpha.product_code, "TSK-2", "OPEN", "Belum diambil").await;
+
+    app.get("/tasks?assignee=user-taken")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-1");
+
+    app.get("/tasks?assignee=__unassigned__")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-2");
+}
+
+#[laravel::test]
+async fn the_reported_date_range_is_inclusive(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let inside = "2026-12-05T10:00:00Z".parse::<Timestamp>().expect("timestamp");
+    let outside = "2026-12-20T10:00:00Z".parse::<Timestamp>().expect("timestamp");
+    task_row_at(&alpha.product_code, "TSK-IN", "OPEN", "Dalam rentang", inside).await;
+    task_row_at(&alpha.product_code, "TSK-OUT", "OPEN", "Luar rentang", outside).await;
+
+    app.get("/tasks?reported_from=2026-12-01&reported_to=2026-12-05")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-IN");
+}
+
+#[laravel::test]
+async fn tasks_paginate_fifty_rows_per_page(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+
+    for index in 0..51 {
+        task_row(&alpha.product_code, &format!("TSK-{index:03}"), "OPEN", "Task").await;
+    }
+
+    app.get("/tasks")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 50)
+        .equals("pagination.page", 1u64)
+        .equals("pagination.total", 51u64)
+        .equals("pagination.last_page", 2u64);
+
+    app.get("/tasks?page=2")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("pagination.page", 2u64);
+}
+
+#[laravel::test]
+async fn the_export_downloads_the_filtered_rows_as_tab_separated_values(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let beta = synced_product("PRD-BETA", "Beta").await;
+    task_row(&alpha.product_code, "TSK-A", "OPEN", "Alpha satu").await;
+    task_row(&beta.product_code, "TSK-B", "OPEN", "Beta satu").await;
+
+    let response = app
+        .get(format!("/tasks/export?product={}", alpha.product_code))
+        .acting_as(&user)
+        .await;
+
+    response
+        .assert_header("content-type", "text/tab-separated-values; charset=utf-8")
+        .assert_header_contains("content-disposition", "attachment; filename=\"tasks-");
+
+    let body = response.text();
+    let mut lines = body.lines();
+
+    assert_eq!(
+        lines.next().expect("header row"),
+        "Status\tTask ID\tTitle\tProduct\tModule\tType\tSeverity\tAssignee\tReported\tDev Done\tQC Done\tSynced",
+        "export starts with a header row"
+    );
+    assert_eq!(lines.count(), 1, "export holds the filtered task only");
+    assert!(
+        body.contains("TSK-A\tAlpha satu"),
+        "export holds the filtered task: {body}"
+    );
+    assert!(!body.contains("TSK-B"), "export leaves other products out: {body}");
+}

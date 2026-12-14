@@ -6,7 +6,8 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 pub struct SyncRun {
     pub id: i64,
-    pub product_code: String,
+    pub product_code: Option<String>,
+    pub scope: String,
     #[default]
     pub status: String,
     #[default]
@@ -26,7 +27,8 @@ pub struct SyncRunFactory;
 impl SyncRunFactory {
     pub fn definition(fake: &mut Faker) -> impl IntoCreate<SyncRun> {
         create!(SyncRun {
-            product_code: format!("PRD-{:04}", fake.number(1..=9999)),
+            product_code: Some(format!("PRD-{:04}", fake.number(1..=9999))),
+            scope: "product".to_string(),
             status: "success".to_string(),
             fetched_count: fake.number(1..=100),
             upserted_count: fake.number(1..=100),

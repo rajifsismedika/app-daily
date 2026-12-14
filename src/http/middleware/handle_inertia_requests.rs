@@ -37,6 +37,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             limitedMode => limited_mode,
             can,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
+            success => request.session().ok().and_then(|session| session.get::<String>("success")),
             error => request.session().ok().and_then(|session| session.get::<String>("error")),
         })
     }

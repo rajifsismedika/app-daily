@@ -11,6 +11,7 @@ const isLead = computed(() => page.props.can.roles.includes('lead'));
 const navigation = computed(() =>
     [
         { label: 'Beranda', href: '/' },
+        { label: 'Task', href: '/tasks' },
         { label: 'Produk', href: '/products', leadOnly: true },
         { label: 'Karyawan', href: '/employees', leadOnly: true },
     ].filter((item) => !item.leadOnly || isLead.value),
@@ -65,12 +66,24 @@ function isActive(href: string): boolean {
         </header>
 
         <main class="mx-auto max-w-6xl px-6 py-8">
-            <p
+            <div
                 v-if="page.props.error"
                 class="mb-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
             >
                 {{ page.props.error }}
-            </p>
+            </div>
+            <div
+                v-if="page.props.success"
+                class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300"
+            >
+                {{ page.props.success }}
+            </div>
+            <div
+                v-if="page.props.status"
+                class="mb-4 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-700 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-300"
+            >
+                {{ page.props.status }}
+            </div>
 
             <slot />
         </main>

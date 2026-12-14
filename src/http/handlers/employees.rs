@@ -8,6 +8,7 @@ use laravel::validation::{Valid, invalid};
 use spatie_permission::{HasRoles, permission_to};
 
 use crate::actions::roles::{AppRole, sync_roles_and_permissions, would_leave_zero_leads};
+use crate::actions::taskmgr::pull_master_users;
 use crate::models::{User, UserPolicy};
 
 #[laravel::input]
@@ -78,4 +79,20 @@ pub async fn update(
     );
 
     Ok(Redirect::back().with("status", "Karyawan diperbarui."))
+}
+
+#[laravel::input]
+#[validate(authorize(UserPolicy::manage))]
+pub struct PullMasterUsersInput {}
+
+pub async fn pull_master(
+    taskmgr: laravel::config::Section<crate::config::services::TaskMgr>,
+    Valid(_input): Valid<PullMasterUsersInput>,
+) -> laravel::Result<Redirect> {
+    let (created, updated) = pull_master_users(&taskmgr).await?;
+
+    Ok(Redirect::back().with(
+        "success",
+        format!("Berhasil menarik {created} karyawan baru, {updated} diperbarui."),
+    ))
 }

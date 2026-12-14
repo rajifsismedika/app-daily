@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{employees, home, products, session, welcome};
+use crate::http::handlers::{employees, home, products, session, tasks, welcome};
 
 pub fn routes(route: &mut Router) {
     route.get("/about", welcome::show);
@@ -15,15 +15,21 @@ pub fn routes(route: &mut Router) {
         route.get("/", home::show);
         route.post("/logout", session::logout);
 
+        route.get("/tasks", tasks::index);
+        route.get("/tasks/export", tasks::export);
+
         route.prefix("/products").group(|route| {
             route.get("", products::index);
+            route.post("/pull", products::pull_master);
             route.post("/sync", products::sync);
+            route.post("/batch-sync", products::batch_sync);
             route.post("/toggle-sync", products::toggle_sync);
             route.get("/{product_code}/tasks", products::tasks);
         });
 
         route.prefix("/employees").group(|route| {
             route.get("", employees::index);
+            route.post("/pull-master", employees::pull_master);
             route.put("/{user}", employees::update);
         });
     });

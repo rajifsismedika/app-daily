@@ -6,13 +6,12 @@ disebut. Otoritas: [`kpi-app-overview.md`](design/kpi-app-overview.md) (keputusa
 [`kpi-app-execution-plan.md`](design/kpi-app-execution-plan.md) (skema, aturan, slice) → berkas ini
 (status).
 
-Terakhir diperbarui: 11 Des 2026.
+Terakhir diperbarui: 14 Des 2026.
 
 ## Status sekarang
 
-Fase: **Day-1**, slice **S2 sedang dikerjakan**, digabung dengan **P0 arsitektur integrasi** (keputusan
-arsitektur 11 Des, lihat `design/integration-architecture.md` §8). S0 dan S1 sudah selesai dan terverifikasi,
-ditambah **manajemen peran (F1) sudah jalan** memakai `spatie-laravel-permission` 0.1.5.
+Fase: **Day-1**, S0–S2c selesai (termasuk P0 arsitektur integrasi), ditambah **F1 manajemen peran** dan
+**penyempurnaan UI tugas (14 Des)**. Berikutnya: aksi tulis TaskMgr (Take/Dev Done/Worklog) lalu **S3**.
 
 Posisi yang mengikat sekarang: TaskMgr tetap sistem pencatat task; aplikasi ini workspace harian + lapisan
 data KPI, bukan task manager kedua. Tidak ada task/nomor task lokal, layar tidak memanggil TaskMgr saat
@@ -23,38 +22,85 @@ request, rujukan ke sistem lain lewat `external_refs` (detail: `integration-arch
 | S0 | Fondasi: PostgreSQL, migrasi awal, layout + navigasi, konfigurasi TaskMgr | DONE |
 | S1 | Login TaskMgr + fallback + identitas karyawan | DONE |
 | F1 | Manajemen peran (Anggota/Lead) + halaman Karyawan | DONE |
-| S2 | Halaman Produk + sinkronisasi task | IN_PROGRESS |
+| S2 | Halaman Produk + sinkronisasi task | DONE |
+| S2b | Halaman Task lintas produk (`/tasks`) — filter server-side + ekspor TSV | DONE |
+| S2c | Tarik daftar karyawan dari TaskMgr → direktori lokal | DONE |
 | S3–S10 | Plan POA, worklog, support, catatan, penilaian, backfill, ekspor, cutover | READY (belum mulai) |
 
-## Sedang dikerjakan (S2 + P0 arsitektur)
+## S2 + P0 arsitektur — SELESAI 11 Des
 
-Sudah ada di working tree, belum di-commit:
+Terverifikasi hidup: 66 produk tersinkron dari TaskMgr, 1.245 task di `tasks_cache`, 33 sync run sukses.
 
-- Migrasi: `2026_12_10_065923_create_products_table.rs`, `..._create_tasks_cache_table.rs`,
-  `..._create_sync_runs_table.rs` (ketiganya sudah berisi kolom, bukan scaffold kosong).
-- Model `Product`, `TaskCache`, `SyncRun`; action `actions/taskmgr/{catalog,tasks}.rs`, `actions/sync.rs`
-  (`SyncProductJob`, `SyncAllProductsJob`); handler `products.rs`; route `/products`, `/products/sync`,
-  `/products/toggle-sync`, `/products/{code}/tasks`; halaman `Products/Index.vue`.
-- Tes `tests/products.rs` baru mencakup tamu ditolak dan halaman produk berbagi `auth` datar.
+- Integrasi TaskMgr satu pemilik di `src/integration/taskmgr/` (DTO + HTTP); `src/actions/taskmgr/`
+  hanya re-export. Auth: JWT service account (`TASKMGR_SERVICE_USER`/`TASKMGR_SERVICE_PASSWORD`) di-cache
+  20 menit; `TASKMGR_API_TOKEN` opsional.
+- Kontrak API nyata: `GET /api/v1/master/products` → array dengan field `code`/`name`;
+  `GET /api/v1/tasks?product=&page=&pageSize=` → `{items,total,page,pageSize}`, id = `taskID`.
+- `tasks_cache` pakai `system` + `external_id` (unique); `external_refs` + helper `link`/`ref_of` ada.
+- `sync_runs` punya `scope` (`catalog`|`product`) dan `product_code` nullable. Tarik master produk lewat
+  tombol di halaman Produk (`POST /products/pull`, policy `products.manage`), hanya UI (tanpa console command).
+- Halaman `Products/Tasks.vue` ada: filter (search, assignee, status, tanggal), tabel task + sort, panel
+  detail, riwayat sync run per produk + retry, ekspor TSV.
+- `toggle_sync` memicu sync saat dicentang; melepas centang menghentikan pembaruan tanpa menghapus data lama.
 
-Sisa S2 sebelum dianggap selesai:
+**Gotcha queue (penting):** job sync memakai `#[job(queue = "sync")]`, jadi worker WAJIB
+`queue:work --queue=sync,default`. `npm run dev:queue` sudah diperbaiki; kalau menjalankan manual dan lupa
+flag itu, `sync_runs` akan berhenti di status `running` selamanya.
 
-1. P0 arsitektur (`design/integration-architecture.md` §8): `tasks_cache` → `system` + `external_id`
-   (`unique (system, external_id)`); migration + model `external_refs` dengan helper `link`/`ref_of`;
-   klien TaskMgr pindah ke `src/integration/taskmgr/` di balik trait `TaskCatalog`/`TaskWriter`;
-   sesuai keputusan 12–16 overview.
-2. `toggle_sync` wajib memicu sinkronisasi saat dicentang (sekarang hanya mengubah flag) dan berhenti
-   memperbarui saat dilepas.
-3. Tes kriteria S2: centang produk baru → task muncul; lepas centang → pembaruan berhenti, data lama tetap;
-   produk lain tidak pernah ikut tertarik; banner "sinkron terakhir" memakai `sync_runs`.
+### S2b — halaman Task lintas produk (`/tasks`)
 
-Kriteria selesai S2 (dari rencana eksekusi): mencentang produk baru memunculkan task-nya, melepas centang
-menghentikan pembaruan tanpa menghapus data lama, produk lain tidak pernah ikut tertarik.
+- Menu **Task** di sidebar untuk semua user (bukan lead-only).
+- Filter sepenuhnya server-side lewat query string: `product` (multi, comma), `status` (multi, comma),
+  `assignee` (multi, comma + token `__unassigned__`), `q` (id/judul/assignee), `reported_from`/`reported_to`,
+  `page`, `sort` (`reported` default | `status`). Halaman 50 baris.
+- `DELETED` dikecualikan secara default; `?status=DELETED` menampilkannya, `?status=__all__` semua.
+- Scope tetap: hanya task dari produk `is_synced = true`.
+- `GET /tasks/export` mengembalikan TSV (header + baris terfilter, cap 10.000) sesuai filter aktif.
+-- Catatan kuirk: framework hanya membaca nilai terakhir untuk query berulang, jadi multi-nilai WAJIB
+  comma-separated (`?product=A,B`), bukan `?product=A&product=B`.
+
+### S2c — tarik daftar karyawan dari TaskMgr
+
+- Tombol **\"Tarik daftar karyawan dari TaskMgr\"** di halaman `/employees` (Lead only, policy `employees.manage`).
+- Panggil `GET /api/v1/master/users` (TaskMgr) pakai service token → 70 user aktif (`id`, `displayName`, `username`, `role`).
+- Upsert ke tabel `users` match by `taskmgr_user_id` (TaskMgr `id`):
+  - `taskmgr_user_id` = TaskMgr `id`
+  - `taskmgr_username` = TaskMgr `username`
+  - `name` = `displayName` (fallback `username`) — **hanya di-create; manual edit di `/employees` tidak ditimpa**.
+  - `email` = `{username}@taskmgr.local` (default, tidak diubah jika sudah ada).
+- Kembalikan `(created, updated)` count → flash message + reload.
+- Setelah tarik: direktori lokal berisi 70 karyawan, filter Assignee di `/tasks` dan `/products/{code}/tasks` menampilkan nama, bukan ID mentah.
 
 Catatan: frontend sudah **Vue 3 + Inertia v3** (`resources/js/app.ts`, halaman `.vue`, layout persisten
 `layouts/AppLayout.vue` dipasang lewat opsi `layout` di `createInertiaApp`; Login/Error/Welcome tanpa layout).
 Tipe shared props ada di `resources/js/types/inertia.d.ts` (augmentasi `InertiaConfig.sharedPageProps`).
 Title halaman diset di server dengan `head::merge(Head::new().title(..))`, bukan `<Head>` di client.
+
+### UI tugas — pemadatan tabel, filter, dan aksi (14 Des)
+
+Berkas: `resources/js/pages/Products/Tasks.vue`, `resources/js/pages/Tasks/Index.vue`,
+`resources/js/components/tasks/{TaskFilterBar.vue,filters.ts}`, `resources/js/pages/Products/Index.vue`.
+
+- **Tabel dipadatkan**: kolom Produk/Modul/Tipe tidak lagi jadi tiga kolom — jadi pill kecil di bawah Judul.
+- **Tampilan tree**: `taskTree` menyusun parent → child dari `parent_external_id`, anak diindentasi; kolom
+  Parent tetap ada dan bisa diklik untuk membuka detail parent.
+- **Warna badge status** meniru `task-mgr-mgr` (REPORTED abu, IN_DEV biru, DEV_DONE ungu, QA_IN_PROGRESS
+  amber, QA_DONE kuning, QC_IN_PROGRESS cyan, QC_DONE hijau, HOLD oranye, DELETED merah).
+- **DELETED** selalu ada di dropdown Status Filter: di `/tasks` selalu ditambahkan server-side di
+  `filter_options` (walau belum ada barisnya), di `/products/{code}/tasks` ditambahkan di `barOptions`.
+- **Filter tersimpan** di localStorage (product, status, assignee, q, tanggal, sort, quick filter) dan
+  **langsung diterapkan saat halaman dibuka** (URL-mode memanggil `apply()` setelah restore).
+- **Quick Filter** lewat tombol "Lanjutan": *Butuh Development* (REPORTED/IN_DEV/HOLD), *Selesai Dev*
+  (DEV_DONE/QA_*/QC_*), *Butuh FU* (HOLD atau `blocked`). Pencocokan status case-insensitive
+  (`resolveQuickFilterStatuses`).
+- **Batch sync**: checkbox per baris + "Sinkronkan ulang (N)" → `POST /products/batch-sync` (validasi
+  `BatchSyncInput`, policy `products.manage`).
+- **Panel detail**: semua field `tasks_cache` termasuk blocked + link "Buka di TaskManager"
+  (`https://taskmanager.apps.sismedika.com/tasks/{external_id}`) dan tombol Ambil / Dev Done / Worklog.
+- Kolom baru `tasks_cache`: `blocked` (flag manual, tidak ditimpa sync), `parent_external_id`, `is_subtask`.
+
+**Belum jalan:** tombol Ambil / Dev Done / Worklog memanggil `/api/tm/*` dan `/api/worklog`, dan endpoint itu
+belum ada di backend Rust — lihat "Langkah berikutnya" 1–2. `actorUserID` masih string kosong.
 
 ## Selesai yang perlu diketahui
 
@@ -105,11 +151,11 @@ dulu (lihat Catatan lingkungan).
     cd ~/rust/example-app
     docker start kpi-postgres        # pastikan PG jalan (OrbStack)
     cargo run -- migrate
-    cargo test                       # hasil terakhir (11 Des): 25 tes, semua lulus
+    cargo test                       # hasil terakhir (14 Des): 55 tes, semua lulus
     npm run types:check              # vue-tsc, bersih
     npm run check                    # vp check (format + lint type-aware), bersih
     npm run build                    # lulus
-    cargo clippy --all-targets       # tanpa peringatan
+    cargo clippy --all-targets       # 14 Des: tanpa peringatan
     npm run dev                      # server 8000 + queue + vite 5173
 
 Uji manual terakhir (11 Des, headless Chrome): `/login` dan `/about` ter-mount oleh Vue (`data-v-app`), title
@@ -160,12 +206,23 @@ server `Masuk · KPI Tim Developer`; `GET /` → 302 ke `/login`. Ulang via `car
 
 ## Langkah berikutnya
 
-1. Selesaikan S2 + P0: skema `system`/`external_id`, `external_refs`, trait `TaskCatalog`/`TaskWriter`,
-   `toggle_sync` memicu job, tes kriteria S2. Lalu commit (migration + model + action + halaman + dokumen).
-2. Lanjut S3 (Plan POA inline + ekspor TSV) — format ekspor wajib mengikuti §5.11 overview; rujukan task
+1. **Aksi tulis ke TaskMgr (Take / Dev Done)** — handler baru `POST /products/{code}/tasks/{id}/actions/{action}`
+   memakai `taskmgr_token` milik pengguna dari sesi login (sudah disimpan saat login), jadi aksi tercatat atas
+   nama user yang benar. Tanpa ini halaman Task masih baca-saja.
+   - **UI sudah siap 14 Des** (tombol Ambil / Dev Done / Worklog di panel detail + aksi baris tabel), tetapi
+     masih memanggil `/api/tm/api/v1/tasks/{id}/take` dan `/dev-done` — **endpoint itu belum ada di backend
+     Laravel Rust**. Rujukan perilaku: `task-mgr-mgr/task-viewer` (`tmPost`, body `{ actorUserID }`).
+2. **Worklog** — TaskMgr tidak punya API worklog; penulisan hanya lewat form web `POST /tasks/:id/worklogs`
+   dengan cookie sesi + `X-CSRF-Token`. Perlu keputusan: simpan cookie sesi user, atau jalankan proxy terpisah
+   seperti `task-mgr-mgr/task-viewer`. Rujukan: `task-mgr-mgr/task-viewer/server/routes/worklog.js`
+   (body `taskId`, `description`, `date`, `hours`; form-urlencoded).
+3. Lanjut S3 (Plan POA inline + ekspor TSV) — format ekspor wajib mengikuti §5.11 overview; rujukan task
    lewat `external_refs`, bukan kolom baru.
-3. Setelah S4–S6 hidup, kerjakan P1 integrasi (`design/integration-architecture.md` §8): `api_clients` +
+4. Setelah S4–S6 hidup, kerjakan sisa P1 integrasi (`design/integration-architecture.md` §8): `api_clients` +
    endpoint baca `/api/v1/*`, `integration_outbox` + satu konsumen webhook nyata.
+
+Utang teknis yang diketahui: filter blocker/sprint menunggu tabel tag. Kolom `parent_external_id` + `is_subtask`
+sudah ada di `tasks_cache` (14 Des) dan dipakai untuk tampilan tree di frontend.
 
 Aturan yang harus dipegang saat mengerjakan slice berikutnya: tidak ada task/nomor task lokal, layar tidak
 memanggil TaskMgr saat request, nama master disimpan sebagai kode, dan rujukan sistem lain lewat

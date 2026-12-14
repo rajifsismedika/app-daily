@@ -2,6 +2,7 @@
 defineProps<{
     label?: string;
     disabled?: boolean;
+    indeterminate?: boolean;
 }>();
 
 const checked = defineModel<boolean>({ required: true });
@@ -13,8 +14,10 @@ const checked = defineModel<boolean>({ required: true });
             v-model="checked"
             type="checkbox"
             :disabled="disabled"
+            :indeterminate="indeterminate"
             class="h-4 w-4 rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
         />
         <span v-if="label">{{ label }}</span>
+        <slot />
     </label>
 </template>

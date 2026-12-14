@@ -14,15 +14,12 @@ pub struct SyncProductJob {
 #[job(queue = "sync", tries = 3, backoff = [30.seconds()], timeout = 2.minutes())]
 impl SyncProductJob {
     async fn handle(self, taskmgr: Section<TaskMgr>) -> Result<()> {
-        // Section implements Deref, so we can access fields directly
-        let services = taskmgr;
-
         // Start sync run
         let sync_run = start_sync_run(&self.product_code).await?;
         info!(product_code = %self.product_code, sync_run_id = sync_run.id, "Started sync run");
 
         // Perform sync
-        match sync_product_tasks(services, &self.product_code).await {
+        match sync_product_tasks(&taskmgr, &self.product_code).await {
             Ok((fetched, upserted)) => {
                 // Update product is_synced = true
                 let now = laravel::now();

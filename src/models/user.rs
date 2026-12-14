@@ -71,4 +71,16 @@ impl UserPolicy {
             Access::deny_as_not_found()
         }
     }
+
+    pub async fn manage(user: &User) -> Access {
+        let can = user
+            .can(spatie_permission::permission_to("employees.manage"), ())
+            .await
+            .unwrap_or(false);
+        if can {
+            Access::allow()
+        } else {
+            Access::deny_as_not_found()
+        }
+    }
 }

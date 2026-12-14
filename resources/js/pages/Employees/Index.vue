@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { router } from '@inertiajs/vue3';
-import { reactive, ref } from 'vue';
+import { router, usePage } from '@inertiajs/vue3';
+import { reactive, ref, computed } from 'vue';
 
 import BaseTable from '@/components/ui/BaseTable.vue';
 
@@ -18,6 +18,10 @@ defineProps<{
     employees: Employee[];
 }>();
 
+const page = usePage();
+
+const isLead = computed(() => page.props.can.roles.includes('lead'));
+
 const levelOptions = ['junior', 'senior', 'lead'];
 const roleOptions = [
     { value: 'anggota', label: 'Anggota' },
@@ -32,6 +36,27 @@ const form = reactive({
     joined_at: '',
     left_at: '',
 });
+
+const pullingMaster = ref(false);
+
+async function pullMaster() {
+    if (!isLead.value) return;
+    pullingMaster.value = true;
+    try {
+        await router.post(
+            '/employees/pull-master',
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    router.reload();
+                },
+            },
+        );
+    } finally {
+        pullingMaster.value = false;
+    }
+}
 
 function startEdit(employee: Employee) {
     editing.value = employee.id;
@@ -74,7 +99,19 @@ function isActive(employee: Employee): boolean {
 
 <template>
     <div class="flex flex-col gap-6">
-        <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Karyawan</h1>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Karyawan</h1>
+            <div v-if="isLead" class="flex gap-2">
+                <button
+                    type="button"
+                    :disabled="pullingMaster"
+                    @click="pullMaster"
+                    class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:pointer-events-none disabled:opacity-50"
+                >
+                    {{ pullingMaster ? 'Mengambil…' : 'Tarik daftar karyawan dari TaskMgr' }}
+                </button>
+            </div>
+        </div>
 
         <div
             class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"

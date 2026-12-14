@@ -7,8 +7,8 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::Valid;
 
-use crate::actions::taskmgr::{self, Outcome};
 use crate::config::services::TaskMgr;
+use crate::integration::taskmgr::{Outcome, authenticate, fallback};
 use crate::models::User;
 
 #[laravel::input]
@@ -35,10 +35,10 @@ pub async fn login(
 ) -> laravel::Result<Redirect> {
     let username = form.username.trim().to_string();
 
-    match taskmgr::authenticate(&taskmgr.base_url, &username, form.password.as_str()).await {
+    match authenticate(&taskmgr.base_url, &username, form.password.as_str()).await {
         Outcome::Authenticated(remote) => {
             let user = find_or_create_user(&username, &remote.user.id).await?;
-            taskmgr::store_fallback(user.id, form.password.as_str()).await?;
+            fallback::store(user.id, form.password.as_str()).await?;
 
             // Check if user has left the team.
             let now = laravel::time::today();
@@ -60,9 +60,10 @@ pub async fn login(
 
         Outcome::Unreachable => {
             let stored = match User::first_where(User::taskmgr_username.eq(&username)).await? {
-                Some(user) => taskmgr::fallback::verify(&user, form.password.as_str())
-                    .await?
-                    .then_some(user),
+                Some(user) => {
+                    let verified = fallback::verify(&user, form.password.as_str()).await?;
+                    if verified { Some(user) } else { None }
+                }
                 None => None,
             };
 

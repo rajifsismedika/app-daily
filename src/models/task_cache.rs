@@ -2,11 +2,12 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use serde::Deserialize;
 
-#[model]
+#[model(table = "tasks_cache")]
 #[derive(Deserialize)]
 pub struct TaskCache {
     pub id: i64,
-    pub taskmgr_task_id: String,
+    pub system: String,
+    pub external_id: String,
     pub product_code: String,
     pub module_code: Option<String>,
     pub title: String,
@@ -20,6 +21,9 @@ pub struct TaskCache {
     pub synced_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    pub blocked: bool,
+    pub parent_external_id: Option<String>,
+    pub is_subtask: bool,
 }
 
 #[factory(TaskCache)]
@@ -28,7 +32,8 @@ pub struct TaskCacheFactory;
 impl TaskCacheFactory {
     pub fn definition(fake: &mut Faker) -> impl IntoCreate<TaskCache> {
         create!(TaskCache {
-            taskmgr_task_id: fake.uuid().to_string(),
+            system: "taskmgr".to_string(),
+            external_id: fake.uuid().to_string(),
             product_code: format!("PRD-{:04}", fake.number(1..=9999)),
             module_code: Some(fake.word()),
             title: fake.sentence(),
@@ -40,6 +45,9 @@ impl TaskCacheFactory {
             dev_done_at: None,
             qc_done_at: None,
             synced_at: Some(laravel::now()),
+            blocked: false,
+            parent_external_id: None,
+            is_subtask: false,
         })
     }
 }
