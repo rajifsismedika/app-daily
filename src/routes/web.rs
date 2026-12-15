@@ -19,6 +19,7 @@ pub fn routes(route: &mut Router) {
         route.get("/tasks/export", tasks::export);
         route.post("/tasks/{external_id}/take", tasks::take);
         route.post("/tasks/{external_id}/dev-done", tasks::dev_done);
+        route.get("/tasks/{external_id}/detail", tasks::detail);
         route.post("/tasks/{external_id}/worklogs", worklogs::store);
 
         route.prefix("/worklogs").group(|route| {

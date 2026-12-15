@@ -12,6 +12,7 @@ import {
     statusBadgeClass,
     type TaskFilterOptions,
     type TaskFiltersEcho,
+    type TaskFilterState,
 } from '@/components/tasks/filters';
 
 interface TaskRow {
@@ -62,6 +63,83 @@ const selectedTask = ref<TaskRow | null>(null);
 const showWorklog = ref(false);
 const showAddToPlan = ref(false);
 
+// --- Client-side filtering with tree awareness (Excel-style like task-mgr-mgr) ---
+// The server returns ALL tasks for selected products; we filter here so parents
+// of matching children stay visible as containers.
+
+// Parse echoed filters into reactive state
+const filterProducts = ref<string[]>(props.filters.product || []);
+const filterStatuses = ref<string[]>(props.filters.status || []);
+const filterAssignees = ref<string[]>(props.filters.assignee || []);
+const filterSearch = ref<string>(props.filters.q || '');
+const filterReportedFrom = ref<string | null>(props.filters.reported_from || null);
+const filterReportedTo = ref<string | null>(props.filters.reported_to || null);
+const filterSort = ref<string>(props.filters.sort || 'reported');
+
+// Sync filter state back to URL (debounced)
+function updateFilters() {
+    const params: Record<string, string> = {};
+    if (filterProducts.value.length) params.product = filterProducts.value.join(',');
+    if (filterStatuses.value.length) params.status = filterStatuses.value.join(',');
+    if (filterAssignees.value.length) params.assignee = filterAssignees.value.join(',');
+    if (filterSearch.value.trim()) params.q = filterSearch.value.trim();
+    if (filterReportedFrom.value) params.reported_from = filterReportedFrom.value;
+    if (filterReportedTo.value) params.reported_to = filterReportedTo.value;
+    if (filterSort.value !== 'reported') params.sort = filterSort.value;
+    
+    router.get('/tasks', params, { preserveState: true, preserveScroll: true, replace: true });
+}
+
+// Debounced URL sync
+let filterDebounce: ReturnType<typeof setTimeout> | null = null;
+function scheduleFilterSync() {
+    if (filterDebounce) clearTimeout(filterDebounce);
+    filterDebounce = setTimeout(updateFilters, 150);
+}
+
+// Column matchers (Excel-style: own values only, empty = All)
+function matchesProduct(task: TaskRow): boolean {
+    return filterProducts.value.length === 0 || filterProducts.value.includes(task.product_code);
+}
+function matchesStatus(task: TaskRow): boolean {
+    return filterStatuses.value.length === 0 || filterStatuses.value.includes(task.status);
+}
+function matchesAssignee(task: TaskRow): boolean {
+    if (filterAssignees.value.length === 0) return true;
+    const assignee = task.taken_by_user_id || task.pre_assigned_user_id;
+    if (!assignee) return filterAssignees.value.includes('__unassigned__');
+    return filterAssignees.value.includes(assignee);
+}
+function matchesSearchText(task: TaskRow): boolean {
+    const q = filterSearch.value.trim().toLowerCase();
+    if (!q) return true;
+    const haystack = [
+        task.external_id,
+        task.title,
+        task.assignee_name,
+        task.taken_by_name || '',
+        task.pre_assigned_name || '',
+    ].join(' ').toLowerCase();
+    return haystack.includes(q);
+}
+function matchesDateRange(task: TaskRow): boolean {
+    const from = filterReportedFrom.value;
+    const to = filterReportedTo.value;
+    if (!from && !to) return true;
+    if (!task.created_at) return false;
+    const day = task.created_at.slice(0, 10);
+    return (!from || day >= from) && (!to || day <= to);
+}
+
+// Row matches all active filters (AND across columns)
+function matchesColumn(task: TaskRow): boolean {
+    return matchesProduct(task)
+        && matchesStatus(task)
+        && matchesAssignee(task)
+        && matchesSearchText(task)
+        && matchesDateRange(task);
+}
+
 // Build task tree from flat list (parent/child hierarchy)
 const taskMap = computed(() => {
     const map: Record<string, TaskRow> = {};
@@ -71,6 +149,7 @@ const taskMap = computed(() => {
     return map;
 });
 
+// Excel-style tree filtering: a node renders if it matches columns OR has visible children
 const taskTree = computed(() => {
     if (!props.tasks.length) return [];
     const map = taskMap.value;
@@ -82,9 +161,18 @@ const taskTree = computed(() => {
             roots.push(task);
         }
     });
+
+    // collectVisible: filter children first, then keep node if it matches OR has visible children
+    const collectVisible = (node: TaskRow): boolean => {
+        if (!node.children) return matchesColumn(node);
+        node.children = node.children.filter(collectVisible);
+        return matchesColumn(node) || node.children.length > 0;
+    };
+
+    const visibleRoots = roots.filter(collectVisible);
     // Sort roots by created_at descending (newest first)
-    roots.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    return roots;
+    visibleRoots.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    return visibleRoots;
 });
 
 // Flatten tree with depth for rendering
@@ -110,6 +198,17 @@ const exportUrl = computed(() => {
 
     return search ? `/tasks/export?${search}` : '/tasks/export';
 });
+
+// Sync local filter refs from TaskFilterBar change event
+function onFilterChange(state: TaskFilterState) {
+    filterProducts.value = state.product || [];
+    filterStatuses.value = state.status || [];
+    filterAssignees.value = state.assignee || [];
+    filterSearch.value = state.q || '';
+    filterReportedFrom.value = state.dates?.reported?.from || null;
+    filterReportedTo.value = state.dates?.reported?.to || null;
+    filterSort.value = state.sort || 'reported';
+}
 
 function openTask(task: TaskRow) {
     selectedTask.value = task;
@@ -202,7 +301,13 @@ function handleKeydown(event: KeyboardEvent) {
             </div>
         </div>
 
-        <TaskFilterBar :filters="filterState" :options="options" base-url="/tasks" />
+        <TaskFilterBar
+            :filters="filterState"
+            :options="options"
+            base-url="/tasks"
+            mode="local"
+            @change="onFilterChange"
+        />
 
         <div
             class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"

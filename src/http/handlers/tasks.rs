@@ -1,9 +1,13 @@
 use crate::actions::task_actions::{TaskAction, queue_task_action, queued_actions};
+use crate::config::services::TaskMgr;
 use crate::http::handlers::worklogs;
+use crate::integration::taskmgr::tasks::fetch_task_detail;
 use crate::models::{Product, TaskCache, User};
 use laravel::auth::{Access, Authenticated, policy};
+use laravel::config::Section;
 use laravel::db::{self, Builder, Condition, col};
 use laravel::head::{self, Head};
+use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, civil::Date};
@@ -75,14 +79,34 @@ pub struct FilterOptions {
 pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>) -> laravel::Result<Page> {
     let products = synced_products().await?;
     let codes = product_codes(&products);
-    let tasks = filtered_tasks(&filters, &codes)?.get().await?;
+
+    // Get product codes to fetch from (selected products or all synced)
+    let product_codes = if filters.products().is_empty() {
+        codes.clone()
+    } else {
+        filters.products()
+    };
+
+    // Get all tasks for the selected products first
+    let all_tasks = TaskCache::query()
+        .filter(TaskCache::product_code.is_in(product_codes.clone()))
+        .order_by(TaskCache::created_at.desc())
+        .order_by(TaskCache::id.desc())
+        .get()
+        .await?;
+
+    // Apply filters to get matching tasks
+    let filtered_tasks = apply_filters(&filters, &all_tasks)?;
+
+    // Include parent tasks of matching children (recursively) for tree display
+    let tasks_with_parents = include_parent_tasks(&filtered_tasks, &all_tasks)?;
 
     let options = filter_options(products, &codes).await?;
 
     // Resolve assignee names from users table
-    let enriched_tasks = resolve_assignee_names(&tasks).await?;
+    let enriched_tasks = resolve_assignee_names(&tasks_with_parents).await?;
 
-    let task_actions = queued_actions(&tasks).await?;
+    let task_actions = queued_actions(&tasks_with_parents).await?;
     let worklog_entries = worklogs::recent_entries(&user).await?;
     let worklog_session = worklogs::session_ready(&user).await?;
 
@@ -124,6 +148,121 @@ fn filtered_tasks(filters: &TaskFilters, codes: &[String]) -> laravel::Result<Bu
             .order_by(TaskCache::created_at.desc())
             .order_by(TaskCache::id.desc()),
     })
+}
+
+/// Apply filters to an in-memory task list (for parent inclusion logic).
+fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<Vec<TaskCache>> {
+    let product_codes = filters.products();
+    let statuses = filters.statuses();
+    let every_status = statuses.iter().any(|status| status.eq_ignore_ascii_case(ALL_STATUSES));
+    let assignees = filters.assignees();
+    let assigned: Vec<String> = assignees
+        .iter()
+        .filter(|assignee| *assignee != UNASSIGNED)
+        .cloned()
+        .collect();
+    let search_term = filters.search();
+
+    let mut result: Vec<TaskCache> = tasks
+        .iter()
+        .filter(|task| {
+            // Product filter
+            if !product_codes.is_empty() && !product_codes.contains(&task.product_code) {
+                return false;
+            }
+
+            // Status filter
+            if !every_status {
+                if statuses.is_empty() && task.status.eq_ignore_ascii_case("deleted") {
+                    return false;
+                }
+                if !statuses.is_empty() && !statuses.contains(&task.status) {
+                    return false;
+                }
+            }
+
+            // Assignee filter
+            if !assignees.is_empty() {
+                let assignee = task.taken_by_user_id.as_deref().or(task.pre_assigned_user_id.as_deref());
+                let is_unassigned = assignee.is_none();
+                let match_assigned = assignee.map(|a| assigned.iter().any(|s| s == a)).unwrap_or(false);
+                let match_unassigned = is_unassigned && assignees.iter().any(|a| a == UNASSIGNED);
+                if !match_assigned && !match_unassigned {
+                    return false;
+                }
+            }
+
+            // Search filter
+            if let Some(term) = search_term {
+                let term = term.to_lowercase();
+                let haystack = format!(
+                    "{} {} {} {}",
+                    task.external_id,
+                    task.title,
+                    task.taken_by_user_id.as_deref().unwrap_or(""),
+                    task.pre_assigned_user_id.as_deref().unwrap_or("")
+                ).to_lowercase();
+                if !haystack.contains(&term) {
+                    return false;
+                }
+            }
+
+            // Date range filter
+            if let Some(from) = filters.reported_from {
+                if task.created_at < day_start(from).unwrap_or_default() {
+                    return false;
+                }
+            }
+            if let Some(to) = filters.reported_to {
+                if task.created_at > day_start(to).unwrap_or_default() {
+                    return false;
+                }
+            }
+
+            true
+        })
+        .cloned()
+        .collect();
+
+    // Sort
+    match filters.sort.as_str() {
+        "status" => result.sort_by(|a, b| a.status.cmp(&b.status).then_with(|| b.id.cmp(&a.id))),
+        _ => result.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id))),
+    }
+
+    Ok(result)
+}
+
+/// Include parent tasks of matching children (recursively) for tree display.
+fn include_parent_tasks(matching: &[TaskCache], all_tasks: &[TaskCache]) -> laravel::Result<Vec<TaskCache>> {
+    let mut included: std::collections::HashSet<String> = matching.iter().map(|t| t.external_id.clone()).collect();
+    let mut queue: Vec<String> = matching.iter().map(|t| t.external_id.clone()).collect();
+
+    // Build lookup map for all tasks
+    let task_map: std::collections::HashMap<String, &TaskCache> = all_tasks
+        .iter()
+        .map(|t| (t.external_id.clone(), t))
+        .collect();
+
+    // Walk up parent chain for each matching task
+    while let Some(external_id) = queue.pop() {
+        if let Some(task) = task_map.get(&external_id) {
+            if let Some(parent_id) = &task.parent_external_id {
+                if included.insert(parent_id.clone()) {
+                    queue.push(parent_id.clone());
+                }
+            }
+        }
+    }
+
+    // Collect all included tasks, preserving original sort order (by created_at desc)
+    let mut result: Vec<TaskCache> = all_tasks
+        .iter()
+        .filter(|t| included.contains(&t.external_id))
+        .cloned()
+        .collect();
+
+    Ok(result)
 }
 
 /// DELETED tasks stay out of the list unless the filter asks for them, because a deleted task in
@@ -429,4 +568,14 @@ pub async fn dev_done(user: Authenticated<User>, Valid(input): Valid<TaskActionI
         Ok(_) => Ok(Redirect::back().with("success", "Permintaan Dev Done dikirim ke TaskMgr")),
         Err(error) => Ok(Redirect::back().with("error", error.to_string())),
     }
+}
+
+pub async fn detail(
+    _user: Authenticated<User>,
+    taskmgr: Section<TaskMgr>,
+    Params(external_id): Params<String>,
+) -> laravel::Result<Response> {
+    let task = fetch_task_detail(&taskmgr, &external_id).await?;
+
+    Ok(Response::new(Json(task)))
 }

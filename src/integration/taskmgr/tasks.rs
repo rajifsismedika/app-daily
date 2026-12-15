@@ -1,7 +1,7 @@
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use laravel::{Result, http::client};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::authenticate::service_token;
@@ -10,7 +10,7 @@ use crate::models::{TaskCache, link};
 const TASKS_PAGE_SIZE: i64 = 100;
 const SYSTEM: &str = "taskmgr";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct TaskMgrTask {
     #[serde(rename = "taskID")]
     pub task_id: String,
@@ -179,6 +179,30 @@ pub async fn sync_product_tasks(taskmgr: &TaskMgr, product_code: &str) -> Result
     }
 
     Ok((total_fetched, total_upserted))
+}
+
+/// Fetch a single task detail from TaskMgr by external ID.
+/// Returns full task data including description, discussion, etc.
+pub async fn fetch_task_detail(taskmgr: &TaskMgr, external_id: &str) -> Result<TaskMgrTask> {
+    let token = service_token(taskmgr).await?;
+    let url = format!(
+        "{}/api/v1/tasks/{}",
+        taskmgr.base_url.trim_end_matches('/'),
+        external_id
+    );
+
+    let response = client::get(&url)
+        .token(&token)
+        .await
+        .map_err(|_| laravel::Error::msg("Failed to connect to TaskMgr"))?;
+
+    if !response.successful() {
+        let status = response.status();
+        return Err(laravel::Error::msg(format!("TaskMgr task detail API failed: {status}")));
+    }
+
+    let task: TaskMgrTask = response.json()?;
+    Ok(task)
 }
 
 pub fn parse_timestamp(value: Option<&str>) -> Option<Timestamp> {

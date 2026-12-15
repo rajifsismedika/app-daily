@@ -401,9 +401,17 @@ async function openTaskDetail(task: TaskCache) {
     uiState.showDetailPanel = true;
 
     try {
-        // In the future, fetch detail from API
-        // For now, just use the task data we have
-        await nextTick();
+        // Fetch full task detail from TaskMgr (includes description, discussion, etc.)
+        const response = await fetch(`/tasks/${encodeURIComponent(task.external_id)}/detail`, {
+            headers: { Accept: 'application/json' },
+        });
+        if (response.ok) {
+            const detail = await response.json();
+            // Merge with existing task data (preserve local fields like assignee_name, etc.)
+            uiState.selectedTask = { ...uiState.selectedTask, ...detail };
+        }
+    } catch (err) {
+        console.warn('Failed to fetch task detail from TaskMgr:', err);
     } finally {
         uiState.detailLoading = false;
     }
