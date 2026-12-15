@@ -31,11 +31,9 @@ const defaultWeek = computed(() => {
     return monday.toISOString().split('T')[0];
 });
 
-// Default exec_date: tomorrow
+// Default exec_date: empty (developer isi kapan mau kerjakan)
 const defaultExecDate = computed(() => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split('T')[0];
+    return '';
 });
 
 function resetForm() {
@@ -206,7 +204,7 @@ const formatWeekLabel = (dateStr: string) => {
                             class="w-full rounded border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                         />
                         <p class="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                            Default: besok ({{ formatWeekLabel(defaultExecDate) }})
+                            Opsional — isi kapan developer mau kerjakan (kosong = belum tentu)
                         </p>
                         <p v-if="errors.exec_date" class="mt-1 text-xs text-red-600 dark:text-red-400">
                             {{ errors.exec_date[0] }}
