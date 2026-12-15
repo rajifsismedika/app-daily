@@ -6,12 +6,14 @@ disebut. Otoritas: [`kpi-app-overview.md`](design/kpi-app-overview.md) (keputusa
 [`kpi-app-execution-plan.md`](design/kpi-app-execution-plan.md) (skema, aturan, slice) → berkas ini
 (status).
 
-Terakhir diperbarui: 14 Des 2026.
+Terakhir diperbarui: 15 Des 2026.
 
 ## Status sekarang
 
-Fase: **Day-1**, S0–S2c selesai (termasuk P0 arsitektur integrasi), ditambah **F1 manajemen peran** dan
-**penyempurnaan UI tugas (14 Des)**. Berikutnya: aksi tulis TaskMgr (Take/Dev Done/Worklog) lalu **S3**.
+Fase: **Day-1**, S0–S2c + **S3 (Plan POA + ekspor TSV)** + **S4 Worklog (backend + UI)** +
+**S5 tahap 1 (Support backend)** selesai, termasuk P0 arsitektur integrasi, **F1 manajemen peran**,
+**penyempurnaan UI tugas (14 Des)**, dan **aksi tulis TaskMgr via outbox**. Berikutnya: **S5 tahap 2**
+(Support UI) lalu S6–S10.
 
 Posisi yang mengikat sekarang: TaskMgr tetap sistem pencatat task; aplikasi ini workspace harian + lapisan
 data KPI, bukan task manager kedua. Tidak ada task/nomor task lokal, layar tidak memanggil TaskMgr saat
@@ -25,7 +27,12 @@ request, rujukan ke sistem lain lewat `external_refs` (detail: `integration-arch
 | S2 | Halaman Produk + sinkronisasi task | DONE |
 | S2b | Halaman Task lintas produk (`/tasks`) — filter server-side + ekspor TSV | DONE |
 | S2c | Tarik daftar karyawan dari TaskMgr → direktori lokal | DONE |
-| S3–S10 | Plan POA, worklog, support, catatan, penilaian, backfill, ekspor, cutover | READY (belum mulai) |
+| S3 | Plan POA inline + ekspor weekly plan TSV | DONE |
+| S4a | Worklog backend: `worklog_entries`, sesi web TaskMgr, outbox + job taksonomi error | DONE |
+| S4b | Worklog UI: form inline + halaman status kirim + flush setelah login | DONE |
+| S5a | Support backend: `support_captures`, create-task client, capture→task+worklog+plan transaksional | DONE |
+| S5b | Support UI: form "Catat Support" + daftar capture | READY (belum mulai) |
+| S6–S10 | Catatan+bukti, penilaian, backfill, ekspor periode, cutover | READY (belum mulai) |
 
 ## S2 + P0 arsitektur — SELESAI 11 Des
 
@@ -172,7 +179,7 @@ dulu (lihat Catatan lingkungan).
     cd ~/rust/example-app
     docker start kpi-postgres        # pastikan PG jalan (OrbStack)
     cargo run -- migrate
-    cargo test                       # hasil terakhir (14 Des): 55 tes, semua lulus
+    cargo test                       # hasil terakhir (15 Des): 99 tes, semua lulus
     npm run types:check              # vue-tsc, bersih
     npm run check                    # vp check (format + lint type-aware), bersih
     npm run build                    # lulus
@@ -225,23 +232,178 @@ server `Masuk · KPI Tim Developer`; `GET /` → 302 ke `/login`. Ulang via `car
 - Task create menerima `isSupport`, `isAdHoc`, `adHocRaisedBy`, `adHocReason`, `preAssignedUserID`, `reportedAt`
   — dipakai untuk support cepat (§5.6 overview).
 
+### S3 — Plan POA + ekspor weekly plan (15 Des)
+
+Berkas: `database/migrations/2026_12_15_090000_create_plan_items_table.rs`, `src/models/plan_item.rs`,
+`src/actions/plan.rs`, `src/http/handlers/plans.rs`, `src/routes/web.rs`,
+`resources/js/pages/Plans/Index.vue`, `resources/js/layouts/AppLayout.vue`, `tests/plans.rs`, `tests/plans_http.rs`.
+
+- **Halaman `/plans`** — pemilih minggu di query `?week=YYYY-MM-DD` (server menormalkan ke Senin), Lead bisa pilih
+  karyawan lewat `?employee=`. Tabel editable inline (judul, produk, tanggal eksekusi, prioritas, status, blocker,
+  tanggal selesai), form tambah baris, hapus per baris, tombol **Carry over dari minggu lalu**, blok read-only
+  **Selesai tak terencana**, dan tautan **Ekspor TSV**. Menu `Plan` di sidebar untuk semua user.
+- **`plan_items`** menyimpan kode (`high/medium/low`, `not_started/in_progress/blocked/done/declined`), bukan label;
+  rujukan task tetap lewat `external_refs` (tidak ada kolom task).
+- **`src/actions/plan.rs`**: `week_start` (satu-satunya normalisasi Senin), `create_item`/`update_item` (validasi
+  kode, `first_planned` = histori dan tidak dihitung ulang saat edit), `carry_over` (idempoten; dedup per
+  `(product_code, title)` karena rujukan task tidak ada di kolom; `exec_date`/`done_date` dikosongkan),
+  `unplanned_done` (baca `tasks_cache` yang `dev_done_at`-nya di minggu itu dan belum masuk plan),
+  `weekly_plan_tsv`.
+- **Ekspor TSV** mengikuti aturan §4.6: header 11 kolom (`Project, Task, Execution Date, Priority, Is AdHoc,
+  Carry Over, First Planned, Blocker / Issue, Status, Done Date, PIC`), nama berkas `weekly-plan_<Senin>.tsv`,
+  `Y`/`N` untuk flag, `Done Date` hanya bila di dalam minggu, tab/newline dibersihkan, baris tak terencana
+  memakai `Not planned`/`Done`. **Priority/Status diekspor sebagai label legacy** (`High`, `In Progress`, …),
+  bukan kode — sumber label: `task-mgr-mgr/task-viewer/src/WeeklyPlanPage.vue`.
+- **Otorisasi**: anggota hanya melihat/mengubah barisnya sendiri (baris orang lain → 404, termasuk mengirim
+  `employee_id` orang lain saat create); Lead butuh permission `plans.manage`.
+- Tes: 4 tes aksi (`tests/plans.rs`) + 10 tes HTTP (`tests/plans_http.rs`) — guest diblokir, scope anggota,
+  create untuk orang lain oleh Lead, kode invalid tidak menulis DB, create/update/delete, carry-over idempoten,
+  header/filename ekspor.
+
+Catatan: halaman belum diuji di browser sungguhan (butuh login TaskMgr); resolusi komponen Inertia tertutup tes
+fitur, `npm run types:check` + `npm run check` bersih.
+
+### Recon S4 Worklog (15 Des) — Opsi A layak
+
+- **Login API tidak memberi cookie.** `POST /api/v1/auth/login` (dipakai `authenticate.rs:32`) hanya mengembalikan
+  JWT. Cookie web berasal dari login form **kedua**: `POST {base}/auth/login` (urlencoded `username`+`password`,
+  tanpa CSRF) → `Set-Cookie: taskmgn_session` + `taskmgn_csrf` (~24 jam). Rujukan
+  `task-mgr-mgr/task-viewer/server/auth.js:42-57`, `routes/worklog.js:35-47`.
+- **CSRF double-submit** — nilai cookie `taskmgn_csrf` dikirim sebagai header `X-CSRF-Token`; tidak perlu scrape
+  halaman (`worklog.js:43-44,57`).
+- **Sesi server tidak terbaca dari job.** `SESSION_DRIVER=database` (tabel `sessions`) hanya untuk request, jadi
+  cookie+csrf per user disimpan **terenkripsi di cache** `taskmgr:web_session:{user_id}` (TTL ≈ 24 jam) — `cache::`
+  sudah terbukti dipakai dari handler *dan* job (`authenticate.rs:63-68`), enkripsi lewat
+  `crypt::encrypt_string`/`decrypt_string`.
+- `session.rs:52` menyimpan `session.put("taskmgr_token", ..)` yang **tidak pernah dibaca** (write-only); kandidat
+  dibersihkan saat S4.
+- **Outbox belum bisa membawa worklog apa adanya.** `deliver_task_action` hanya membaca
+  `payload["external_id"]`/`["actor_user_id"]` + service token (`task_actions.rs:37-44`), dan me-retry **semua**
+  error 3× (`task_actions.rs:66-87`) — padahal aturan §4: login-page/401 → tetap `queued` tanpa retry,
+  timeout/5xx setelah kirim → `needs_check` tanpa retry otomatis.
+- **Klien HTTP cukup:** `client::post(..).header("Cookie", ..).header("X-CSRF-Token", ..).form([..])` dengan
+  redirect policy `none`; `reqwest` sudah di-re-export → **tanpa dependency baru**.
+- **Belum ada tabel `worklog_entries`** + `idempotency_key` (schema `execution-plan.md:89-91`); dibuat di S4.
+- Sisa risiko: semantik sesi/kedaluwarsa TaskMgr disimpulkan dari `task-viewer`, bukan sumber TaskMgr → butuh satu
+  smoke test hidup.
+
+### S4 tahap 1 — Worklog backend (15 Des)
+
+Berkas: `database/migrations/2026_12_15_100000_create_worklog_entries_table.rs`, `src/models/worklog_entry.rs`,
+`src/integration/taskmgr/web_session.rs`, `src/actions/worklog.rs`, `src/http/handlers/session.rs`,
+`tests/worklog.rs` (+ penyesuaian `tests/auth.rs`).
+
+- **`worklog_entries`** — `employee_id`, `work_date`, `hours` numeric(4,2), `description`, `idempotency_key` unik,
+  `status` (`queued`/`sending`/`sent`/`needs_check`/`already_exists`/`cancelled`), `attempts`, `last_error`,
+  `sent_at`, `resolved_by_employee_id`, `resolved_at`. Index: (`employee_id`,`work_date`), `status`, unique
+  `idempotency_key`. Rujukan task tetap di `external_refs` (`entity_type = worklog_entry`).
+- **`src/integration/taskmgr/web_session.rs`** — login web TaskMgr (`POST {base}/auth/login`, urlencoded, tanpa
+  CSRF) → `WebSession { cookie, csrf, expires_at }`; `POST /tasks/{id}/worklogs` dengan header `Cookie` +
+  `X-CSRF-Token` dan body `taskId`/`description`/`date`/`hours`. Semua bentuk respons tetap di folder ini, di
+  balik trait `WorklogGateway` (impl nyata + fake untuk tes). Tanpa dependency baru.
+- **`src/actions/worklog.rs`** — sesi web per user disimpan **terenkripsi** di cache `taskmgr:web_session:{id}`
+  (TTL ≈24 jam; bisa dibaca job, tidak bisa dibaca dari sesi server); `queue_entry` menulis `worklog_entries` +
+  `integration_outbox` (`event_type worklog.sent`) + `external_refs` dalam **satu transaksi**, idempotency key =
+  hash(employee, task, tanggal, jam, deskripsi ternormalisasi) — kiriman duplikat mengembalikan baris lama, bukan
+  baris baru.
+- **`SendWorklogJob`** (queue `sync`, backoff 30s/2m/10m) menerapkan taksonomi §4: `Sent` → entry + outbox
+  `sent`; `SessionExpired` (redirect ke halaman login / 401 / tidak ada sesi di cache) → entry tetap `queued`,
+  `attempts` tidak naik, sesi dihapus, pesan "login ulang"; `Rejected` (4xx jelas) → retry; `NeedsCheck`
+  (timeout/5xx setelah kirim) → `needs_check` tanpa retry otomatis; `Unreachable` (koneksi gagal) → retry.
+- **Login** (`session.rs`) — setelah login API TaskMgr sukses, sesi web diambil best-effort lalu disimpan; kalau
+  gagal user tetap masuk (mode terbatas), login tidak pernah diblokir. Logout menghapus sesi web tersimpan.
+- Tes: 8 skenario di `tests/worklog.rs` (queue transaksional, duplikat idempoten, kirim sukses, sesi kedaluwarsa
+  tetap `queued`, timeout/5xx → `needs_check`, koneksi gagal → retry, cookie+csrf benar-benar diteruskan ke
+  gateway). Total suite 84 tes.
+
+**Belum ada (S4 tahap 2):** form worklog inline di panel detail task, halaman status kirim + tombol
+"Sudah ada"/"Kirim ulang" untuk `needs_check`, dan pemicu flush antrean setelah login berhasil. Uji jaringan nyata
+ke TaskMgr juga belum dilakukan (dipimpin user).
+
+### S4 tahap 2 — Worklog UI + flush otomatis (15 Des)
+
+Berkas: `src/http/handlers/worklogs.rs`, `src/actions/worklog.rs` (tambahan), `src/models/worklog_entry.rs`
+(policy), `src/routes/web.rs`, `src/http/handlers/session.rs`, `resources/js/components/worklogs/WorklogPanel.vue`,
+`resources/js/pages/Worklogs/Index.vue`, `resources/js/layouts/AppLayout.vue`, `tests/worklogs_http.rs`.
+
+- **Form worklog inline** — tombol Worklog di panel detail task (`Tasks/Index.vue` + `Products/Tasks.vue`)
+  membuka `WorklogPanel`: `description` (textarea), `work_date` (default hari ini), `hours` (number, 0.25–24,
+  step 0.25). Tombol kirim dinonaktifkan bila sesi TaskMgr tidak ada (hint "Login ulang"). Kirim lewat
+  `POST /tasks/{id}/worklogs` → `worklogs::store` (validasi jam >0 ≤24, tanggal tidak masa depan, deskripsi
+  tidak kosong). Duplikat (idempotency key sama) tidak menambah baris baru, flash "Sudah ada antrean".
+- **Halaman `/worklogs`** (`Worklogs/Index.vue`) — tabel ringkas (tanggal, task, jam, deskripsi, status,
+  percobaan, error). Filter status; Lead punya filter karyawan. Badge status: **Menunggu TaskMgr** (`queued`),
+  **Terkirim** (`sent`), **Perlu dicek** (`needs_check`). Aksi per baris: **Sudah ada** (→ `already_exists` +
+  `resolved_by`/`resolved_at`), **Kirim ulang** (hanya `needs_check`/`queued` → kembali `queued`, dispatch
+  ulang). Tombol **Kirim semua antrean** (`POST /worklogs/flush`) mengirim ≤20 entri tertua `queued` milik
+  user login.
+- **Flush otomatis setelah login** — `session::login` memanggil `flush_after_login` (sama bound ≤20) setelah
+  sesi web TaskMgr tersimpan. Kalau gagal dispatch, login tetap sukses (tidak memblokir user).
+- **Policy** (`WorklogEntryPolicy::resolve`) — hanya pemilik entry boleh resolve; anggota tidak bisa
+  menyentuh entry orang lain (404); Lead melihat semua.
+- **Tes** (`tests/worklogs_http.rs`): 15 skenario — guest diblokir, owner submit → 1 entry + 1 outbox,
+  validasi jam/tanggal/deskripsi menolak tanpa menulis, anggota 404 untuk entry orang lain, Lead filter
+  karyawan, resolve `already_exists` set status+resolved_by+resolved_at, `resend` re-queue `needs_check`,
+  flush bound ke user, login flush dispatch + login tetap sukses saat flush gagal. Total suite 99 tes.
+
+### S5 tahap 1 — Support capture backend (15 Des)
+
+Berkas: `database/migrations/..._create_support_captures_table.rs`, `src/models/support_capture.rs`,
+`src/integration/taskmgr/task_creator.rs`, `src/actions/support.rs`, `tests/support.rs`.
+
+- **`support_captures`** — `employee_id`, `product_code`, `module_code` (nullable), `problem`, `source`
+  (`chat_group/pm/qa/client`), `hours` numeric(4,2), `work_date`, `reported_by`, `correlation_id` unik,
+  `plan_item_id`, `status` (`draft/queued/published/failed`), `last_error`, `published_at`. Index
+  (`employee_id`,`work_date`) dan `status`. Rujukan task lewat `external_refs` (`entity_type =
+  support_capture`), tidak ada kolom task.
+- **`src/integration/taskmgr/task_creator.rs`** — klien create-task TaskMgr di balik trait `TaskCreator`,
+  mengirim `POST /api/v1/tasks` dengan field yang dikonfirmasi lewat OpenAPI (`isSupport`, `isAdHoc`,
+  `adHocRaisedBy`, `adHocReason`, `preAssignedUserID`, `reportedAt`, `title`, `description`,
+  `product_code`, `module_code`). Outcome: `Created(external_id)`, `Rejected(4xx detail)`,
+  `Unreachable(koneksi)`, `Unknown(timeout/5xx setelah request mungkin terkirim)`. Semua DTO di folder
+  itu, tes pakai fake impl.
+- **`src/actions/support.rs::capture`** — satu transaksi: `support_captures` (status `queued`) +
+  `plan_items` (via `plan::create_item`, `origin=support`, `is_adhoc=true`) +
+  `integration_outbox` (`event_type support.published`) → dispatch `PublishSupportJob`.
+  Kalau ada `existing_task_id`: lewati pembuatan task, link `external_refs` langsung, antre worklog,
+  tandai `published`.
+- **`PublishSupportJob`** (queue `sync`, backoff 30s/2m/10m): panggil `TaskCreator`, link
+  `external_refs` untuk capture + plan item, antre worklog lewat `worklog::queue_entry` dengan
+  `external_id` hasil create, tandai `published`. Gagal: `Rejected` → `failed` + `last_error` (catatan
+  tidak hilang); `Unreachable` → retry; `Unknown` → `failed` tanpa retry (task mungkin sudah ada,
+  butuh rekonsiliasi manusia).
+- **Tes** (`tests/support.rs`): 7 skenario — capture membuat 1 `support_captures` + 1 `plan_items`
+  (adhoc) + 1 outbox + dispatch job; job sukses → task dibuat + 2 external_refs + 1 worklog entry +
+  capture `published`; `Rejected` → `failed` tanpa worklog; `Unreachable` → retry + tetap `queued`;
+  `Unknown` → `failed` tanpa retry; `existing_task_id` skip create → link refs + antre worklog +
+  `published`; korelasi/idempotensi tidak menduplikasi.
+
 ## Langkah berikutnya
 
-1. **Worklog** — TaskMgr tidak punya API worklog; penulisan hanya lewat form web `POST /tasks/:id/worklogs`
-   dengan cookie sesi + `X-CSRF-Token`. Perlu keputusan:
-   - Opsi A: Simpan cookie TaskMgr di sesi user (browser), proxy via backend `/api/worklog` (scrape)
-   - Opsi B: Jalankan proxy terpisah seperti `task-mgr-mgr/task-viewer` (Node/Express)
-   Rujukan implementasi: `task-mgr-mgr/task-viewer/server/routes/worklog.js`
-   (body `taskId`, `description`, `date`, `hours`; form-urlencoded; response HTML redirect).
-   UI sudah siap (tombol Worklog di detail panel); butuh form inline + endpoint.
-2. **S3 — Plan POA inline + ekspor TSV** (tidak tergantung TaskMgr hidup)
-   - Kolom per task: `poa_date`, `poa_hours`, `target_done_date` (kode, bukan nama master)
-   - Simpan di tabel baru `plan_items` (rujuk task via `external_refs` → `tasks_cache`)
-   - Inline edit di detail panel; validasi jam vs kapasitas harian
-   - Ekspor TSV format §5.11 overview (kode product/module/type/status, bukan nama)
-3. **S4–S6** — Support capture (ticket masuk), Evidence/Notes (bukti/komentar), Assessments (penilaian)
-   - Semua local-first, nanti disinkronkan via `integration_outbox` (`event_type: support.created`, `evidence.verified`, dll.)
-4. **S7–S10** — Backfill historis, Periode KPI (lock/rollback), Ekspor KPI (rollup), Cutover
+Keputusan yang sudah diambil (15 Des):
+- **Worklog = Opsi A** — cookie sesi TaskMgr disimpan di sesi server aplikasi, backend mem-proxy
+  `POST /tasks/:id/worklogs` (tanpa service Node terpisah). Recon selesai 15 Des; backend tahap 1 sudah
+  diimplementasikan (lihat bagian "S4 tahap 1 — Worklog backend").
+- **S9 ekspor periode: CSV + JSON dulu**, `xlsx` menyusul. Tidak ada dependency Rust baru yang ditambahkan
+  tanpa persetujuan eksplisit.
+- **Uji "TaskMgr mati"** tidak dijalankan otomatis oleh agen; disimulasikan dengan fake client di tes, uji nyata
+  dipimpin user.
+- `.env.example` kini memuat placeholder `TASKMGR_BASE_URL`/`SERVICE_USER`/`SERVICE_PASSWORD`/`API_TOKEN`
+  (`src/config/services.rs`); `.env` lokal sudah terisi base URL + service account.
+
+1. **S5b — Support UI** (backend tahap 1 sudah DONE): form "Catat Support" → buat task API TaskMgr
+   → worklog (S4) → `plan_items` bertanda `adhoc`. Atribut task di-hardcode sesuai kemampuan API; bila
+   `existing_task_id` diisi, pembuatan task dilewati. Uji: satu aksi menghasilkan task + worklog + item plan
+   yang saling tertaut; gagal buat task tidak menghilangkan catatan. Worklog dikirim lewat outbox yang sudah
+   ada (taksonomi §4), plan pakai `external_refs`.
+2. ~~**S3 — Plan POA inline + ekspor TSV**~~ **SELESAI 15 Des** (lihat bagian "S3 — Plan POA + ekspor weekly plan").
+   Catatan: daftar ini dulu menulis S3 sebagai kolom per task (`poa_date`, `poa_hours`, `target_done_date`);
+   yang diimplementasikan mengikuti skema otoritatif `kpi-app-execution-plan.md` §3 — satu baris `plan_items`
+   per item plan (minggu, karyawan, produk, judul, tanggal, prioritas, status, blocker, carry-over, origin),
+   tanpa jam per task. Jam baru muncul di S4 (`worklog_entries`).
+3. **S4 (Worklog) → S5 (Support) → S6 (Catatan + bukti)** — Worklog pakai Opsi A dengan cookie sesi TaskMgr
+   di cache terenkripsi; taksonomi error §4 wajib (login/401 → `queued`, timeout/5xx → `needs_check`).
+4. **S7–S10** — Penilaian, backfill, ekspor periode (**CSV + JSON dulu**, xlsx menyusul), cutover.
 5. Setelah S4–S6 hidup, kerjakan sisa P1 integrasi (`design/integration-architecture.md` §8): `api_clients` +
    endpoint baca `/api/v1/*`, `integration_outbox` + satu konsumen webhook nyata.
 

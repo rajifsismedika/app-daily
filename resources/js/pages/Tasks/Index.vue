@@ -3,6 +3,8 @@ import { computed, ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 
 import TaskFilterBar from '@/components/tasks/TaskFilterBar.vue';
+import WorklogPanel from '@/components/worklogs/WorklogPanel.vue';
+import type { WorklogEntryRow } from '@/components/worklogs/worklog';
 import {
     queryFromEcho,
     stateFromEcho,
@@ -54,9 +56,12 @@ const props = defineProps<{
     filters: TaskFiltersEcho;
     options: TaskFilterOptions;
     task_actions: QueuedAction[];
+    worklogs: WorklogEntryRow[];
+    worklog_session: boolean;
 }>();
 
 const selectedTask = ref<TaskRow | null>(null);
+const showWorklog = ref(false);
 
 // The server owns the filtering, so the bar edits a projection of the echoed filters and every
 // change becomes a fresh visit to the list route.
@@ -91,6 +96,7 @@ function goToPage(page: number) {
 
 function openTask(task: TaskRow) {
     selectedTask.value = task;
+    showWorklog.value = false;
 }
 
 /** Open the detail drawer for a parent task if it is on the current page. */
@@ -102,6 +108,7 @@ function openParent(externalId: string | null | undefined) {
 
 function closeTask() {
     selectedTask.value = null;
+    showWorklog.value = false;
 }
 
 // Actions are queued, not sent inline: the worker delivers them and the next visit shows the result.
@@ -120,7 +127,7 @@ async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'wo
                 external_id: task.external_id,
             });
         } else if (action === 'worklog') {
-            alert('Worklog — butuh form description, date, hours. POST ke /api/worklog (scrape endpoint)');
+            showWorklog.value = !showWorklog.value;
         }
     } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -512,6 +519,13 @@ function handleKeydown(event: KeyboardEvent) {
                             ({{ queuedActionFor(selectedTask.id)!.last_error }})
                         </span>
                     </p>
+
+                    <WorklogPanel
+                        v-if="showWorklog"
+                        :external-id="selectedTask.external_id"
+                        :session-ready="worklog_session"
+                        :entries="worklogs"
+                    />
                 </div>
             </aside>
         </div>

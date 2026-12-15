@@ -13,6 +13,8 @@ import {
     type QuickFilterKey,
 } from '@/components/tasks/filters';
 import BaseTable from '@/components/ui/BaseTable.vue';
+import WorklogPanel from '@/components/worklogs/WorklogPanel.vue';
+import type { WorklogEntryRow } from '@/components/worklogs/worklog';
 
 // Type definitions
 interface Product {
@@ -96,6 +98,8 @@ const props = defineProps<{
     tasks: TaskCache[];
     sync_runs: SyncRun[];
     task_actions: QueuedAction[];
+    worklogs: WorklogEntryRow[];
+    worklog_session: boolean;
 }>();
 
 const page = usePage();
@@ -425,8 +429,8 @@ async function handleTaskAction(task: TaskCache, action: 'take' | 'dev_done' | '
                 external_id: task.external_id,
             });
         } else if (action === 'worklog') {
-            // Open worklog modal or inline form
-            alert('Worklog — butuh form description, date, hours. POST ke /api/worklog (scrape endpoint)');
+            // The worklog tab holds the inline form and the entries already logged for this task.
+            uiState.activeTab = 'Worklog';
         }
     } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -1091,9 +1095,13 @@ function handleKeydown(e: KeyboardEvent) {
                         Belum tersedia — butuh integrasi komentar TaskMgr
                     </div>
 
-                    <!-- Worklog Tab (stub) -->
-                    <div v-if="uiState.activeTab === 'Worklog'" class="text-center py-8 text-zinc-500">
-                        Belum tersedia — butuh integrasi worklog TaskMgr
+                    <!-- Worklog Tab -->
+                    <div v-if="uiState.activeTab === 'Worklog'">
+                        <WorklogPanel
+                            :external-id="uiState.selectedTask!.external_id"
+                            :session-ready="worklog_session"
+                            :entries="worklogs"
+                        />
                     </div>
 
                     <!-- Tags Tab (stub) -->

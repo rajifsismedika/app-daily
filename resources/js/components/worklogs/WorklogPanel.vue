@@ -1,0 +1,158 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue';
+import { Link, router } from '@inertiajs/vue3';
+
+import { hoursText, todayIso, worklogStatusClass, worklogStatusLabel, type WorklogEntryRow } from './worklog';
+
+const props = defineProps<{
+    externalId: string;
+    sessionReady: boolean;
+    entries: WorklogEntryRow[];
+}>();
+
+const form = reactive({
+    work_date: todayIso(),
+    hours: '1',
+    description: '',
+});
+
+const errors = reactive<Record<string, string[]>>({});
+const processing = ref(false);
+
+const taskEntries = computed(() => props.entries.filter((entry) => entry.task_external_id === props.externalId));
+const latest = computed<WorklogEntryRow | null>(() => taskEntries.value[0] ?? null);
+const recent = computed(() => taskEntries.value.slice(0, 5));
+
+function clearErrors() {
+    for (const key of Object.keys(errors)) delete errors[key];
+}
+
+function submit() {
+    if (!props.sessionReady || processing.value) return;
+
+    router.post(
+        `/tasks/${encodeURIComponent(props.externalId)}/worklogs`,
+        { work_date: form.work_date, hours: form.hours, description: form.description },
+        {
+            preserveScroll: true,
+            onStart: () => {
+                processing.value = true;
+            },
+            onFinish: () => {
+                processing.value = false;
+            },
+            onSuccess: () => {
+                clearErrors();
+                form.description = '';
+                form.hours = '1';
+            },
+            onError: (bag) => {
+                clearErrors();
+                Object.assign(errors, bag);
+            },
+        },
+    );
+}
+</script>
+
+<template>
+    <div class="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+        <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Catat worklog</h3>
+            <span
+                v-if="latest"
+                class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                :class="worklogStatusClass(latest.status)"
+            >
+                {{ worklogStatusLabel(latest.status) }}
+            </span>
+        </div>
+
+        <p
+            v-if="!sessionReady"
+            class="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+        >
+            Sesi TaskMgr tidak ada atau sudah kedaluwarsa. Worklog tetap bisa dicatat dan akan terkirim setelah masuk
+            ulang:
+            <Link href="/logout" method="post" as="button" class="ml-1 font-semibold underline">Masuk ulang</Link>
+        </p>
+
+        <form class="mt-2 flex flex-col gap-2" @submit.prevent="submit">
+            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+                Deskripsi
+                <textarea
+                    v-model="form.description"
+                    rows="2"
+                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                    placeholder="Apa yang dikerjakan?"
+                    :disabled="!sessionReady"
+                />
+                <span v-if="errors.description" class="text-red-600 dark:text-red-400">{{
+                    errors.description[0]
+                }}</span>
+            </label>
+
+            <div class="flex gap-2">
+                <label class="flex flex-1 flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+                    Tanggal
+                    <input
+                        v-model="form.work_date"
+                        type="date"
+                        class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                        :disabled="!sessionReady"
+                    />
+                    <span v-if="errors.work_date" class="text-red-600 dark:text-red-400">{{
+                        errors.work_date[0]
+                    }}</span>
+                </label>
+
+                <label class="flex w-24 flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+                    Jam
+                    <input
+                        v-model="form.hours"
+                        type="number"
+                        min="0.01"
+                        max="24"
+                        step="0.25"
+                        class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                        :disabled="!sessionReady"
+                    />
+                    <span v-if="errors.hours" class="text-red-600 dark:text-red-400">{{ errors.hours[0] }}</span>
+                </label>
+            </div>
+
+            <button
+                type="submit"
+                class="self-start rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                :disabled="!sessionReady || processing"
+            >
+                {{ processing ? 'Mengirim…' : 'Kirim worklog' }}
+            </button>
+        </form>
+
+        <div v-if="recent.length" class="mt-3">
+            <h4 class="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                Riwayat task ini
+            </h4>
+            <ul class="mt-1 divide-y divide-zinc-200 text-xs dark:divide-zinc-800">
+                <li v-for="entry in recent" :key="entry.id" class="flex items-start justify-between gap-2 py-1.5">
+                    <div>
+                        <p class="text-zinc-700 dark:text-zinc-300">{{ entry.description }}</p>
+                        <p class="text-zinc-500 dark:text-zinc-400">
+                            {{ entry.work_date }} · {{ hoursText(entry.hours) }}
+                            <span v-if="entry.last_error" class="text-red-600 dark:text-red-400"
+                                >· {{ entry.last_error }}</span
+                            >
+                        </p>
+                    </div>
+                    <span
+                        class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                        :class="worklogStatusClass(entry.status)"
+                    >
+                        {{ worklogStatusLabel(entry.status) }}
+                    </span>
+                </li>
+            </ul>
+        </div>
+    </div>
+</template>

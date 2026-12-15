@@ -1,0 +1,251 @@
+use std::future::Future;
+
+use laravel::http::client::{self, reqwest};
+use laravel::time::{Timestamp, ToSpan};
+use serde::{Deserialize, Serialize};
+
+/// Cookies the TaskMgr web app issues on a successful form login.
+const SESSION_COOKIE: &str = "taskmgn_session";
+const CSRF_COOKIE: &str = "taskmgn_csrf";
+
+/// The TaskMgr web session a worklog form post needs: the cookies and the CSRF value.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebSession {
+    pub cookie: String,
+    pub csrf_token: String,
+}
+
+/// Result of a successful web login, including when TaskMgr will drop the session.
+#[derive(Debug, Clone)]
+pub struct WebLogin {
+    pub session: WebSession,
+    pub expires_at: Option<Timestamp>,
+}
+
+/// Outcome of the web login call.
+#[derive(Debug, Clone)]
+pub enum WebLoginOutcome {
+    Authenticated(WebLogin),
+    Failed(String),
+}
+
+/// Outcome of a worklog post to the TaskMgr web form.
+#[derive(Debug, Clone)]
+pub enum WorklogOutcome {
+    Sent,
+    SessionExpired,
+    Rejected(String),
+    NeedsCheck(String),
+    Unreachable(String),
+}
+
+/// One worklog form submission payload.
+pub struct WorklogSubmission {
+    pub task_external_id: String,
+    pub description: String,
+    pub work_date: String, // YYYY-MM-DD
+    pub hours: String,
+}
+
+/// TaskMgr has no worklog API: every call below drives the web form.
+pub trait WorklogGateway {
+    fn login(&self, base_url: &str, username: &str, password: &str) -> impl Future<Output = WebLoginOutcome> + Send;
+    fn post_worklog(
+        &self,
+        base_url: &str,
+        session: &WebSession,
+        worklog: &WorklogSubmission,
+    ) -> impl Future<Output = WorklogOutcome> + Send;
+}
+
+/// The real gateway: the shared Laravel HTTP client with redirects left for us to inspect.
+pub struct TaskMgrWeb;
+
+#[derive(Serialize)]
+struct LoginForm<'a> {
+    username: &'a str,
+    password: &'a str,
+}
+
+#[derive(Serialize)]
+struct WorklogForm<'a> {
+    #[serde(rename = "taskId")]
+    task_id: &'a str,
+    description: &'a str,
+    date: &'a str,
+    hours: &'a str,
+}
+
+/// Disable redirect following so we can inspect Set-Cookie and Location headers.
+fn no_redirects(transport: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    transport.redirect(reqwest::redirect::Policy::none())
+}
+
+/// Join the base URL and a path, trimming trailing slashes from base.
+fn endpoint(base_url: &str, path: &str) -> String {
+    format!("{}{}", base_url.trim_end_matches('/'), path)
+}
+
+/// Parse Set-Cookie headers from a login response.
+fn read_login_cookies(response: &client::Response) -> (String, String, Option<i64>) {
+    let mut cookie_header = String::new();
+    let mut csrf_token = String::new();
+    let mut max_age: Option<i64> = None;
+
+    for value in response.headers().get_all("set-cookie") {
+        let Ok(value) = value.to_str() else { continue };
+        // Each Set-Cookie header is a single cookie with attributes.
+        // Format: name=value; Attribute=Value; ...
+        let mut parts = value.split(';');
+        let Some(first) = parts.next() else { continue };
+        let Some((name, value)) = first.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        let value = value.trim();
+
+        match name {
+            SESSION_COOKIE => {
+                if !cookie_header.is_empty() {
+                    cookie_header.push_str("; ");
+                }
+                cookie_header.push_str(name);
+                cookie_header.push('=');
+                cookie_header.push_str(value);
+
+                // Look for Max-Age in the remaining attributes.
+                for attr in parts {
+                    let attr = attr.trim();
+                    if let Some(rest) = attr.strip_prefix("Max-Age=") {
+                        max_age = rest.trim().parse().ok();
+                    }
+                }
+            }
+            CSRF_COOKIE => {
+                csrf_token = value.to_string();
+                if !cookie_header.is_empty() {
+                    cookie_header.push_str("; ");
+                }
+                cookie_header.push_str(name);
+                cookie_header.push('=');
+                cookie_header.push_str(value);
+            }
+            _ => {
+                // Ignore other cookies but include them in the header in case TaskMgr needs them.
+                if !cookie_header.is_empty() {
+                    cookie_header.push_str("; ");
+                }
+                cookie_header.push_str(name);
+                cookie_header.push('=');
+                cookie_header.push_str(value);
+            }
+        }
+    }
+
+    (cookie_header, csrf_token, max_age)
+}
+
+/// Take the first ~200 chars of a response body for logging.
+fn excerpt(body: &str) -> String {
+    body.chars().take(200).collect()
+}
+
+/// Classify a worklog POST response into our taxonomy.
+fn classify(response: &client::Response) -> WorklogOutcome {
+    let status = response.status();
+
+    // 401 = definitely expired session.
+    if status == 401 {
+        return WorklogOutcome::SessionExpired;
+    }
+
+    // 3xx redirect: check where it goes.
+    if response.redirect() {
+        let location = response.header("location").unwrap_or_default();
+        if location.contains("/auth/login") || location.contains("/login") {
+            return WorklogOutcome::SessionExpired;
+        }
+        // Any other redirect (e.g. back to the task page) means success.
+        return WorklogOutcome::Sent;
+    }
+
+    // 2xx = success.
+    if response.successful() {
+        return WorklogOutcome::Sent;
+    }
+
+    // Server error: data may have been sent.
+    if response.server_error() {
+        return WorklogOutcome::NeedsCheck(format!("TaskMgr {} {}", status, excerpt(&response.text())));
+    }
+
+    // Client error (4xx except 401 handled above): refused.
+    WorklogOutcome::Rejected(format!("TaskMgr {} {}", status, excerpt(&response.text())))
+}
+
+impl WorklogGateway for TaskMgrWeb {
+    async fn login(&self, base_url: &str, username: &str, password: &str) -> WebLoginOutcome {
+        let url = endpoint(base_url, "/auth/login");
+        let response = match client::post(&url)
+            .configure_transport(no_redirects)
+            .form(LoginForm { username, password })
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return WebLoginOutcome::Failed(format!("TaskMgr web login unreachable: {error}")),
+        };
+
+        let (cookie_header, csrf_token, max_age) = read_login_cookies(&response);
+
+        if !cookie_header.contains(SESSION_COOKIE) {
+            return WebLoginOutcome::Failed(format!("TaskMgr menolak login web (status {})", response.status()));
+        }
+
+        let expires_at = max_age.and_then(|seconds| {
+            laravel::now()
+                .checked_add(seconds.seconds())
+                .ok()
+                .map(|ts| ts.timestamp())
+        });
+
+        let session = WebSession {
+            cookie: cookie_header,
+            csrf_token,
+        };
+
+        WebLoginOutcome::Authenticated(WebLogin { session, expires_at })
+    }
+
+    async fn post_worklog(&self, base_url: &str, session: &WebSession, worklog: &WorklogSubmission) -> WorklogOutcome {
+        let url = format!(
+            "{}/tasks/{}/worklogs",
+            base_url.trim_end_matches('/'),
+            worklog.task_external_id
+        );
+
+        let form = WorklogForm {
+            task_id: &worklog.task_external_id,
+            description: &worklog.description,
+            date: &worklog.work_date,
+            hours: &worklog.hours,
+        };
+
+        let response = match client::post(&url)
+            .header("Cookie", &session.cookie)
+            .header("X-CSRF-Token", &session.csrf_token)
+            .configure_transport(no_redirects)
+            .form(form)
+            .await
+        {
+            Ok(response) => response,
+            Err(client::Error::Connection(error)) if error.is_timeout() => {
+                return WorklogOutcome::NeedsCheck(format!("TaskMgr timeout: {error}"));
+            }
+            Err(error) => {
+                return WorklogOutcome::Unreachable(format!("TaskMgr unreachable: {error}"));
+            }
+        };
+
+        classify(&response)
+    }
+}

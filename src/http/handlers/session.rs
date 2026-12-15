@@ -7,8 +7,10 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::Valid;
 
+use crate::actions::worklog::{forget_web_session, store_web_session};
 use crate::config::services::TaskMgr;
-use crate::integration::taskmgr::{Outcome, authenticate, fallback};
+use crate::http::handlers::worklogs;
+use crate::integration::taskmgr::{Outcome, TaskMgrWeb, WebLoginOutcome, WorklogGateway, authenticate, fallback};
 use crate::models::User;
 
 #[laravel::input]
@@ -53,6 +55,30 @@ pub async fn login(
             session.put("limited_mode", false);
             auth.login(&user).await?;
 
+            // Attempt TaskMgr web login for worklog submission (best-effort).
+            let web = TaskMgrWeb
+                .login(&taskmgr.base_url, &username, form.password.as_str())
+                .await;
+            match web {
+                WebLoginOutcome::Authenticated(login) => {
+                    let user_id: i64 = user.id.try_into().expect("user id fits in i64");
+                    if let Err(error) = store_web_session(user_id, &login.session).await {
+                        tracing::warn!(%error, user_id, "TaskMgr web session could not be stored");
+                    } else {
+                        // Entries queued while TaskMgr was down go out now; a failure here never
+                        // blocks the login.
+                        worklogs::flush_after_login(user_id).await;
+                    }
+                }
+                WebLoginOutcome::Failed(reason) => {
+                    tracing::warn!(%reason, username = %username, "TaskMgr web login failed; worklog stays in limited mode");
+                    let user_id: i64 = user.id.try_into().expect("user id fits in i64");
+                    if let Err(error) = forget_web_session(user_id).await {
+                        tracing::warn!(%error, user_id, "Could not clear stale web session");
+                    }
+                }
+            }
+
             Ok(Redirect::to("/"))
         }
 
@@ -92,6 +118,14 @@ pub async fn login(
 }
 
 pub async fn logout(auth: Auth<User>, inertia: Inertia, session: Session) -> laravel::Result<Redirect> {
+    // Clear TaskMgr web session if present.
+    if let Some(user) = auth.user().await? {
+        let user_id: i64 = user.id.try_into().expect("user id fits in i64");
+        if let Err(error) = forget_web_session(user_id).await {
+            tracing::warn!(%error, user_id, "Could not clear TaskMgr web session on logout");
+        }
+    }
+
     session.forget("taskmgr_token");
     session.forget("limited_mode");
     auth.logout().await?;

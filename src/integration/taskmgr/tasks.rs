@@ -102,10 +102,7 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
         let dev_done_at = parse_timestamp(task.dev_done_at.as_deref());
         let qc_done_at = parse_timestamp(task.qc_done_at.as_deref());
         // TaskMgr sends an empty string for root tasks; keep only real parent references.
-        let parent_external_id = task
-            .parent_task_id
-            .clone()
-            .filter(|value| !value.trim().is_empty());
+        let parent_external_id = task.parent_task_id.clone().filter(|value| !value.trim().is_empty());
         let is_subtask = task.is_subtask || parent_external_id.is_some();
 
         let existing = TaskCache::query()

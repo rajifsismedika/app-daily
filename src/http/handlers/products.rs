@@ -1,5 +1,5 @@
 use crate::actions::sync::SyncProductJob;
-use crate::actions::task_actions::{queue_task_action, queued_actions, TaskAction};
+use crate::actions::task_actions::{TaskAction, queue_task_action, queued_actions};
 use crate::actions::taskmgr::{pull_master_products, start_sync_run};
 use crate::models::{Product, SyncRun, TaskCache};
 use laravel::auth::{Access, policy};
@@ -158,7 +158,7 @@ pub async fn toggle_sync(Valid(input): Valid<ToggleSyncInput>) -> laravel::Resul
 }
 
 pub async fn tasks(
-    _user: laravel::auth::Authenticated<crate::models::User>,
+    user: laravel::auth::Authenticated<crate::models::User>,
     Params(product_code): Params<String>,
 ) -> laravel::Result<Page> {
     // Members can search tasks from synced products but cannot access Products page.
@@ -183,10 +183,19 @@ pub async fn tasks(
         .await?;
 
     let task_actions = queued_actions(&tasks).await?;
+    let worklog_entries = crate::http::handlers::worklogs::recent_entries(&user).await?;
+    let worklog_session = crate::http::handlers::worklogs::session_ready(&user).await?;
 
     Ok(inertia::render(
         "Products/Tasks",
-        props! { product, tasks, sync_runs, task_actions },
+        props! {
+            product,
+            tasks,
+            sync_runs,
+            task_actions,
+            worklogs => worklog_entries,
+            worklog_session,
+        },
     ))
 }
 

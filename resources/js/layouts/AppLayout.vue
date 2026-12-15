@@ -12,6 +12,8 @@ const navigation = computed(() =>
     [
         { label: 'Beranda', href: '/' },
         { label: 'Task', href: '/tasks' },
+        { label: 'Plan', href: '/plans' },
+        { label: 'Worklog', href: '/worklogs' },
         { label: 'Produk', href: '/products', leadOnly: true },
         { label: 'Karyawan', href: '/employees', leadOnly: true },
     ].filter((item) => !item.leadOnly || isLead.value),

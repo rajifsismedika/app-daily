@@ -4,7 +4,7 @@ use crate::integration::taskmgr::tasks::{TaskMgrTask, parse_timestamp};
 use crate::models::{IntegrationOutbox, TaskAssignmentHistory, TaskCache, User};
 use laravel::config::Section;
 use laravel::time::ToSpan;
-use laravel::{queue::job, Result};
+use laravel::{Result, queue::job};
 use serde::{Deserialize, Serialize};
 use spatie_permission::HasRoles;
 
@@ -54,7 +54,14 @@ pub async fn deliver_task_action(outbox_id: i64, taskmgr: &TaskMgr) -> Result<()
                 .map(|c| c.id)
                 .unwrap_or(0);
 
-            apply_task_update(&external_id, &updated, task_cache_id, &actor_user_id, &outbox.event_type).await?;
+            apply_task_update(
+                &external_id,
+                &updated,
+                task_cache_id,
+                &actor_user_id,
+                &outbox.event_type,
+            )
+            .await?;
 
             laravel::model::update! {
                 outbox { status: "sent".to_string(), sent_at: Some(laravel::now().timestamp()) }
@@ -129,15 +136,7 @@ pub async fn apply_task_update(
     .await?;
 
     // Record assignment history for KPI
-    record_assignment_history(
-        "taskmgr",
-        external_id,
-        cache.id,
-        actor_user_id,
-        event_type,
-        updated,
-    )
-    .await?;
+    record_assignment_history("taskmgr", external_id, cache.id, actor_user_id, event_type, updated).await?;
 
     Ok(())
 }
@@ -160,9 +159,11 @@ async fn record_assignment_history(
             // by looking at what TaskMgr returned. For simplicity, we only record new_assignee.
             ("taken".to_string(), None, new_assignee)
         }
-        "task.dev_done" => {
-            ("dev_done".to_string(), updated.taken_by_user_id.clone(), updated.taken_by_user_id.clone())
-        }
+        "task.dev_done" => (
+            "dev_done".to_string(),
+            updated.taken_by_user_id.clone(),
+            updated.taken_by_user_id.clone(),
+        ),
         _ => return Ok(()),
     };
 
@@ -213,17 +214,13 @@ impl TaskAction {
                 // HOLD / DEV_DONE / QA / QC are terminal for taking; they go through other endpoints.
                 let allowed_status = ["REPORTED", "IN_DEV", "HOLD"];
                 if !allowed_status.contains(&task.status.as_str()) {
-                    return Err(laravel::Error::msg(
-                        "Task tidak bisa diambil pada status ini",
-                    ));
+                    return Err(laravel::Error::msg("Task tidak bisa diambil pada status ini"));
                 }
                 // No local block - TaskMgr enforces ownership; we just queue the intent.
             }
             TaskAction::DevDone => {
                 if task.status != "IN_DEV" && task.status != "DEV_DONE" {
-                    return Err(laravel::Error::msg(
-                        "Hanya task IN_DEV yang bisa ditandai Dev Done",
-                    ));
+                    return Err(laravel::Error::msg("Hanya task IN_DEV yang bisa ditandai Dev Done"));
                 }
                 if !is_lead && task.taken_by_user_id.as_deref() != Some(user_taskmgr_id) {
                     return Err(laravel::Error::msg(
@@ -236,11 +233,7 @@ impl TaskAction {
     }
 }
 
-pub async fn queue_task_action(
-    user: &User,
-    task: &TaskCache,
-    action: TaskAction,
-) -> Result<IntegrationOutbox> {
+pub async fn queue_task_action(user: &User, task: &TaskCache, action: TaskAction) -> Result<IntegrationOutbox> {
     action.allowed(task, user).await?;
 
     let actor_user_id = user
@@ -266,11 +259,7 @@ pub async fn queue_task_action(
     })
     .await?;
 
-    SendTaskActionJob {
-        outbox_id: outbox.id,
-    }
-    .dispatch()
-    .await?;
+    SendTaskActionJob { outbox_id: outbox.id }.dispatch().await?;
 
     Ok(outbox)
 }

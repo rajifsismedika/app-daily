@@ -1,0 +1,351 @@
+use laravel::model::update;
+use laravel::testing::prelude::*;
+use laravel::time::civil::Date;
+use spatie_permission::HasRoles;
+
+use app::actions::plan::{PlanFields, create_item};
+use app::actions::roles::sync_roles_and_permissions;
+use app::models::{PlanItem, Product, User};
+
+const WEEK: &str = "2026-12-14";
+const PRIOR_WEEK: &str = "2026-12-07";
+const PRODUCT: &str = "PRD-1";
+
+fn date(value: &str) -> Date {
+    value.parse().expect("valid calendar date")
+}
+
+async fn user_with_role(username: &str, role: &str) -> User {
+    sync_roles_and_permissions().await.expect("roles synced");
+
+    let user = User::factory().taskmgr(username).create().await.expect("user created");
+    user.assign_role(role).await.expect("role assigned");
+    user
+}
+
+async fn product() -> Product {
+    let mut product = Product::factory()
+        .is_synced(true)
+        .create()
+        .await
+        .expect("product created");
+
+    update!(product {
+        product_code: PRODUCT.to_string(),
+        name: "Produk Satu".to_string(),
+    })
+    .await
+    .expect("product named");
+
+    product
+}
+
+fn fields(title: &str, status: &str) -> PlanFields {
+    PlanFields {
+        product_code: PRODUCT.to_string(),
+        title: title.to_string(),
+        exec_date: None,
+        priority: "medium".to_string(),
+        is_adhoc: false,
+        blocker: None,
+        status: status.to_string(),
+        done_date: None,
+    }
+}
+
+async fn plan_row(employee_id: i64, week: &str, title: &str, status: &str) -> PlanItem {
+    create_item(employee_id, employee_id, date(week), fields(title, status))
+        .await
+        .expect("plan row created")
+}
+
+fn form(extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = vec![
+        ("product_code".to_string(), PRODUCT.to_string()),
+        ("title".to_string(), "Rapikan login".to_string()),
+        ("exec_date".to_string(), "2026-12-16".to_string()),
+        ("priority".to_string(), "high".to_string()),
+        ("status".to_string(), "in_progress".to_string()),
+        ("blocker".to_string(), String::new()),
+        ("done_date".to_string(), String::new()),
+        ("is_adhoc".to_string(), "false".to_string()),
+    ];
+    for (key, value) in extra {
+        pairs.retain(|(existing, _)| existing != key);
+        pairs.push((key.to_string(), value.to_string()));
+    }
+    pairs
+}
+
+async fn week_rows(employee_id: i64, week: &str) -> Vec<PlanItem> {
+    PlanItem::query()
+        .filter(PlanItem::employee_id.eq(employee_id))
+        .filter(PlanItem::week.eq(date(week)))
+        .order_by(PlanItem::id)
+        .get()
+        .await
+        .expect("plan queried")
+}
+
+#[laravel::test]
+async fn guests_are_sent_to_the_login_page_and_cannot_write(app: Application) {
+    app.get("/plans").await.assert_redirect_to("/login");
+
+    app.post("/plans")
+        .json(serde_json::json!({ "title": "Rapikan login", "priority": "high", "status": "not_started" }))
+        .await
+        .assert_status(401);
+
+    assert!(week_rows(1, WEEK).await.is_empty(), "no row written for a guest");
+}
+
+#[laravel::test]
+async fn a_member_only_sees_their_own_week(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let other = user_with_role("other.user", "anggota").await;
+    let employee_id = member.id as i64;
+    product().await;
+
+    plan_row(employee_id, WEEK, "Punya sendiri", "not_started").await;
+    plan_row(other.id as i64, WEEK, "Punya orang lain", "not_started").await;
+
+    app.get(format!("/plans?week={WEEK}"))
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .component("Plans/Index")
+        .has_count("plan", 1)
+        .first("plan", |row| row.equals("title", "Punya sendiri").etc())
+        .equals("week", WEEK)
+        .equals("employee_id", employee_id)
+        .equals("can_manage", false);
+}
+
+#[laravel::test]
+async fn a_member_asking_for_someone_elses_week_is_not_found(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let other = user_with_role("other.user", "anggota").await;
+
+    app.get(format!("/plans?week={WEEK}&employee={}", other.id))
+        .acting_as(&member)
+        .await
+        .assert_not_found();
+}
+
+#[laravel::test]
+async fn a_member_cannot_edit_or_delete_another_employees_row(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let other = user_with_role("other.user", "anggota").await;
+    let row = plan_row(other.id as i64, WEEK, "Punya orang lain", "not_started").await;
+
+    app.put(format!("/plans/{}", row.id))
+        .acting_as(&member)
+        .from("/plans")
+        .form(form(&[]))
+        .await
+        .assert_not_found();
+
+    app.delete(format!("/plans/{}", row.id))
+        .acting_as(&member)
+        .await
+        .assert_not_found();
+
+    let untouched = PlanItem::find_or_fail(row.id).await.expect("reloaded");
+    assert_eq!(untouched.title, "Punya orang lain");
+    assert_eq!(untouched.priority, "medium");
+}
+
+#[laravel::test]
+async fn a_member_creates_and_edits_their_own_row(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let employee_id = member.id as i64;
+    product().await;
+
+    app.post("/plans")
+        .acting_as(&member)
+        .from("/plans")
+        .form(form(&[("week", WEEK)]))
+        .await
+        .assert_redirect_back();
+
+    // A member cannot write on someone else's plan, not even by naming another employee.
+    let other = user_with_role("other.user", "anggota").await;
+    app.post("/plans")
+        .acting_as(&member)
+        .from("/plans")
+        .form(form(&[("week", WEEK), ("employee_id", &other.id.to_string())]))
+        .await
+        .assert_not_found();
+
+    let rows = week_rows(employee_id, WEEK).await;
+    assert_eq!(rows.len(), 1, "only the member's own row was written");
+    assert_eq!(rows[0].title, "Rapikan login");
+    assert_eq!(rows[0].priority, "high");
+    assert_eq!(rows[0].status, "in_progress");
+    assert_eq!(rows[0].exec_date, Some(date("2026-12-16")));
+    assert_eq!(rows[0].week, date(WEEK));
+
+    app.put(format!("/plans/{}", rows[0].id))
+        .acting_as(&member)
+        .from("/plans")
+        .form(form(&[
+            ("title", "Rapikan login dan logout"),
+            ("status", "done"),
+            ("done_date", "2026-12-17"),
+        ]))
+        .await
+        .assert_redirect_back();
+
+    let updated = PlanItem::find_or_fail(rows[0].id).await.expect("reloaded");
+    assert_eq!(updated.title, "Rapikan login dan logout");
+    assert_eq!(updated.status, "done");
+    assert_eq!(updated.done_date, Some(date("2026-12-17")));
+    assert_eq!(updated.week, date(WEEK), "an edit keeps the row's week");
+
+    app.delete(format!("/plans/{}", updated.id))
+        .acting_as(&member)
+        .from("/plans")
+        .await
+        .assert_redirect_back();
+
+    assert!(week_rows(employee_id, WEEK).await.is_empty(), "row deleted");
+}
+
+#[laravel::test]
+async fn a_lead_creates_a_plan_for_another_employee(app: Application) {
+    let lead = user_with_role("lead.user", "lead").await;
+    let member = user_with_role("dev.user", "anggota").await;
+    product().await;
+
+    app.post("/plans")
+        .acting_as(&lead)
+        .from("/plans")
+        .form(form(&[("week", WEEK), ("employee_id", &member.id.to_string())]))
+        .await
+        .assert_redirect_back();
+
+    let rows = week_rows(member.id as i64, WEEK).await;
+    assert_eq!(rows.len(), 1, "lead wrote on the chosen employee");
+    assert_eq!(rows[0].created_by_employee_id, lead.id as i64);
+    assert!(
+        week_rows(lead.id as i64, WEEK).await.is_empty(),
+        "lead's own week stays empty"
+    );
+
+    app.get(format!("/plans?week={WEEK}&employee={}", member.id))
+        .acting_as(&lead)
+        .await
+        .assert_inertia()
+        .component("Plans/Index")
+        .has_count("plan", 1)
+        .equals("can_manage", true)
+        .has_count_in("employees", 2..=3);
+}
+
+#[laravel::test]
+async fn an_unknown_priority_or_status_is_rejected_without_writing(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let employee_id = member.id as i64;
+    product().await;
+    let row = plan_row(employee_id, WEEK, "Baris awal", "not_started").await;
+
+    app.post("/plans")
+        .acting_as(&member)
+        .from("/plans")
+        .form(form(&[("week", WEEK), ("priority", "urgent")]))
+        .await
+        .assert_redirect_back_with_errors(&["priority"]);
+
+    app.post("/plans")
+        .acting_as(&member)
+        .from("/plans")
+        .form(form(&[("week", WEEK), ("status", "selesai")]))
+        .await
+        .assert_redirect_back_with_errors(&["status"]);
+
+    app.post("/plans")
+        .acting_as(&member)
+        .from("/plans")
+        .form(form(&[("week", WEEK), ("title", "")]))
+        .await
+        .assert_redirect_back_with_errors(&["title"]);
+
+    app.put(format!("/plans/{}", row.id))
+        .acting_as(&member)
+        .from("/plans")
+        .form(form(&[("priority", "urgent")]))
+        .await
+        .assert_redirect_back_with_errors(&["priority"]);
+
+    assert_eq!(week_rows(employee_id, WEEK).await.len(), 1, "no row added");
+    let unchanged = PlanItem::find_or_fail(row.id).await.expect("reloaded");
+    assert_eq!(unchanged.priority, "medium");
+    assert_eq!(unchanged.title, "Baris awal");
+}
+
+#[laravel::test]
+async fn carrying_over_twice_does_not_duplicate_rows(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let employee_id = member.id as i64;
+
+    plan_row(employee_id, PRIOR_WEEK, "Belum mulai", "not_started").await;
+    plan_row(employee_id, PRIOR_WEEK, "Sudah selesai", "done").await;
+
+    app.post("/plans/carry-over")
+        .acting_as(&member)
+        .from("/plans")
+        .form(vec![("week", WEEK)])
+        .await
+        .assert_redirect_back();
+
+    assert_eq!(week_rows(employee_id, WEEK).await.len(), 1, "only open work is carried");
+
+    app.post("/plans/carry-over")
+        .acting_as(&member)
+        .from("/plans")
+        .form(vec![("week", WEEK)])
+        .await
+        .assert_redirect_back()
+        .assert_session_has("success", "Tidak ada rencana minggu lalu yang perlu dibawa.");
+
+    let rows = week_rows(employee_id, WEEK).await;
+    assert_eq!(rows.len(), 1, "a second carry over adds nothing");
+    assert!(rows[0].carry_over);
+}
+
+#[laravel::test]
+async fn the_export_returns_the_weekly_tsv(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let employee_id = member.id as i64;
+    product().await;
+    plan_row(employee_id, WEEK, "Rapikan login", "done").await;
+
+    let response = app.get(format!("/plans/export?week={WEEK}")).acting_as(&member).await;
+
+    response
+        .assert_header_contains("content-type", "text/tab-separated-values")
+        .assert_header(
+            "content-disposition",
+            "attachment; filename=\"weekly-plan_2026-12-14.tsv\"",
+        )
+        .assert_ok();
+
+    let body = response.text();
+    assert!(
+        body.contains("Project\tTask\tExecution Date\tPriority\tIs AdHoc\tCarry Over\tFirst Planned\tBlocker / Issue\tStatus\tDone Date\tPIC"),
+        "header row: {body}"
+    );
+    assert!(body.contains("Rapikan login"), "row exported: {body}");
+}
+
+#[laravel::test]
+async fn the_page_normalizes_any_day_of_the_week_to_its_monday(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+
+    app.get("/plans?week=2026-12-16")
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .component("Plans/Index")
+        .equals("week", "2026-12-14");
+}

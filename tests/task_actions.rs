@@ -44,11 +44,7 @@ fn task_summary(task_id: &str, status: &str, taken_by: &str) -> serde_json::Valu
 async fn user_with_role(username: &str, taskmgr_user_id: &str, role: &str) -> User {
     sync_roles_and_permissions().await.expect("roles synced");
 
-    let mut user = User::factory()
-        .taskmgr(username)
-        .create()
-        .await
-        .expect("user created");
+    let mut user = User::factory().taskmgr(username).create().await.expect("user created");
     update!(user {
         taskmgr_user_id: Some(taskmgr_user_id.to_string()),
     })
@@ -146,7 +142,11 @@ async fn dev_done_by_someone_else_is_rejected_and_a_lead_may_proceed(app: Applic
         .await
         .assert_redirect();
 
-    assert_eq!(outbox_rows().await.len(), 0, "only the taker or a lead may mark dev done");
+    assert_eq!(
+        outbox_rows().await.len(),
+        0,
+        "only the taker or a lead may mark dev done"
+    );
 
     let queue = laravel::queue::fake();
 

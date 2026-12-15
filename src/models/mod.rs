@@ -1,17 +1,26 @@
 pub mod external_ref;
 pub mod integration_outbox;
-pub mod task_assignment_history;
 mod login_fallback;
+pub mod plan_item;
 mod product;
+pub mod support_capture;
 mod sync_run;
+pub mod task_assignment_history;
 mod task_cache;
 mod user;
+pub mod worklog_entry;
 
 pub use external_ref::{ExternalRef, ExternalRefFactory, link, ref_of};
 pub use integration_outbox::{IntegrationOutbox, IntegrationOutboxFactory};
-pub use task_assignment_history::{TaskAssignmentHistory, TaskAssignmentHistoryFactory};
 pub use login_fallback::{LoginFallback, LoginFallbackFactory};
+pub use plan_item::{PlanItem, PlanItemFactory};
 pub use product::{Product, ProductFactory};
+pub use support_capture::{SupportCapture, SupportCaptureFactory};
 pub use sync_run::{SyncRun, SyncRunFactory};
+pub use task_assignment_history::{TaskAssignmentHistory, TaskAssignmentHistoryFactory};
 pub use task_cache::{TaskCache, TaskCacheFactory};
 pub use user::{User, UserFactory, UserPolicy};
+pub use worklog_entry::{
+    ALREADY_EXISTS, CANCELLED, NEEDS_CHECK, QUEUED, SENDING, SENT, STATUSES, WorklogEntry, WorklogEntryFactory,
+    WorklogEntryPolicy,
+};

@@ -25,7 +25,9 @@ async fn the_login_page_renders(app: Application) {
 
 #[laravel::test]
 async fn a_taskmgr_login_creates_the_local_user_and_redirects_home(app: Application) {
-    let http = client::fake().with("*/api/v1/auth/login", taskmgr_login_response());
+    let http = client::fake()
+        .with("*/api/v1/auth/login", taskmgr_login_response())
+        .with("*/auth/login", 401);
 
     app.post("/login")
         .from("/login")
@@ -33,7 +35,7 @@ async fn a_taskmgr_login_creates_the_local_user_and_redirects_home(app: Applicat
         .await
         .assert_redirect_to("/");
 
-    http.assert_sent_count(1);
+    http.assert_sent_count(2);
 
     let user = User::first_where(User::taskmgr_username.eq("rajif"))
         .await

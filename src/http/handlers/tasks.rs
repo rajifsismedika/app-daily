@@ -1,4 +1,5 @@
-use crate::actions::task_actions::{queue_task_action, queued_actions, TaskAction};
+use crate::actions::task_actions::{TaskAction, queue_task_action, queued_actions};
+use crate::http::handlers::worklogs;
 use crate::models::{Product, TaskCache, User};
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::db::{self, Builder, Condition, col};
@@ -80,7 +81,7 @@ pub struct FilterOptions {
     pub assignees: Vec<String>,
 }
 
-pub async fn index(_user: Authenticated<User>, Query(filters): Query<TaskFilters>) -> laravel::Result<Page> {
+pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>) -> laravel::Result<Page> {
     let products = synced_products().await?;
     let codes = product_codes(&products);
     let tasks = filtered_tasks(&filters, &codes)?.paginate(PAGE_SIZE).await?;
@@ -94,6 +95,8 @@ pub async fn index(_user: Authenticated<User>, Query(filters): Query<TaskFilters
     let options = filter_options(products, &codes).await?;
     let items = tasks.into_items();
     let task_actions = queued_actions(&items).await?;
+    let worklog_entries = worklogs::recent_entries(&user).await?;
+    let worklog_session = worklogs::session_ready(&user).await?;
 
     head::merge(Head::new().title("Task"));
 
@@ -105,6 +108,8 @@ pub async fn index(_user: Authenticated<User>, Query(filters): Query<TaskFilters
             filters => applied_filters(&filters),
             options,
             task_actions,
+            worklogs => worklog_entries,
+            worklog_session,
         },
     ))
 }
@@ -344,10 +349,7 @@ pub struct TaskActionInput {
     pub external_id: String,
 }
 
-pub async fn take(
-    user: Authenticated<User>,
-    Valid(input): Valid<TaskActionInput>,
-) -> laravel::Result<Redirect> {
+pub async fn take(user: Authenticated<User>, Valid(input): Valid<TaskActionInput>) -> laravel::Result<Redirect> {
     let task = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
         .filter(TaskCache::external_id.eq(&input.external_id))
@@ -362,10 +364,7 @@ pub async fn take(
     }
 }
 
-pub async fn dev_done(
-    user: Authenticated<User>,
-    Valid(input): Valid<TaskActionInput>,
-) -> laravel::Result<Redirect> {
+pub async fn dev_done(user: Authenticated<User>, Valid(input): Valid<TaskActionInput>) -> laravel::Result<Redirect> {
     let task = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
         .filter(TaskCache::external_id.eq(&input.external_id))

@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{employees, home, products, session, tasks, welcome};
+use crate::http::handlers::{employees, home, plans, products, session, tasks, welcome, worklogs};
 
 pub fn routes(route: &mut Router) {
     route.get("/about", welcome::show);
@@ -19,6 +19,13 @@ pub fn routes(route: &mut Router) {
         route.get("/tasks/export", tasks::export);
         route.post("/tasks/{external_id}/take", tasks::take);
         route.post("/tasks/{external_id}/dev-done", tasks::dev_done);
+        route.post("/tasks/{external_id}/worklogs", worklogs::store);
+
+        route.prefix("/worklogs").group(|route| {
+            route.get("", worklogs::index);
+            route.post("/flush", worklogs::flush);
+            route.post("/{worklog_entry}/resolve", worklogs::resolve);
+        });
 
         route.prefix("/products").group(|route| {
             route.get("", products::index);
@@ -29,6 +36,15 @@ pub fn routes(route: &mut Router) {
             route.get("/{product_code}/tasks", products::tasks);
             route.post("/tasks/{external_id}/take", products::take);
             route.post("/tasks/{external_id}/dev-done", products::dev_done);
+        });
+
+        route.prefix("/plans").group(|route| {
+            route.get("", plans::index);
+            route.get("/export", plans::export);
+            route.post("", plans::store);
+            route.post("/carry-over", plans::carry_over);
+            route.put("/{plan_item}", plans::update);
+            route.delete("/{plan_item}", plans::destroy);
         });
 
         route.prefix("/employees").group(|route| {

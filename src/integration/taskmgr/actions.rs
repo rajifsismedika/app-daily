@@ -2,12 +2,7 @@ use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::tasks::TaskMgrTask;
 use laravel::Result;
 
-pub async fn take_task(
-    taskmgr: &TaskMgr,
-    token: &str,
-    external_id: &str,
-    actor_user_id: &str,
-) -> Result<TaskMgrTask> {
+pub async fn take_task(taskmgr: &TaskMgr, token: &str, external_id: &str, actor_user_id: &str) -> Result<TaskMgrTask> {
     let url = format!(
         "{}/api/v1/tasks/{}/take",
         taskmgr.base_url.trim_end_matches('/'),
