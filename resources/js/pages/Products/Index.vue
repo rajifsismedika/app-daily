@@ -38,7 +38,15 @@ const page = usePage();
 const syncing = reactive(new Set<string>());
 const pullingCatalog = ref(false);
 const batchSyncing = ref(false);
-const selectedProducts = reactive(new Set<string>());
+
+// Persist selection in localStorage across reloads
+const STORAGE_KEY = 'products_batch_sync_selection';
+const savedSelection = localStorage.getItem(STORAGE_KEY);
+const selectedProducts = reactive(new Set<string>(savedSelection ? JSON.parse(savedSelection) : []));
+
+function saveSelection() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(selectedProducts)));
+}
 
 const isLead = computed(() => page.props.can.roles.includes('lead'));
 
@@ -83,6 +91,7 @@ function toggleSelect(productCode: string, checked: boolean) {
     } else {
         selectedProducts.delete(productCode);
     }
+    saveSelection();
 }
 
 function toggleSelectAll(checked: boolean) {
@@ -91,6 +100,7 @@ function toggleSelectAll(checked: boolean) {
     } else {
         selectedProducts.clear();
     }
+    saveSelection();
 }
 
 async function batchSync() {
