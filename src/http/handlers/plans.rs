@@ -1,10 +1,12 @@
 use crate::actions::plan::{self, PlanFields, week_start};
+use crate::models::external_ref;
 use crate::models::plan_item::{PRIORITIES, STATUSES};
-use crate::models::{PlanItem, Product, User};
+use crate::models::{ExternalRef, PlanItem, Product, TaskCache, User};
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::routing::Params;
 use laravel::time::civil::Date;
 use laravel::validation::{Valid, invalid};
 use serde::Serialize;
@@ -84,6 +86,21 @@ pub struct CarryOverInput {
     pub employee_id: Option<i64>,
 }
 
+/// Input for creating a plan item from a TaskMgr task.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct PlanFromTaskInput {
+    /// Week is normalized to its Monday server-side.
+    #[validate(date)]
+    pub week: Date,
+    #[validate(date)]
+    pub exec_date: Option<Date>,
+    #[validate(required, one_of("high", "medium", "low"))]
+    pub priority: String,
+    /// A lead may set this to plan for another employee; otherwise the current user is the employee.
+    pub employee_id: Option<i64>,
+}
+
 pub async fn index(user: Authenticated<User>, Query(scope): Query<PlanScope>) -> laravel::Result<Page> {
     let week = scope.week();
     let can_manage_team = can_manage(&user).await?;
@@ -123,6 +140,90 @@ pub async fn store(user: Authenticated<User>, form: Valid<PlanItemInput>) -> lar
     plan::create_item(employee_id, user.id as i64, week, fields).await?;
 
     Ok(Redirect::back().with("success", "Rencana ditambahkan."))
+}
+
+/// Create a plan item from a TaskMgr task. A duplicate in the same week answers `409` with the
+/// existing row, so the drawer can link to it instead of creating a second plan line.
+pub async fn store_from_task(
+    user: Authenticated<User>,
+    Params(task_external_id): Params<String>,
+    form: Valid<PlanFromTaskInput>,
+) -> laravel::Result<Response> {
+    // Find the task in the local mirror
+    let task = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(&task_external_id))
+        .first()
+        .await?;
+
+    let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
+
+    // Normalize week to Monday
+    let week = week_start(form.week);
+
+    // A task already planned this week exists: return 409 with the row instead of a duplicate.
+    if let Some(existing) = planned_task_in_week(&task_external_id, week).await? {
+        return Ok(Json(serde_json::json!({
+            "message": "Task sudah ada di plan minggu itu.",
+            "plan_item_id": existing.id,
+            "week": week.to_string(),
+        }))
+        .with_status(StatusCode::CONFLICT)
+        .into_response());
+    }
+
+    // Determine the target employee (lead may pick another employee, member gets themselves).
+    let employee_id = planned_employee(&user, form.employee_id).await?;
+
+    // Build PlanFields from the task mirror; the plan row stores only codes.
+    let fields = PlanFields {
+        product_code: task.product_code,
+        title: task.title,
+        exec_date: form.exec_date,
+        priority: form.priority.clone(),
+        is_adhoc: false,
+        blocker: None,
+        status: "not_started".to_string(),
+        done_date: None,
+    };
+
+    let plan_item = plan::create_item(employee_id, user.id as i64, week, fields).await?;
+
+    let task_url = format!("https://taskmanager.apps.sismedika.com/tasks/{task_external_id}");
+    external_ref::link(
+        "plan_item",
+        plan_item.id,
+        "taskmgr",
+        &task_external_id,
+        Some(task_url),
+        Some(serde_json::json!({ "source": "from_task" })),
+    )
+    .await?;
+
+    Ok(Redirect::back()
+        .with("success", format!("Ditambahkan ke plan minggu {week}"))
+        .into_response())
+}
+
+/// The plan row already linked to `external_id` for the week starting on `week`, if any.
+async fn planned_task_in_week(external_id: &str, week: Date) -> laravel::Result<Option<PlanItem>> {
+    let refs = ExternalRef::query()
+        .filter(ExternalRef::system.eq("taskmgr"))
+        .filter(ExternalRef::entity_type.eq("plan_item"))
+        .filter(ExternalRef::external_id.eq(external_id))
+        .get()
+        .await?;
+
+    let ids: Vec<i64> = refs.into_iter().map(|row| row.entity_id).collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+
+    PlanItem::query()
+        .filter(PlanItem::id.is_in(&ids))
+        .filter(PlanItem::week.eq(week))
+        .first()
+        .await
 }
 
 pub async fn update(

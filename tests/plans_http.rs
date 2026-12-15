@@ -349,3 +349,162 @@ async fn the_page_normalizes_any_day_of_the_week_to_its_monday(app: Application)
         .component("Plans/Index")
         .equals("week", "2026-12-14");
 }
+
+async fn task_cache(_app: &Application, product_code: &str, external_id: &str, title: &str) {
+    let mut task = app::models::TaskCache::factory().create().await.expect("task created");
+    update!(task {
+        product_code: product_code.to_string(),
+        external_id: external_id.to_string(),
+        title: title.to_string(),
+        status: "open".to_string(),
+    })
+    .await
+    .expect("task updated");
+}
+
+#[laravel::test]
+async fn a_member_creates_plan_from_task(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let employee_id = member.id as i64;
+    product().await;
+    task_cache(&app, PRODUCT, "TASK-123", "Rapikan login").await;
+
+    app.post("/plans/from-task/TASK-123")
+        .acting_as(&member)
+        .from("/plans")
+        .json(serde_json::json!({
+            "week": "2026-12-14",
+            "exec_date": "2026-12-16",
+            "priority": "high",
+        }))
+        .await
+        .assert_redirect_back()
+        .assert_session_has("success", "Ditambahkan ke plan minggu 2026-12-14");
+
+    let rows = week_rows(employee_id, WEEK).await;
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.title, "Rapikan login");
+    assert_eq!(row.product_code, PRODUCT);
+    assert_eq!(row.priority, "high");
+    assert_eq!(row.exec_date, Some(date("2026-12-16")));
+    assert_eq!(row.status, "not_started");
+    assert!(!row.is_adhoc);
+    assert_eq!(row.employee_id, employee_id);
+
+    // external_refs linked
+    let ext = app::models::ExternalRef::query()
+        .filter(app::models::ExternalRef::system.eq("taskmgr"))
+        .filter(app::models::ExternalRef::entity_type.eq("plan_item"))
+        .filter(app::models::ExternalRef::entity_id.eq(row.id))
+        .first()
+        .await
+        .expect("ext queried")
+        .expect("external ref exists");
+    assert_eq!(ext.external_id, "TASK-123");
+    assert!(ext.external_url.as_ref().unwrap().contains("TASK-123"));
+    assert_eq!(ext.meta.as_ref().unwrap().get("source").unwrap(), "from_task");
+}
+
+#[laravel::test]
+async fn duplicate_plan_from_task_returns_409(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let employee_id = member.id as i64;
+    product().await;
+    task_cache(&app, PRODUCT, "TASK-123", "Rapikan login").await;
+
+    // First creation
+    app.post("/plans/from-task/TASK-123")
+        .acting_as(&member)
+        .from("/plans")
+        .json(serde_json::json!({
+            "week": "2026-12-14",
+            "exec_date": "2026-12-16",
+            "priority": "high",
+        }))
+        .await
+        .assert_redirect_back();
+
+    // Duplicate for same week
+    let response = app
+        .post("/plans/from-task/TASK-123")
+        .acting_as(&member)
+        .from("/plans")
+        .json(serde_json::json!({
+            "week": "2026-12-14",
+            "exec_date": "2026-12-16",
+            "priority": "high",
+        }))
+        .await;
+
+    response.assert_status(409);
+    let body: serde_json::Value = response.json();
+    assert_eq!(body["message"], "Task sudah ada di plan minggu itu.");
+    assert!(body["plan_item_id"].is_number());
+    assert_eq!(body["week"], "2026-12-14");
+
+    // Only one row exists
+    assert_eq!(week_rows(employee_id, WEEK).await.len(), 1);
+}
+
+#[laravel::test]
+async fn a_member_cannot_create_plan_from_task_for_another_employee(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    let other = user_with_role("other.user", "anggota").await;
+    product().await;
+    task_cache(&app, PRODUCT, "TASK-456", "Task lain").await;
+
+    // Member tries to set employee_id to another employee
+    app.post("/plans/from-task/TASK-456")
+        .acting_as(&member)
+        .from("/plans")
+        .json(serde_json::json!({
+            "week": "2026-12-14",
+            "priority": "medium",
+            "employee_id": other.id,
+        }))
+        .await
+        .assert_not_found();
+
+    // No plan row for other employee
+    assert!(week_rows(other.id as i64, WEEK).await.is_empty());
+}
+
+#[laravel::test]
+async fn a_lead_creates_plan_from_task_for_another_employee(app: Application) {
+    let lead = user_with_role("lead.user", "lead").await;
+    let member = user_with_role("dev.user", "anggota").await;
+    product().await;
+    task_cache(&app, PRODUCT, "TASK-789", "Task untuk lead").await;
+
+    app.post("/plans/from-task/TASK-789")
+        .acting_as(&lead)
+        .from("/plans")
+        .json(serde_json::json!({
+            "week": "2026-12-14",
+            "priority": "medium",
+            "employee_id": member.id,
+        }))
+        .await
+        .assert_redirect_back()
+        .assert_session_has("success", "Ditambahkan ke plan minggu 2026-12-14");
+
+    let rows = week_rows(member.id as i64, WEEK).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].created_by_employee_id, lead.id as i64);
+    assert_eq!(rows[0].employee_id, member.id as i64);
+}
+
+#[laravel::test]
+async fn invalid_priority_or_week_is_rejected(app: Application) {
+    let member = user_with_role("dev.user", "anggota").await;
+    product().await;
+    task_cache(&app, PRODUCT, "TASK-999", "Invalid test").await;
+
+    app.post("/plans/from-task/TASK-999")
+        .acting_as(&member)
+        .from("/plans")
+        .form(vec![("week", "not-a-date"), ("priority", "urgent")])
+        .await
+        .assert_redirect_back_with_errors(&["week", "priority"]);
+}

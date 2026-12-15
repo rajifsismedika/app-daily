@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{employees, home, plans, products, session, tasks, welcome, worklogs};
+use crate::http::handlers::{employees, home, plans, products, session, supports, tasks, welcome, worklogs};
 
 pub fn routes(route: &mut Router) {
     route.get("/about", welcome::show);
@@ -42,6 +42,7 @@ pub fn routes(route: &mut Router) {
             route.get("", plans::index);
             route.get("/export", plans::export);
             route.post("", plans::store);
+            route.post("/from-task/{task_external_id}", plans::store_from_task);
             route.post("/carry-over", plans::carry_over);
             route.put("/{plan_item}", plans::update);
             route.delete("/{plan_item}", plans::destroy);
@@ -51,6 +52,12 @@ pub fn routes(route: &mut Router) {
             route.get("", employees::index);
             route.post("/pull-master", employees::pull_master);
             route.put("/{user}", employees::update);
+        });
+
+        route.prefix("/supports").group(|route| {
+            route.get("", supports::index);
+            route.post("", supports::store);
+            route.get("/{support_capture}", supports::show);
         });
     });
 

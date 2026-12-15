@@ -14,6 +14,7 @@ import {
 } from '@/components/tasks/filters';
 import BaseTable from '@/components/ui/BaseTable.vue';
 import WorklogPanel from '@/components/worklogs/WorklogPanel.vue';
+import AddToPlanModal from '@/components/tasks/AddToPlanModal.vue';
 import type { WorklogEntryRow } from '@/components/worklogs/worklog';
 
 // Type definitions
@@ -118,6 +119,7 @@ const uiState = reactive({
     selectedTask: null as TaskCache | null,
     detailLoading: false,
     showDetailPanel: false,
+    showAddToPlan: false,
     actionLoading: new Set<number>(),
     expandedParents: new Set<string>(),
     sortColumn: 'dev_done_at' as string,
@@ -414,10 +416,11 @@ function openTaskByExternalId(externalId: string | null | undefined) {
 function closeTaskDetail() {
     uiState.showDetailPanel = false;
     uiState.selectedTask = null;
+    uiState.showAddToPlan = false;
 }
 
 // The action is queued, not sent inline: the worker delivers it and the page reload refreshes state.
-async function handleTaskAction(task: TaskCache, action: 'take' | 'dev_done' | 'worklog') {
+async function handleTaskAction(task: TaskCache, action: 'take' | 'dev_done' | 'worklog' | 'add_to_plan') {
     uiState.actionLoading.add(task.id);
     try {
         if (action === 'take') {
@@ -431,6 +434,9 @@ async function handleTaskAction(task: TaskCache, action: 'take' | 'dev_done' | '
         } else if (action === 'worklog') {
             // The worklog tab holds the inline form and the entries already logged for this task.
             uiState.activeTab = 'Worklog';
+        } else if (action === 'add_to_plan') {
+            uiState.activeTab = 'Detail';
+            uiState.showAddToPlan = true;
         }
     } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -1064,6 +1070,23 @@ function handleKeydown(e: KeyboardEvent) {
                                     </svg>
                                     Worklog
                                 </button>
+
+                                <button
+                                    type="button"
+                                    class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                                    :disabled="uiState.actionLoading.has(uiState.selectedTask!.id)"
+                                    @click="handleTaskAction(uiState.selectedTask!, 'add_to_plan')"
+                                >
+                                    <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            stroke-width="2"
+                                            d="M12 6v6m0 0v6m0-6h6m-6 0H6"
+                                        />
+                                    </svg>
+                                    Tambah ke Plan
+                                </button>
                             </div>
 
                             <p
@@ -1109,6 +1132,15 @@ function handleKeydown(e: KeyboardEvent) {
                         Belum tersedia — butuh tags (blocker, sprint, custom dates)
                     </div>
                 </div>
+
+                <AddToPlanModal
+                    v-if="uiState.showAddToPlan"
+                    :task-external-id="uiState.selectedTask?.external_id ?? ''"
+                    :task-title="uiState.selectedTask?.title ?? ''"
+                    :model-value="uiState.showAddToPlan"
+                    @update:model-value="uiState.showAddToPlan = $event"
+                    @close="uiState.showAddToPlan = false"
+                />
             </div>
         </div>
     </div>

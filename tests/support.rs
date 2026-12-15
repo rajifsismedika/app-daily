@@ -82,7 +82,7 @@ impl TaskCreator for FakeCreator {
             calls.lock().expect("calls lock").push(seen);
 
             match reply {
-                Reply::Created(external_id) => CreateOutcome::Created(TaskMgrTask {
+                Reply::Created(external_id) => CreateOutcome::Created(Box::new(TaskMgrTask {
                     task_id: external_id.to_string(),
                     title: Some("Support: printer macet".to_string()),
                     status: Some("REPORTED".to_string()),
@@ -98,7 +98,7 @@ impl TaskCreator for FakeCreator {
                     is_subtask: false,
                     is_on_hold: false,
                     is_deleted: false,
-                }),
+                })),
                 Reply::Rejected(message) => CreateOutcome::Rejected(message.to_string()),
                 Reply::Unreachable(message) => CreateOutcome::Unreachable(message.to_string()),
                 Reply::Unknown(message) => CreateOutcome::Unknown(message.to_string()),

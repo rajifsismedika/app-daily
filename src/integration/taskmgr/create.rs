@@ -31,7 +31,7 @@ pub struct NewTask {
 /// What a create attempt tells us. `Unknown` is the dangerous one: the task may already exist.
 #[derive(Debug)]
 pub enum CreateOutcome {
-    Created(TaskMgrTask),
+    Created(Box<TaskMgrTask>),
     Rejected(String),
     Unreachable(String),
     Unknown(String),
@@ -117,7 +117,7 @@ impl TaskCreator for TaskMgrCreate {
         }
 
         match response.json::<TaskMgrTask>() {
-            Ok(task) => CreateOutcome::Created(task),
+            Ok(task) => CreateOutcome::Created(Box::new(task)),
             // 2xx without a readable id: the task exists but we cannot link it.
             Err(error) => {
                 CreateOutcome::Unknown(format!("TaskMgr created a task but the reply was unreadable: {error}"))

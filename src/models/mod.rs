@@ -15,7 +15,10 @@ pub use integration_outbox::{IntegrationOutbox, IntegrationOutboxFactory};
 pub use login_fallback::{LoginFallback, LoginFallbackFactory};
 pub use plan_item::{PlanItem, PlanItemFactory};
 pub use product::{Product, ProductFactory};
-pub use support_capture::{SupportCapture, SupportCaptureFactory};
+pub use support_capture::{
+    DRAFT as SUPPORT_DRAFT, FAILED as SUPPORT_FAILED, PUBLISHED as SUPPORT_PUBLISHED, QUEUED as SUPPORT_QUEUED,
+    SOURCES as SUPPORT_SOURCES, STATUSES as SUPPORT_STATUSES, SupportCapture, SupportCaptureFactory,
+};
 pub use sync_run::{SyncRun, SyncRunFactory};
 pub use task_assignment_history::{TaskAssignmentHistory, TaskAssignmentHistoryFactory};
 pub use task_cache::{TaskCache, TaskCacheFactory};

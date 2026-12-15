@@ -11,9 +11,9 @@ Terakhir diperbarui: 15 Des 2026.
 ## Status sekarang
 
 Fase: **Day-1**, S0–S2c + **S3 (Plan POA + ekspor TSV)** + **S4 Worklog (backend + UI)** +
-**S5 tahap 1 (Support backend)** selesai, termasuk P0 arsitektur integrasi, **F1 manajemen peran**,
-**penyempurnaan UI tugas (14 Des)**, dan **aksi tulis TaskMgr via outbox**. Berikutnya: **S5 tahap 2**
-(Support UI) lalu S6–S10.
+**S5 Support (backend + UI)** selesai, termasuk P0 arsitektur integrasi, **F1 manajemen peran**,
+**penyempurnaan UI tugas (14 Des)**, dan **aksi tulis TaskMgr via outbox**. Berikutnya: **S6 Catatan +
+bukti + verifikasi** lalu S7–S10.
 
 Posisi yang mengikat sekarang: TaskMgr tetap sistem pencatat task; aplikasi ini workspace harian + lapisan
 data KPI, bukan task manager kedua. Tidak ada task/nomor task lokal, layar tidak memanggil TaskMgr saat
@@ -31,7 +31,7 @@ request, rujukan ke sistem lain lewat `external_refs` (detail: `integration-arch
 | S4a | Worklog backend: `worklog_entries`, sesi web TaskMgr, outbox + job taksonomi error | DONE |
 | S4b | Worklog UI: form inline + halaman status kirim + flush setelah login | DONE |
 | S5a | Support backend: `support_captures`, create-task client, capture→task+worklog+plan transaksional | DONE |
-| S5b | Support UI: form "Catat Support" + daftar capture | READY (belum mulai) |
+| S5b | Support UI: form "Catat Support" + daftar capture | DONE |
 | S6–S10 | Catatan+bukti, penilaian, backfill, ekspor periode, cutover | READY (belum mulai) |
 
 ## S2 + P0 arsitektur — SELESAI 11 Des
@@ -179,7 +179,7 @@ dulu (lihat Catatan lingkungan).
     cd ~/rust/example-app
     docker start kpi-postgres        # pastikan PG jalan (OrbStack)
     cargo run -- migrate
-    cargo test                       # hasil terakhir (15 Des): 112 tes, semua lulus
+    cargo test                       # hasil terakhir (15 Des): 126 tes, semua lulus
     npm run types:check              # vue-tsc, bersih
     npm run check                    # vp check (format + lint type-aware), bersih
     npm run build                    # lulus
@@ -391,11 +391,36 @@ Berkas: `database/migrations/..._create_support_captures_table.rs`, `src/models/
   `external_id` hasil create, tandai `published`. Gagal: `Rejected` → `failed` + `last_error` (catatan
   tidak hilang); `Unreachable` → retry; `Unknown` → `failed` tanpa retry (task mungkin sudah ada,
   butuh rekonsiliasi manusia).
-- **Tes** (`tests/support.rs`): 7 skenario — capture membuat 1 `support_captures` + 1 `plan_items`
+- **Tes** (`tests/support.rs`): 8 skenario — capture membuat 1 `support_captures` + 1 `plan_items`
   (adhoc) + 1 outbox + dispatch job; job sukses → task dibuat + 2 external_refs + 1 worklog entry +
   capture `published`; `Rejected` → `failed` tanpa worklog; `Unreachable` → retry + tetap `queued`;
   `Unknown` → `failed` tanpa retry; `existing_task_id` skip create → link refs + antre worklog +
   `published`; korelasi/idempotensi tidak menduplikasi.
+
+### S5b — Support UI: form "Catat Support" + daftar capture (15 Des)
+
+Berkas: `src/http/handlers/supports.rs`, `src/routes/web.rs`, `src/models/mod.rs` (konstanta),
+`resources/js/pages/Supports/Index.vue`, `resources/js/pages/Supports/Show.vue`,
+`resources/js/components/supports/SupportFormModal.vue`, `resources/js/components/supports/support.ts`,
+`resources/js/layouts/AppLayout.vue`, `tests/supports_http.rs`.
+
+- **`GET /supports`** (`Supports/Index.vue`) — tabel ringkas (tanggal, produk, sumber, jam, status,
+  aksi). Filter status; Lead punya filter karyawan. Badge status: `draft`/`queued`/`published`/`failed`.
+  Tombol **Catat Support** buka modal.
+- **`POST /supports`** — modal `SupportFormModal.vue`: `product_code` (wajib, produk ter-sync),
+  `module_code` (opsional), `problem` (textarea), `source` (enum chat_group/pm/qa/client),
+  `hours` (0.25–24, step 0.25), `work_date` (default hari ini, tidak masa depan), `reported_by`
+  (opsional), `existing_task_id` (opsional, skip create task). Kirim lewat `support::capture` →
+  transaksional bikin `support_captures` + `plan_items(origin=support)` + outbox + dispatch job.
+  Flash "Dicatat, diproses di background". Duplikat korelasi → kembalikan baris existing.
+- **`GET /supports/{id}`** (`Supports/Show.vue`) — detail capture, link ke plan item, worklog,
+  task TaskMgr (kalau published), riwayat status dari `integration_outbox`.
+- **Policy**: anggota hanya capture sendiri (404 orang lain); Lead lihat semua + filter karyawan.
+- **Nav** "Support" di sidebar untuk semua user.
+- **Tes** (`tests/supports_http.rs`): 14 skenario — guest diblokir, owner submit → 1 capture + 1
+  plan item + 1 outbox + dispatch job; validasi tolak input invalid tanpa menulis; anggota 404
+  capture orang lain; Lead filter karyawan; `existing_task_id` skip create → link refs + worklog +
+  published; duplikat korelasi idempoten; detail page tampil link plan/worklog/task.
 
 ## Langkah berikutnya
 
@@ -410,11 +435,11 @@ Keputusan yang sudah diambil (15 Des):
 - `.env.example` kini memuat placeholder `TASKMGR_BASE_URL`/`SERVICE_USER`/`SERVICE_PASSWORD`/`API_TOKEN`
   (`src/config/services.rs`); `.env` lokal sudah terisi base URL + service account.
 
-1. **S5b — Support UI** (backend tahap 1 sudah DONE): form "Catat Support" → buat task API TaskMgr
-   → worklog (S4) → `plan_items` bertanda `adhoc`. Atribut task di-hardcode sesuai kemampuan API; bila
-   `existing_task_id` diisi, pembuatan task dilewati. Uji: satu aksi menghasilkan task + worklog + item plan
-   yang saling tertaut; gagal buat task tidak menghilangkan catatan. Worklog dikirim lewat outbox yang sudah
-   ada (taksonomi §4), plan pakai `external_refs`.
+1. **S6 — Catatan + bukti + verifikasi** (butuh S5 Support): CRUD catatan per jenis
+   (training/documentation/sharing/code_review/process_improvement), unggah berkas/link, alur
+   draft→submitted→verified/rejected dengan alasan; hanya verified masuk ringkasan. Uji: anggota
+   mengajukan, lead menolak dengan alasan, anggota memperbaiki, lead memverifikasi; semua perubahan
+   tercatat di `audit_events`.
 2. ~~**S3 — Plan POA inline + ekspor TSV**~~ **SELESAI 15 Des** (lihat bagian "S3 — Plan POA + ekspor weekly plan").
    Catatan: daftar ini dulu menulis S3 sebagai kolom per task (`poa_date`, `poa_hours`, `target_done_date`);
    yang diimplementasikan mengikuti skema otoritatif `kpi-app-execution-plan.md` §3 — satu baris `plan_items`

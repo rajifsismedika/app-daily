@@ -4,6 +4,7 @@ import { router } from '@inertiajs/vue3';
 
 import TaskFilterBar from '@/components/tasks/TaskFilterBar.vue';
 import WorklogPanel from '@/components/worklogs/WorklogPanel.vue';
+import AddToPlanModal from '@/components/tasks/AddToPlanModal.vue';
 import type { WorklogEntryRow } from '@/components/worklogs/worklog';
 import {
     queryFromEcho,
@@ -62,6 +63,7 @@ const props = defineProps<{
 
 const selectedTask = ref<TaskRow | null>(null);
 const showWorklog = ref(false);
+const showAddToPlan = ref(false);
 
 // The server owns the filtering, so the bar edits a projection of the echoed filters and every
 // change becomes a fresh visit to the list route.
@@ -109,6 +111,7 @@ function openParent(externalId: string | null | undefined) {
 function closeTask() {
     selectedTask.value = null;
     showWorklog.value = false;
+    showAddToPlan.value = false;
 }
 
 // Actions are queued, not sent inline: the worker delivers them and the next visit shows the result.
@@ -116,7 +119,7 @@ function queuedActionFor(taskId: number): QueuedAction | undefined {
     return props.task_actions.find((action) => action.task_id === taskId);
 }
 
-async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'worklog') {
+async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'worklog' | 'add_to_plan') {
     try {
         if (action === 'take') {
             await router.post(`/tasks/${encodeURIComponent(task.external_id)}/take`, {
@@ -128,6 +131,9 @@ async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'wo
             });
         } else if (action === 'worklog') {
             showWorklog.value = !showWorklog.value;
+        } else if (action === 'add_to_plan') {
+            showWorklog.value = false;
+            showAddToPlan.value = true;
         }
     } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -496,6 +502,22 @@ function handleKeydown(event: KeyboardEvent) {
                             </svg>
                             Worklog
                         </button>
+
+                        <button
+                            type="button"
+                            class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                            @click="handleTaskAction(selectedTask, 'add_to_plan')"
+                        >
+                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    stroke-width="2"
+                                    d="M12 6v6m0 0v6m0-6h6m-6 0H6"
+                                />
+                            </svg>
+                            Tambah ke Plan
+                        </button>
                     </div>
 
                     <p
@@ -525,6 +547,15 @@ function handleKeydown(event: KeyboardEvent) {
                         :external-id="selectedTask.external_id"
                         :session-ready="worklog_session"
                         :entries="worklogs"
+                    />
+
+                    <AddToPlanModal
+                        v-if="showAddToPlan"
+                        :task-external-id="selectedTask?.external_id"
+                        :task-title="selectedTask?.title"
+                        :model-value="showAddToPlan"
+                        @update:model-value="showAddToPlan = $event"
+                        @close="showAddToPlan = false"
                     />
                 </div>
             </aside>

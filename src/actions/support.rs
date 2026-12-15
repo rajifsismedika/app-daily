@@ -169,7 +169,7 @@ pub async fn publish<C: TaskCreator>(capture_id: i64, taskmgr: &TaskMgr, creator
             match creator.create_task(taskmgr, &task).await {
                 CreateOutcome::Created(created) => {
                     let external_id = created.task_id.clone();
-                    upsert_tasks(vec![created]).await?;
+                    upsert_tasks(vec![*created]).await?;
                     link_task(&capture, &external_id, &taskmgr.base_url).await?;
                     external_id
                 }
