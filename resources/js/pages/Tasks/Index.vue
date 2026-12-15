@@ -119,7 +119,8 @@ function openTask(task: TaskRow) {
 /** Open the detail drawer for a parent task if it is on the current page. */
 function openParent(externalId: string | null | undefined) {
     if (!externalId) return;
-    const parent = props.tasks.find((candidate) => candidate.external_id === externalId);
+    // Use taskMap which includes all tasks (not filtered by tree)
+    const parent = taskMap.value[externalId];
     if (parent) selectedTask.value = parent;
 }
 

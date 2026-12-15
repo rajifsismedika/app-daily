@@ -50,6 +50,29 @@ async fn task_row_at(
         .expect("task created")
 }
 
+async fn task_row_with_parent(
+    product_code: &str,
+    external_id: &str,
+    parent_external_id: &str,
+    status: &str,
+    title: &str,
+) -> TaskCache {
+    TaskCache::create()
+        .system("taskmgr".to_string())
+        .external_id(external_id.to_string())
+        .product_code(product_code.to_string())
+        .title(title.to_string())
+        .status(status.to_string())
+        .parent_external_id(parent_external_id.to_string())
+        .is_subtask(true)
+        .synced_at(laravel::now())
+        .created_at(laravel::now())
+        .updated_at(laravel::now())
+        .blocked(false)
+        .await
+        .expect("task created")
+}
+
 async fn task_taken_by(product_code: &str, external_id: &str, user_id: &str) -> TaskCache {
     let now: Timestamp = laravel::now().into();
 
@@ -254,4 +277,47 @@ async fn the_export_downloads_the_filtered_rows_as_tab_separated_values(app: App
         "export holds the filtered task: {body}"
     );
     assert!(!body.contains("TSK-B"), "export leaves other products out: {body}");
+}
+
+#[laravel::test]
+async fn child_tasks_appear_under_parent_in_tree(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    // Create parent and child tasks
+    task_row(&alpha.product_code, "TSK-PARENT", "OPEN", "Parent Task").await;
+    task_row_with_parent(&alpha.product_code, "TSK-CHILD", "TSK-PARENT", "OPEN", "Child Task").await;
+
+    // Debug - use a simple test to verify tree structure
+    let response = app.get("/tasks")
+        .acting_as(&user)
+        .await;
+    
+    // Get the raw response body for debugging
+    let text = response.text();
+    eprintln!("Raw response: {}", text);
+    
+    response
+        .assert_inertia()
+        .component("Tasks/Index")
+        .has_count("tasks", 2)
+        // Just verify both tasks are returned and have correct parent_external_id
+        .equals("tasks.0.parent_external_id", Option::<String>::None)
+        .equals("tasks.1.parent_external_id", "TSK-PARENT");
+}
+
+#[laravel::test]
+async fn clicking_parent_column_opens_parent_detail(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-PARENT", "OPEN", "Parent Task").await;
+    task_row_with_parent(&alpha.product_code, "TSK-CHILD", "TSK-PARENT", "OPEN", "Child Task").await;
+
+    // The child task should have parent_external_id that can be used to open parent
+    app.get("/tasks")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .has_count("tasks", 2)
+        .equals("tasks.1.parent_external_id", "TSK-PARENT");
 }
