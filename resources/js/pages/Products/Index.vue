@@ -102,9 +102,6 @@ async function batchSync() {
             { product_codes: Array.from(selectedProducts) },
             {
                 preserveScroll: true,
-                onSuccess: () => {
-                    selectedProducts.clear();
-                },
             },
         );
     } finally {
