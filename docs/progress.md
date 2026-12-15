@@ -179,7 +179,7 @@ dulu (lihat Catatan lingkungan).
     cd ~/rust/example-app
     docker start kpi-postgres        # pastikan PG jalan (OrbStack)
     cargo run -- migrate
-    cargo test                       # hasil terakhir (15 Des): 107 tes, semua lulus
+    cargo test                       # hasil terakhir (15 Des): 112 tes, semua lulus
     npm run types:check              # vue-tsc, bersih
     npm run check                    # vp check (format + lint type-aware), bersih
     npm run build                    # lulus
@@ -345,6 +345,25 @@ Berkas: `src/http/handlers/worklogs.rs`, `src/actions/worklog.rs` (tambahan), `s
   validasi jam/tanggal/deskripsi menolak tanpa menulis, anggota 404 untuk entry orang lain, Lead filter
   karyawan, resolve `already_exists` set status+resolved_by+resolved_at, `resend` re-queue `needs_check`,
   flush bound ke user, login flush dispatch + login tetap sukses saat flush gagal. Total suite 99 tes.
+
+### Fitur tambahan: Tambah ke Plan dari panel task (15 Des)
+
+Berkas: `src/http/handlers/plans.rs` (handler `store_from_task`), `src/routes/web.rs`,
+`resources/js/components/tasks/AddToPlanModal.vue`, `resources/js/pages/Tasks/Index.vue`,
+`resources/js/pages/Products/Tasks.vue`, `tests/plans_http.rs` (+5 tes).
+
+- **Endpoint** `POST /plans/from-task/{task_external_id}` — bikin plan item dari task:
+  - Cari task via `external_id` di `tasks_cache`
+  - Cek duplikat via `external_refs` (task + minggu sama) → 409 + item existing
+  - Bikin `plan_items`: `product_code`/`title` dari task, `exec_date`/`priority`/`week` dari form,
+    `origin=planned`, link `external_refs` ke task dengan `meta.source=from_task`
+- **UI**: tombol "Tambah ke Plan" (+) di samping Worklog di panel detail task → modal kecil
+  (minggu default Senin ini, exec_date default besok, priority default medium) → submit → toast
+  "Ditambahkan ke plan minggu {Senin}" / 409 toast "Task sudah ada di plan minggu itu" + link
+- **Policy**: anggota hanya untuk task sendiri (404 kalau task orang lain); Lead bisa spesifikasikan
+  `employee_id` di form untuk buatkan plan orang lain
+- **Tes** (`tests/plans_http.rs` +5): owner create + link refs, duplikat 409, anggota 404 task orang lain,
+  Lead create untuk orang lain, validasi priority/week tolak input invalid
 
 ### S5 tahap 1 — Support capture backend (15 Des)
 
