@@ -41,6 +41,9 @@ interface TaskCache {
     status: string;
     pre_assigned_user_id: string | null;
     taken_by_user_id: string | null;
+    assignee_name: string;
+    taken_by_name: string | null;
+    pre_assigned_name: string | null;
     dev_done_at: string | null;
     qc_done_at: string | null;
     synced_at: string | null;
@@ -683,7 +686,7 @@ function handleKeydown(e: KeyboardEvent) {
                                     :class="task.taken_by_user_id ? 'bg-emerald-500' : 'bg-amber-500'"
                                 />
                                 <span class="text-zinc-900 dark:text-zinc-100 text-sm">
-                                    {{ task.taken_by_user_id || task.pre_assigned_user_id || 'Unassigned' }}
+                                    {{ task.assignee_name || 'Unassigned' }}
                                 </span>
                             </div>
                         </td>
@@ -950,11 +953,7 @@ function handleKeydown(e: KeyboardEvent) {
                             <div>
                                 <dt class="text-zinc-500 dark:text-zinc-400">Assignee</dt>
                                 <dd class="font-medium">
-                                    {{
-                                        uiState.selectedTask!.taken_by_user_id ||
-                                        uiState.selectedTask!.pre_assigned_user_id ||
-                                        'Unassigned'
-                                    }}
+                                    {{ uiState.selectedTask!.assignee_name || 'Unassigned' }}
                                 </dd>
                             </div>
                             <div>

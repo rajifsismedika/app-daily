@@ -26,6 +26,9 @@ interface TaskRow {
     status: string;
     pre_assigned_user_id: string | null;
     taken_by_user_id: string | null;
+    assignee_name: string;
+    taken_by_name: string | null;
+    pre_assigned_name: string | null;
     dev_done_at: string | null;
     qc_done_at: string | null;
     synced_at: string | null;
@@ -141,7 +144,7 @@ async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'wo
     }
 }
 function assigneeOf(task: TaskRow): string {
-    return task.taken_by_user_id || task.pre_assigned_user_id || 'Unassigned';
+    return task.assignee_name || 'Unassigned';
 }
 
 const dateOnly = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });

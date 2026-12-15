@@ -94,6 +94,10 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
     };
     let options = filter_options(products, &codes).await?;
     let items = tasks.into_items();
+    
+    // Resolve assignee names from users table
+    let enriched_items = resolve_assignee_names(&items).await?;
+    
     let task_actions = queued_actions(&items).await?;
     let worklog_entries = worklogs::recent_entries(&user).await?;
     let worklog_session = worklogs::session_ready(&user).await?;
@@ -103,7 +107,7 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
     Ok(inertia::render(
         "Tasks/Index",
         props! {
-            tasks => items,
+            tasks => enriched_items,
             pagination,
             filters => applied_filters(&filters),
             options,
@@ -311,6 +315,71 @@ fn split_list(value: Option<&str>) -> Vec<String> {
         .filter(|item| !item.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// Resolve TaskMgr user IDs to employee names from local users table.
+async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serde_json::Value>> {
+    // Collect all unique TaskMgr user IDs from tasks
+    let mut user_ids = std::collections::HashSet::new();
+    for task in tasks {
+        if let Some(id) = &task.taken_by_user_id {
+            user_ids.insert(id.clone());
+        }
+        if let Some(id) = &task.pre_assigned_user_id {
+            user_ids.insert(id.clone());
+        }
+    }
+
+    // Batch fetch names from users table
+    let mut name_map = std::collections::HashMap::new();
+    if !user_ids.is_empty() {
+        let users = User::query()
+            .filter(User::taskmgr_user_id.is_in(user_ids.into_iter().collect::<Vec<_>>()))
+            .get()
+            .await?;
+        for user in users {
+            if let Some(tm_id) = user.taskmgr_user_id {
+                name_map.insert(tm_id, user.name);
+            }
+        }
+    }
+
+    // Build enriched task objects with assignee names
+    let mut enriched = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        let taken_name = task.taken_by_user_id.as_ref().and_then(|id| name_map.get(id).cloned());
+        let pre_name = task.pre_assigned_user_id.as_ref().and_then(|id| name_map.get(id).cloned());
+
+        let assignee_name = taken_name
+            .clone()
+            .or_else(|| pre_name.clone())
+            .unwrap_or_else(|| "Unassigned".to_string());
+
+        enriched.push(serde_json::json!({
+            "id": task.id,
+            "external_id": task.external_id,
+            "title": task.title,
+            "product_code": task.product_code,
+            "module_code": task.module_code,
+            "type_code": task.type_code,
+            "severity_code": task.severity_code,
+            "status": task.status,
+            "pre_assigned_user_id": task.pre_assigned_user_id,
+            "taken_by_user_id": task.taken_by_user_id,
+            "assignee_name": assignee_name,
+            "taken_by_name": taken_name,
+            "pre_assigned_name": pre_name,
+            "dev_done_at": task.dev_done_at,
+            "qc_done_at": task.qc_done_at,
+            "created_at": task.created_at,
+            "updated_at": task.updated_at,
+            "synced_at": task.synced_at,
+            "parent_external_id": task.parent_external_id,
+            "is_subtask": task.is_subtask,
+            "blocked": task.blocked,
+        }));
+    }
+    Ok(enriched)
 }
 
 fn day_start(date: Date) -> laravel::Result<Timestamp> {
