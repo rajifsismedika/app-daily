@@ -46,6 +46,17 @@ const dateFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'short', timeSt
 
 const hasSelection = computed(() => selectedProducts.size > 0);
 
+// Sorted products: selected/checked first, then unchecked (preserving original order within each group)
+const sortedProducts = computed(() => {
+    return [...props.products].sort((a, b) => {
+        const aSelected = selectedProducts.has(a.product_code);
+        const bSelected = selectedProducts.has(b.product_code);
+        if (aSelected && !bSelected) return -1;
+        if (!aSelected && bSelected) return 1;
+        return 0;
+    });
+});
+
 function formatDate(value: string | null): string {
     return value ? dateFormat.format(new Date(value)) : '-';
 }
@@ -213,7 +224,7 @@ function getStatusBadgeClass(status: string): string {
                 </thead>
                 <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
                     <tr
-                        v-for="(product, index) in products"
+                        v-for="(product, index) in sortedProducts"
                         :key="product.id"
                         class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                     >
