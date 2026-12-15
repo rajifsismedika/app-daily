@@ -10,7 +10,6 @@ use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::Valid;
 use serde::Serialize;
 
-const PAGE_SIZE: u64 = 50;
 const EXPORT_LIMIT: u64 = 10_000;
 const UNASSIGNED: &str = "__unassigned__";
 const ALL_STATUSES: &str = "__all__";
@@ -50,14 +49,6 @@ impl TaskFilters {
 }
 
 #[derive(Serialize)]
-pub struct TaskPagination {
-    pub page: u64,
-    pub page_size: u64,
-    pub total: u64,
-    pub last_page: u64,
-}
-
-#[derive(Serialize)]
 pub struct AppliedFilters {
     pub product: Vec<String>,
     pub status: Vec<String>,
@@ -84,21 +75,14 @@ pub struct FilterOptions {
 pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>) -> laravel::Result<Page> {
     let products = synced_products().await?;
     let codes = product_codes(&products);
-    let tasks = filtered_tasks(&filters, &codes)?.paginate(PAGE_SIZE).await?;
+    let tasks = filtered_tasks(&filters, &codes)?.get().await?;
 
-    let pagination = TaskPagination {
-        page: tasks.current_page(),
-        page_size: tasks.per_page(),
-        total: tasks.total(),
-        last_page: tasks.last_page(),
-    };
     let options = filter_options(products, &codes).await?;
-    let items = tasks.into_items();
-    
+
     // Resolve assignee names from users table
-    let enriched_items = resolve_assignee_names(&items).await?;
-    
-    let task_actions = queued_actions(&items).await?;
+    let enriched_tasks = resolve_assignee_names(&tasks).await?;
+
+    let task_actions = queued_actions(&tasks).await?;
     let worklog_entries = worklogs::recent_entries(&user).await?;
     let worklog_session = worklogs::session_ready(&user).await?;
 
@@ -107,8 +91,7 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
     Ok(inertia::render(
         "Tasks/Index",
         props! {
-            tasks => enriched_items,
-            pagination,
+            tasks => enriched_tasks,
             filters => applied_filters(&filters),
             options,
             task_actions,

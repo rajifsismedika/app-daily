@@ -107,10 +107,7 @@ async fn the_task_page_renders_synced_tasks_for_members(app: Application) {
         .component("Tasks/Index")
         .has_count("tasks", 1)
         .has_count("options.products", 2)
-        .equals("tasks.0.external_id", "TSK-1")
-        .equals("pagination.total", 1u64)
-        .equals("pagination.page_size", 50u64)
-        .equals("pagination.last_page", 1u64);
+        .equals("tasks.0.external_id", "TSK-1");
 }
 
 #[laravel::test]
@@ -224,32 +221,6 @@ async fn the_reported_date_range_is_inclusive(app: Application) {
         .assert_inertia()
         .has_count("tasks", 1)
         .equals("tasks.0.external_id", "TSK-IN");
-}
-
-#[laravel::test]
-async fn tasks_paginate_fifty_rows_per_page(app: Application) {
-    let user = member().await;
-    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
-
-    for index in 0..51 {
-        task_row(&alpha.product_code, &format!("TSK-{index:03}"), "OPEN", "Task").await;
-    }
-
-    app.get("/tasks")
-        .acting_as(&user)
-        .await
-        .assert_inertia()
-        .has_count("tasks", 50)
-        .equals("pagination.page", 1u64)
-        .equals("pagination.total", 51u64)
-        .equals("pagination.last_page", 2u64);
-
-    app.get("/tasks?page=2")
-        .acting_as(&user)
-        .await
-        .assert_inertia()
-        .has_count("tasks", 1)
-        .equals("pagination.page", 2u64);
 }
 
 #[laravel::test]

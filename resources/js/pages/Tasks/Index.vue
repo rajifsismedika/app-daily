@@ -37,13 +37,8 @@ interface TaskRow {
     blocked: boolean;
     parent_external_id: string | null;
     is_subtask: boolean;
-}
-
-interface Pagination {
-    page: number;
-    page_size: number;
-    total: number;
-    last_page: number;
+    children?: TaskRow[];
+    _depth?: number;
 }
 
 interface QueuedAction {
@@ -56,7 +51,6 @@ interface QueuedAction {
 
 const props = defineProps<{
     tasks: TaskRow[];
-    pagination: Pagination;
     filters: TaskFiltersEcho;
     options: TaskFilterOptions;
     task_actions: QueuedAction[];
@@ -68,36 +62,54 @@ const selectedTask = ref<TaskRow | null>(null);
 const showWorklog = ref(false);
 const showAddToPlan = ref(false);
 
+// Build task tree from flat list (parent/child hierarchy)
+const taskMap = computed(() => {
+    const map: Record<string, TaskRow> = {};
+    props.tasks.forEach((task) => {
+        map[task.external_id] = { ...task, children: [] };
+    });
+    return map;
+});
+
+const taskTree = computed(() => {
+    if (!props.tasks.length) return [];
+    const map = taskMap.value;
+    const roots: TaskRow[] = [];
+    Object.values(map).forEach((task) => {
+        if (task.parent_external_id && map[task.parent_external_id]) {
+            map[task.parent_external_id].children!.push(task);
+        } else {
+            roots.push(task);
+        }
+    });
+    // Sort roots by created_at descending (newest first)
+    roots.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    return roots;
+});
+
+// Flatten tree with depth for rendering
+const flatTaskTree = computed(() => {
+    const result: TaskRow[] = [];
+    const traverse = (node: TaskRow, depth: number) => {
+        result.push({ ...node, _depth: depth });
+        if (node.children && node.children.length) {
+            node.children.forEach((c) => traverse(c, depth + 1));
+        }
+    };
+    taskTree.value.forEach((t) => traverse(t, 0));
+    return result;
+});
+
 // The server owns the filtering, so the bar edits a projection of the echoed filters and every
 // change becomes a fresh visit to the list route.
 const filterState = computed(() => stateFromEcho(props.filters));
 const appliedQuery = computed(() => queryFromEcho(props.filters));
-
-const pageNumbers = computed(() => {
-    const { page, last_page } = props.pagination;
-    const first = Math.max(1, Math.min(page - 2, last_page - 4));
-    const last = Math.min(last_page, first + 4);
-
-    return Array.from({ length: last - first + 1 }, (_, index) => first + index);
-});
-
-const rangeStart = computed(() =>
-    props.pagination.total === 0 ? 0 : (props.pagination.page - 1) * props.pagination.page_size + 1,
-);
-
-const rangeEnd = computed(() => Math.min(props.pagination.page * props.pagination.page_size, props.pagination.total));
 
 const exportUrl = computed(() => {
     const search = new URLSearchParams(appliedQuery.value).toString();
 
     return search ? `/tasks/export?${search}` : '/tasks/export';
 });
-
-function goToPage(page: number) {
-    if (page < 1 || page > props.pagination.last_page || page === props.pagination.page) return;
-
-    router.get('/tasks', { ...appliedQuery.value, page: String(page) }, { preserveState: true, preserveScroll: true });
-}
 
 function openTask(task: TaskRow) {
     selectedTask.value = task;
@@ -175,7 +187,7 @@ function handleKeydown(event: KeyboardEvent) {
             <div>
                 <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Task</h1>
                 <p class="text-sm text-zinc-500 dark:text-zinc-400">
-                    {{ rangeStart }}–{{ rangeEnd }} dari {{ pagination.total.toLocaleString('id-ID') }} task
+                    {{ flatTaskTree.length.toLocaleString('id-ID') }} task
                 </p>
             </div>
 
@@ -212,7 +224,7 @@ function handleKeydown(event: KeyboardEvent) {
                     </thead>
                     <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
                         <tr
-                            v-for="task in tasks"
+                            v-for="task in flatTaskTree"
                             :key="task.id"
                             class="cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                             @click="openTask(task)"
@@ -221,11 +233,16 @@ function handleKeydown(event: KeyboardEvent) {
                                 <span
                                     class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
                                     :class="statusBadgeClass(task.status)"
+                                    :style="{ marginLeft: `${(task._depth || 0) * 16}px` }"
                                 >
+                                    <span v-if="task._depth && task._depth > 0" class="tree-branch mr-1">↳ </span>
                                     {{ task.status }}
                                 </span>
                             </td>
-                            <td class="px-2 py-1.5 font-mono text-zinc-700 dark:text-zinc-300">
+                            <td
+                                class="px-2 py-1.5 font-mono text-zinc-700 dark:text-zinc-300"
+                                :style="{ paddingLeft: `${(task._depth || 0) * 16 + 8}px` }"
+                            >
                                 {{ task.external_id }}
                             </td>
                             <td class="px-2 py-1.5">
@@ -243,8 +260,12 @@ function handleKeydown(event: KeyboardEvent) {
                             <td
                                 class="max-w-sm truncate px-2 py-1.5 text-zinc-900 dark:text-zinc-100"
                                 :title="task.title"
+                                :style="{ paddingLeft: `${(task._depth || 0) * 16 + 8}px` }"
                             >
-                                <div>{{ task.title }}</div>
+                                <div>
+                                    <span v-if="task._depth && task._depth > 0" class="tree-branch mr-1">↳ </span>
+                                    {{ task.title }}
+                                </div>
                                 <div class="flex flex-wrap items-center gap-1 mt-0.5">
                                     <span
                                         class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
@@ -279,50 +300,13 @@ function handleKeydown(event: KeyboardEvent) {
                             <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.dev_done_at) }}</td>
                             <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.qc_done_at) }}</td>
                         </tr>
-                        <tr v-if="tasks.length === 0">
+                        <tr v-if="flatTaskTree.length === 0">
                             <td colspan="8" class="px-2 py-8 text-center text-sm text-zinc-500">
                                 Tidak ada task yang cocok dengan filter.
                             </td>
                         </tr>
                     </tbody>
                 </table>
-            </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-zinc-600 dark:text-zinc-400">
-            <p>{{ rangeStart }}–{{ rangeEnd }} dari {{ pagination.total.toLocaleString('id-ID') }}</p>
-
-            <div class="flex items-center gap-1">
-                <button
-                    type="button"
-                    class="rounded border border-zinc-300 px-2 py-1 disabled:opacity-40 dark:border-zinc-700"
-                    :disabled="pagination.page <= 1"
-                    @click="goToPage(pagination.page - 1)"
-                >
-                    Sebelumnya
-                </button>
-                <button
-                    v-for="page in pageNumbers"
-                    :key="page"
-                    type="button"
-                    class="rounded border px-2 py-1"
-                    :class="
-                        page === pagination.page
-                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
-                            : 'border-zinc-300 dark:border-zinc-700'
-                    "
-                    @click="goToPage(page)"
-                >
-                    {{ page }}
-                </button>
-                <button
-                    type="button"
-                    class="rounded border border-zinc-300 px-2 py-1 disabled:opacity-40 dark:border-zinc-700"
-                    :disabled="pagination.page >= pagination.last_page"
-                    @click="goToPage(pagination.page + 1)"
-                >
-                    Berikutnya
-                </button>
             </div>
         </div>
 
