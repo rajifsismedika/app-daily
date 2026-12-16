@@ -9,13 +9,22 @@ use crate::models::{TaskCache, link};
 
 const TASKS_PAGE_SIZE: i64 = 100;
 const SYSTEM: &str = "taskmgr";
+/// TaskMgr omits empty fields, so every field below needs `serde(default)`.
+const DETAIL_SEARCH_PAGE_SIZE: i64 = 5;
+const DISCUSSION_LIMIT: i64 = 100;
+const DISCUSSION_UNAVAILABLE: u16 = 503;
 
+/// TaskMgr omits empty fields, so every field below needs `serde(default)`.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskMgrTask {
     #[serde(rename = "taskID")]
     pub task_id: String,
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
     #[serde(rename = "productCode", default)]
@@ -26,22 +35,86 @@ pub struct TaskMgrTask {
     pub type_code: Option<String>,
     #[serde(rename = "severityCode", default)]
     pub severity_code: Option<String>,
+    #[serde(rename = "priorityCode", default)]
+    pub priority_code: Option<String>,
+    #[serde(rename = "complexityCode", default)]
+    pub complexity_code: Option<String>,
+    #[serde(rename = "iterationCount", default)]
+    pub iteration_count: i64,
+    #[serde(rename = "firstLaneRole", default)]
+    pub first_lane_role: Option<String>,
+    #[serde(rename = "branchSource", default)]
+    pub branch_source: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<String>,
+    #[serde(rename = "linkLabels", default)]
+    pub link_labels: Vec<String>,
+    #[serde(rename = "jamURLs", default)]
+    pub jam_urls: Vec<String>,
+    #[serde(rename = "jamLabels", default)]
+    pub jam_labels: Vec<String>,
+    #[serde(default)]
+    pub attachments: Vec<TaskMgrAttachment>,
+    #[serde(rename = "reportedAt", default)]
+    pub reported_at: Option<String>,
+    #[serde(rename = "reportedByUserID", default)]
+    pub reported_by_user_id: Option<String>,
+    #[serde(rename = "reportedByDisplayName", default)]
+    pub reported_by_display_name: Option<String>,
+    #[serde(rename = "takenAt", default)]
+    pub taken_at: Option<String>,
     #[serde(rename = "preAssignedUserID", default)]
     pub pre_assigned_user_id: Option<String>,
     #[serde(rename = "takenByUserID", default)]
     pub taken_by_user_id: Option<String>,
+    #[serde(rename = "qaTakenAt", default)]
+    pub qa_taken_at: Option<String>,
+    #[serde(rename = "qaTakenByUserID", default)]
+    pub qa_taken_by_user_id: Option<String>,
+    #[serde(rename = "qaDoneAt", default)]
+    pub qa_done_at: Option<String>,
+    #[serde(rename = "qcTakenAt", default)]
+    pub qc_taken_at: Option<String>,
+    #[serde(rename = "qcTakenByUserID", default)]
+    pub qc_taken_by_user_id: Option<String>,
     #[serde(rename = "devDoneAt", default)]
     pub dev_done_at: Option<String>,
     #[serde(rename = "qcDoneAt", default)]
     pub qc_done_at: Option<String>,
     #[serde(rename = "parentTaskID", default)]
     pub parent_task_id: Option<String>,
+    #[serde(rename = "onHoldReason", default)]
+    pub on_hold_reason: Option<String>,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: Option<String>,
+    #[serde(rename = "discussionCount", default)]
+    pub discussion_count: i64,
     #[serde(rename = "isSubTask", default)]
     pub is_subtask: bool,
+    #[serde(rename = "isDraft", default)]
+    pub is_draft: bool,
+    #[serde(rename = "isSupport", default)]
+    pub is_support: bool,
+    #[serde(rename = "isAdHoc", default)]
+    pub is_adhoc: bool,
     #[serde(rename = "isOnHold", default)]
     pub is_on_hold: bool,
     #[serde(rename = "isDeleted", default)]
     pub is_deleted: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskMgrAttachment {
+    #[serde(rename = "Filename", default)]
+    pub filename: Option<String>,
+    #[serde(rename = "DisplayName", default)]
+    pub display_name: Option<String>,
+    #[serde(rename = "MIMEType", default)]
+    pub mime_type: Option<String>,
+    #[serde(rename = "SizeBytes", default)]
+    pub size_bytes: Option<i64>,
 }
 
 impl TaskMgrTask {
@@ -181,28 +254,82 @@ pub async fn sync_product_tasks(taskmgr: &TaskMgr, product_code: &str) -> Result
     Ok((total_fetched, total_upserted))
 }
 
-/// Fetch a single task detail from TaskMgr by external ID.
-/// Returns full task data including description, discussion, etc.
-pub async fn fetch_task_detail(taskmgr: &TaskMgr, external_id: &str) -> Result<TaskMgrTask> {
+/// TaskMgr has no working single-task GET (it answers with an acknowledgement envelope), so the
+/// detail payload comes from the list endpoint's keyword search. Search is fuzzy — it also matches
+/// titles — so keep the item whose ID matches instead of trusting the first hit.
+pub async fn fetch_task_detail(taskmgr: &TaskMgr, external_id: &str) -> Result<Option<TaskMgrTask>> {
+    let token = service_token(taskmgr).await?;
+    let url = format!("{}/api/v1/tasks", taskmgr.base_url.trim_end_matches('/'));
+    let query = serde_json::json!({
+        "search": external_id,
+        "pageSize": DETAIL_SEARCH_PAGE_SIZE,
+    });
+
+    let response = client::get(&url)
+        .token(&token)
+        .query(query)
+        .await
+        .map_err(|_| laravel::Error::msg("Failed to connect to TaskMgr"))?;
+
+    if !response.successful() {
+        let status = response.status();
+        return Err(laravel::Error::msg(format!("TaskMgr task search API failed: {status}")));
+    }
+
+    let page: TasksPage = response.json()?;
+
+    Ok(page.items.into_iter().find(|task| task.task_id == external_id))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TaskMgrDiscussion {
+    #[serde(default)]
+    pub items: Vec<TaskMgrMessage>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TaskMgrMessage {
+    #[serde(default)]
+    pub id: String,
+    #[serde(rename = "authorUserID", default)]
+    pub author_user_id: Option<String>,
+    #[serde(rename = "authorUsername", default)]
+    pub author_username: Option<String>,
+    #[serde(rename = "authorDisplayName", default)]
+    pub author_display_name: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(rename = "createdAt", default)]
+    pub created_at: Option<String>,
+}
+
+/// A `503` means TaskMgr has no discussion backend wired up; an empty thread is the honest
+/// rendering of that, not a failed request.
+pub async fn fetch_task_discussion(taskmgr: &TaskMgr, external_id: &str) -> Result<Vec<TaskMgrMessage>> {
     let token = service_token(taskmgr).await?;
     let url = format!(
-        "{}/api/v1/tasks/{}",
+        "{}/api/v1/tasks/{}/discussion",
         taskmgr.base_url.trim_end_matches('/'),
         external_id
     );
 
     let response = client::get(&url)
         .token(&token)
+        .query(serde_json::json!({ "limit": DISCUSSION_LIMIT }))
         .await
         .map_err(|_| laravel::Error::msg("Failed to connect to TaskMgr"))?;
 
+    let status = response.status();
+    if status == DISCUSSION_UNAVAILABLE {
+        return Ok(Vec::new());
+    }
     if !response.successful() {
-        let status = response.status();
-        return Err(laravel::Error::msg(format!("TaskMgr task detail API failed: {status}")));
+        return Err(laravel::Error::msg(format!("TaskMgr discussion API failed: {status}")));
     }
 
-    let task: TaskMgrTask = response.json()?;
-    Ok(task)
+    let discussion: TaskMgrDiscussion = response.json()?;
+
+    Ok(discussion.items)
 }
 
 pub fn parse_timestamp(value: Option<&str>) -> Option<Timestamp> {

@@ -1,7 +1,9 @@
 use crate::actions::task_actions::{TaskAction, queue_task_action, queued_actions};
 use crate::config::services::TaskMgr;
 use crate::http::handlers::worklogs;
-use crate::integration::taskmgr::tasks::fetch_task_detail;
+use crate::integration::taskmgr::{
+    TaskMgrAttachment, TaskMgrMessage, TaskMgrTask, fetch_task_detail, fetch_task_discussion,
+};
 use crate::models::{Product, TaskCache, User};
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::config::Section;
@@ -183,7 +185,10 @@ fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<
 
             // Assignee filter
             if !assignees.is_empty() {
-                let assignee = task.taken_by_user_id.as_deref().or(task.pre_assigned_user_id.as_deref());
+                let assignee = task
+                    .taken_by_user_id
+                    .as_deref()
+                    .or(task.pre_assigned_user_id.as_deref());
                 let is_unassigned = assignee.is_none();
                 let match_assigned = assignee.map(|a| assigned.iter().any(|s| s == a)).unwrap_or(false);
                 let match_unassigned = is_unassigned && assignees.iter().any(|a| a == UNASSIGNED);
@@ -201,7 +206,8 @@ fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<
                     task.title,
                     task.taken_by_user_id.as_deref().unwrap_or(""),
                     task.pre_assigned_user_id.as_deref().unwrap_or("")
-                ).to_lowercase();
+                )
+                .to_lowercase();
                 if !haystack.contains(&term) {
                     return false;
                 }
@@ -239,10 +245,8 @@ fn include_parent_tasks(matching: &[TaskCache], all_tasks: &[TaskCache]) -> lara
     let mut queue: Vec<String> = matching.iter().map(|t| t.external_id.clone()).collect();
 
     // Build lookup map for all tasks
-    let task_map: std::collections::HashMap<String, &TaskCache> = all_tasks
-        .iter()
-        .map(|t| (t.external_id.clone(), t))
-        .collect();
+    let task_map: std::collections::HashMap<String, &TaskCache> =
+        all_tasks.iter().map(|t| (t.external_id.clone(), t)).collect();
 
     // Walk up parent chain for each matching task
     while let Some(external_id) = queue.pop() {
@@ -470,7 +474,10 @@ async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serd
     let mut enriched = Vec::with_capacity(tasks.len());
     for task in tasks {
         let taken_name = task.taken_by_user_id.as_ref().and_then(|id| name_map.get(id).cloned());
-        let pre_name = task.pre_assigned_user_id.as_ref().and_then(|id| name_map.get(id).cloned());
+        let pre_name = task
+            .pre_assigned_user_id
+            .as_ref()
+            .and_then(|id| name_map.get(id).cloned());
 
         let assignee_name = taken_name
             .clone()
@@ -570,12 +577,282 @@ pub async fn dev_done(user: Authenticated<User>, Valid(input): Valid<TaskActionI
     }
 }
 
+/// Live TaskMgr view of one task plus its discussion thread. The page merges this over the fields it
+/// already holds from the local mirror, so an unavailable TaskMgr still leaves a usable panel.
+#[derive(Serialize)]
+pub struct TaskDetailResponse {
+    pub available: bool,
+    pub message: Option<String>,
+    pub task: Option<TaskDetail>,
+    pub discussion: Vec<DiscussionMessage>,
+}
+
+impl TaskDetailResponse {
+    fn unavailable(message: &str) -> Self {
+        Self {
+            available: false,
+            message: Some(message.to_string()),
+            task: None,
+            discussion: Vec::new(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct TaskDetail {
+    pub external_id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub notes: Option<String>,
+    pub status: Option<String>,
+    pub product_code: Option<String>,
+    pub module_code: Option<String>,
+    pub type_code: Option<String>,
+    pub severity_code: Option<String>,
+    pub priority_code: Option<String>,
+    pub complexity_code: Option<String>,
+    pub first_lane_role: Option<String>,
+    pub branch_source: Option<String>,
+    pub iteration_count: i64,
+    pub discussion_count: i64,
+    pub is_draft: bool,
+    pub is_support: bool,
+    pub is_adhoc: bool,
+    pub is_on_hold: bool,
+    pub on_hold_reason: Option<String>,
+    pub parent_external_id: Option<String>,
+    pub tags: Vec<String>,
+    pub links: Vec<TaskLink>,
+    pub jam_links: Vec<TaskLink>,
+    pub attachments: Vec<TaskAttachment>,
+    pub reported_at: Option<String>,
+    pub reported_by_name: Option<String>,
+    pub taken_at: Option<String>,
+    pub taken_by_name: Option<String>,
+    pub dev_done_at: Option<String>,
+    pub qa_taken_at: Option<String>,
+    pub qa_taken_by_name: Option<String>,
+    pub qa_done_at: Option<String>,
+    pub qc_taken_at: Option<String>,
+    pub qc_taken_by_name: Option<String>,
+    pub qc_done_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct TaskLink {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Serialize)]
+pub struct TaskAttachment {
+    pub name: String,
+    pub meta: String,
+}
+
+#[derive(Serialize)]
+pub struct DiscussionMessage {
+    pub id: String,
+    pub author: String,
+    pub text: String,
+    pub created_at: Option<String>,
+}
+
 pub async fn detail(
     _user: Authenticated<User>,
     taskmgr: Section<TaskMgr>,
     Params(external_id): Params<String>,
 ) -> laravel::Result<Response> {
-    let task = fetch_task_detail(&taskmgr, &external_id).await?;
+    let task = match fetch_task_detail(&taskmgr, &external_id).await {
+        Ok(Some(task)) => task,
+        Ok(None) => {
+            return Ok(Response::new(Json(TaskDetailResponse::unavailable(
+                "Task tidak ditemukan di TaskManager",
+            ))));
+        }
+        Err(error) => {
+            tracing::warn!(%error, %external_id, "TaskMgr task detail could not be loaded");
+            return Ok(Response::new(Json(TaskDetailResponse::unavailable(
+                "Detail TaskManager tidak dapat dimuat",
+            ))));
+        }
+    };
 
-    Ok(Response::new(Json(task)))
+    let messages = match fetch_task_discussion(&taskmgr, &external_id).await {
+        Ok(messages) => messages,
+        Err(error) => {
+            tracing::warn!(%error, %external_id, "TaskMgr discussion could not be loaded");
+            Vec::new()
+        }
+    };
+
+    let names = employee_names(&task_people(&task, &messages)).await?;
+
+    Ok(Response::new(Json(TaskDetailResponse {
+        available: true,
+        message: None,
+        task: Some(task_detail(&task, &names)),
+        discussion: messages
+            .iter()
+            .map(|message| discussion_message(message, &names))
+            .collect(),
+    })))
+}
+
+fn task_people(task: &TaskMgrTask, messages: &[TaskMgrMessage]) -> Vec<String> {
+    let mut ids: Vec<String> = [
+        task.reported_by_user_id.as_deref(),
+        task.taken_by_user_id.as_deref(),
+        task.pre_assigned_user_id.as_deref(),
+        task.qa_taken_by_user_id.as_deref(),
+        task.qc_taken_by_user_id.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::to_string)
+    .collect();
+
+    ids.extend(messages.iter().filter_map(|message| message.author_user_id.clone()));
+    ids.sort();
+    ids.dedup();
+
+    ids
+}
+
+/// A TaskMgr user ID resolves through the local mirror first, then the name TaskMgr itself sent.
+fn resolve_name(
+    names: &std::collections::HashMap<String, String>,
+    id: Option<&str>,
+    display_name: Option<&str>,
+) -> Option<String> {
+    match (id, display_name) {
+        (Some(id), display) => Some(
+            names
+                .get(id)
+                .cloned()
+                .or_else(|| display.map(str::to_string))
+                .unwrap_or_else(|| id.to_string()),
+        ),
+        (None, display) => display.map(str::to_string),
+    }
+}
+
+fn task_detail(task: &TaskMgrTask, names: &std::collections::HashMap<String, String>) -> TaskDetail {
+    TaskDetail {
+        external_id: task.task_id.clone(),
+        title: task.title.clone().unwrap_or_default(),
+        description: task.description.clone(),
+        notes: task.notes.clone(),
+        status: task.status.clone(),
+        product_code: task.product_code.clone(),
+        module_code: task.module_code.clone(),
+        type_code: task.type_code.clone(),
+        severity_code: task.severity_code.clone(),
+        priority_code: task.priority_code.clone(),
+        complexity_code: task.complexity_code.clone(),
+        first_lane_role: task.first_lane_role.clone(),
+        branch_source: task.branch_source.clone(),
+        iteration_count: task.iteration_count,
+        discussion_count: task.discussion_count,
+        is_draft: task.is_draft,
+        is_support: task.is_support,
+        is_adhoc: task.is_adhoc,
+        is_on_hold: task.is_on_hold,
+        on_hold_reason: task.on_hold_reason.clone(),
+        parent_external_id: task.parent_task_id.clone().filter(|parent| !parent.trim().is_empty()),
+        tags: task.tags.clone(),
+        links: labelled_links(&task.links, &task.link_labels),
+        jam_links: labelled_links(&task.jam_urls, &task.jam_labels),
+        attachments: task.attachments.iter().map(attachment_row).collect(),
+        reported_at: task.reported_at.clone(),
+        reported_by_name: resolve_name(
+            names,
+            task.reported_by_user_id.as_deref(),
+            task.reported_by_display_name.as_deref(),
+        ),
+        taken_at: task.taken_at.clone(),
+        taken_by_name: resolve_name(names, task.taken_by_user_id.as_deref(), None),
+        dev_done_at: task.dev_done_at.clone(),
+        qa_taken_at: task.qa_taken_at.clone(),
+        qa_taken_by_name: resolve_name(names, task.qa_taken_by_user_id.as_deref(), None),
+        qa_done_at: task.qa_done_at.clone(),
+        qc_taken_at: task.qc_taken_at.clone(),
+        qc_taken_by_name: resolve_name(names, task.qc_taken_by_user_id.as_deref(), None),
+        qc_done_at: task.qc_done_at.clone(),
+        updated_at: task.updated_at.clone(),
+    }
+}
+
+/// TaskMgr sends URLs and their labels as two parallel arrays; a missing label falls back to the URL.
+fn labelled_links(urls: &[String], labels: &[String]) -> Vec<TaskLink> {
+    urls.iter()
+        .enumerate()
+        .map(|(index, url)| TaskLink {
+            label: labels
+                .get(index)
+                .map(|label| label.trim())
+                .filter(|label| !label.is_empty())
+                .unwrap_or(url)
+                .to_string(),
+            url: url.clone(),
+        })
+        .collect()
+}
+
+fn attachment_row(attachment: &TaskMgrAttachment) -> TaskAttachment {
+    let name = attachment
+        .display_name
+        .clone()
+        .or_else(|| attachment.filename.clone())
+        .unwrap_or_else(|| "Lampiran".to_string());
+    let meta = [
+        attachment.mime_type.clone(),
+        attachment
+            .size_bytes
+            .map(|bytes| format!("{:.1} KB", bytes as f64 / 1024.0)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<String>>()
+    .join(" · ");
+
+    TaskAttachment { name, meta }
+}
+
+/// Batch fetch employee names from the local users table by TaskMgr user IDs.
+async fn employee_names(ids: &[String]) -> laravel::Result<std::collections::HashMap<String, String>> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let users = User::query()
+        .filter(User::taskmgr_user_id.is_in(ids.to_vec()))
+        .get()
+        .await?;
+
+    Ok(users
+        .into_iter()
+        .filter_map(|user| Some((user.taskmgr_user_id?, user.name)))
+        .collect())
+}
+
+fn discussion_message(
+    message: &TaskMgrMessage,
+    names: &std::collections::HashMap<String, String>,
+) -> DiscussionMessage {
+    DiscussionMessage {
+        id: message.id.clone(),
+        author: resolve_name(
+            names,
+            message.author_user_id.as_deref(),
+            message
+                .author_display_name
+                .as_deref()
+                .or(message.author_username.as_deref()),
+        )
+        .unwrap_or_else(|| "Anonim".to_string()),
+        text: message.text.clone().unwrap_or_default(),
+        created_at: message.created_at.clone(),
+    }
 }

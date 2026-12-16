@@ -86,7 +86,7 @@ function updateFilters() {
     if (filterReportedFrom.value) params.reported_from = filterReportedFrom.value;
     if (filterReportedTo.value) params.reported_to = filterReportedTo.value;
     if (filterSort.value !== 'reported') params.sort = filterSort.value;
-    
+
     router.get('/tasks', params, { preserveState: true, preserveScroll: true, replace: true });
 }
 
@@ -119,7 +119,9 @@ function matchesSearchText(task: TaskRow): boolean {
         task.assignee_name,
         task.taken_by_name || '',
         task.pre_assigned_name || '',
-    ].join(' ').toLowerCase();
+    ]
+        .join(' ')
+        .toLowerCase();
     return haystack.includes(q);
 }
 function matchesDateRange(task: TaskRow): boolean {
@@ -133,11 +135,13 @@ function matchesDateRange(task: TaskRow): boolean {
 
 // Row matches all active filters (AND across columns)
 function matchesColumn(task: TaskRow): boolean {
-    return matchesProduct(task)
-        && matchesStatus(task)
-        && matchesAssignee(task)
-        && matchesSearchText(task)
-        && matchesDateRange(task);
+    return (
+        matchesProduct(task) &&
+        matchesStatus(task) &&
+        matchesAssignee(task) &&
+        matchesSearchText(task) &&
+        matchesDateRange(task)
+    );
 }
 
 // Build task tree from flat list (parent/child hierarchy)

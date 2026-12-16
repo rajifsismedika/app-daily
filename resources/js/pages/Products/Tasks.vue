@@ -79,14 +79,60 @@ interface FilterState {
 }
 
 interface TaskDetail {
-    task: TaskCache;
-    comments: any[];
-    worklogs: any[];
-    tags: {
-        blocker: string | null;
-        sprint: string | null;
-        dates: Record<string, string | null>;
-    };
+    external_id: string;
+    title: string;
+    description: string | null;
+    notes: string | null;
+    status: string | null;
+    product_code: string | null;
+    module_code: string | null;
+    type_code: string | null;
+    severity_code: string | null;
+    priority_code: string | null;
+    complexity_code: string | null;
+    first_lane_role: string | null;
+    branch_source: string | null;
+    iteration_count: number;
+    discussion_count: number;
+    is_draft: boolean;
+    is_support: boolean;
+    is_adhoc: boolean;
+    is_on_hold: boolean;
+    on_hold_reason: string | null;
+    parent_external_id: string | null;
+    tags: string[];
+    links: TaskLink[];
+    jam_links: TaskLink[];
+    attachments: TaskAttachment[];
+    reported_at: string | null;
+    reported_by_name: string | null;
+    taken_at: string | null;
+    taken_by_name: string | null;
+    dev_done_at: string | null;
+    qa_taken_at: string | null;
+    qa_taken_by_name: string | null;
+    qa_done_at: string | null;
+    qc_taken_at: string | null;
+    qc_taken_by_name: string | null;
+    qc_done_at: string | null;
+    updated_at: string | null;
+}
+
+interface TaskLink {
+    label: string;
+    url: string;
+}
+
+interface TaskAttachment {
+    name: string;
+    meta: string;
+}
+
+interface DiscussionMessage {
+    id: string;
+    author: string;
+    text: string;
+    created_at: string | null;
 }
 
 interface QueuedAction {
@@ -120,6 +166,9 @@ const filters = reactive<FilterState>({
 
 const uiState = reactive({
     selectedTask: null as TaskCache | null,
+    detail: null as TaskDetail | null,
+    detailMessage: null as string | null,
+    discussion: [] as DiscussionMessage[],
     detailLoading: false,
     showDetailPanel: false,
     showAddToPlan: false,
@@ -397,6 +446,9 @@ function handleSort(column: string) {
 
 async function openTaskDetail(task: TaskCache) {
     uiState.selectedTask = task;
+    uiState.detail = null;
+    uiState.detailMessage = null;
+    uiState.discussion = [];
     uiState.detailLoading = true;
     uiState.showDetailPanel = true;
 
@@ -406,12 +458,22 @@ async function openTaskDetail(task: TaskCache) {
             headers: { Accept: 'application/json' },
         });
         if (response.ok) {
-            const detail = await response.json();
-            // Merge with existing task data (preserve local fields like assignee_name, etc.)
-            uiState.selectedTask = { ...uiState.selectedTask, ...detail };
+            const data = await response.json();
+            if (data.available && data.task) {
+                uiState.detail = data.task;
+                uiState.discussion = data.discussion || [];
+                uiState.detailMessage = null;
+            } else {
+                uiState.detail = null;
+                uiState.discussion = [];
+                uiState.detailMessage = data.message || 'Gagal memuat detail dari TaskManager';
+            }
+        } else {
+            uiState.detailMessage = 'Server error: ' + response.status;
         }
     } catch (err) {
         console.warn('Failed to fetch task detail from TaskMgr:', err);
+        uiState.detailMessage = 'Gagal memuat detail dari TaskManager';
     } finally {
         uiState.detailLoading = false;
     }
@@ -427,6 +489,9 @@ function openTaskByExternalId(externalId: string | null | undefined) {
 function closeTaskDetail() {
     uiState.showDetailPanel = false;
     uiState.selectedTask = null;
+    uiState.detail = null;
+    uiState.detailMessage = null;
+    uiState.discussion = [];
     uiState.showAddToPlan = false;
 }
 
@@ -884,6 +949,32 @@ function handleKeydown(e: KeyboardEvent) {
 
                     <!-- Detail Tab -->
                     <div v-if="uiState.activeTab === 'Detail'" class="space-y-4">
+                        <!-- Loading / error notice -->
+                        <div v-if="uiState.detailLoading" class="flex items-center gap-2 text-zinc-500">
+                            <svg class="animate-spin h-5 w-5" fill="none" viewBox="0 0 24 24">
+                                <circle
+                                    class="opacity-25"
+                                    cx="12"
+                                    cy="12"
+                                    r="10"
+                                    stroke="currentColor"
+                                    stroke-width="4"
+                                />
+                                <path
+                                    class="opacity-75"
+                                    fill="currentColor"
+                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                                />
+                            </svg>
+                            <span>Memuat detail dari TaskManager\u2026</span>
+                        </div>
+                        <div
+                            v-else-if="uiState.detailMessage"
+                            class="rounded-md bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                        >
+                            {{ uiState.detailMessage }}
+                        </div>
+
                         <dl class="grid grid-cols-2 gap-4 text-sm">
                             <div>
                                 <dt class="text-zinc-500 dark:text-zinc-400">Task ID</dt>
@@ -1005,6 +1096,101 @@ function handleKeydown(e: KeyboardEvent) {
                             <p class="text-zinc-700 dark:text-zinc-300">{{ uiState.selectedTask!.title }}</p>
                         </div>
 
+                        <!-- Live TaskMgr detail (when available) -->
+                        <div v-if="uiState.detail" class="space-y-4 pt-4 border-t border-zinc-200 dark:border-zinc-800">
+                            <h4 class="font-medium text-zinc-900 dark:text-zinc-100">Detail dari TaskManager</h4>
+
+                            <div v-if="uiState.detail.description" class="space-y-1">
+                                <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Deskripsi</h5>
+                                <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
+                                    {{ uiState.detail.description }}
+                                </p>
+                            </div>
+
+                            <div v-if="uiState.detail.notes" class="space-y-1">
+                                <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Catatan</h5>
+                                <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
+                                    {{ uiState.detail.notes }}
+                                </p>
+                            </div>
+
+                            <dl class="grid grid-cols-2 gap-4 text-sm" v-if="uiState.detail">
+                                <div>
+                                    <dt class="text-zinc-500 dark:text-zinc-400">Prioritas</dt>
+                                    <dd class="font-medium">{{ uiState.detail.priority_code || '-' }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-zinc-500 dark:text-zinc-400">Kompleksitas</dt>
+                                    <dd class="font-medium">{{ uiState.detail.complexity_code || '-' }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-zinc-500 dark:text-zinc-400">Iterasi</dt>
+                                    <dd class="font-medium">{{ uiState.detail.iteration_count }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-zinc-500 dark:text-zinc-400">Discussion Count</dt>
+                                    <dd class="font-medium">{{ uiState.detail.discussion_count }}</dd>
+                                </div>
+                            </dl>
+
+                            <div v-if="uiState.detail.tags.length" class="space-y-1">
+                                <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Tags</h5>
+                                <div class="flex flex-wrap gap-1">
+                                    <span
+                                        v-for="tag in uiState.detail.tags"
+                                        :key="tag"
+                                        class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                                    >
+                                        {{ tag }}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div v-if="uiState.detail.links.length" class="space-y-1">
+                                <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Tautan</h5>
+                                <ul class="space-y-1">
+                                    <li v-for="link in uiState.detail.links" :key="link.url">
+                                        <a
+                                            :href="link.url"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 text-sm underline"
+                                        >
+                                            {{ link.label }}
+                                        </a>
+                                    </li>
+                                </ul>
+                            </div>
+
+                            <div v-if="uiState.detail.jam_links.length" class="space-y-1">
+                                <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Jam.dev</h5>
+                                <ul class="space-y-1">
+                                    <li v-for="link in uiState.detail.jam_links" :key="link.url">
+                                        <a
+                                            :href="link.url"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 text-sm underline"
+                                        >
+                                            🎥 {{ link.label }}
+                                        </a>
+                                    </li>
+                                </ul>
+                            </div>
+
+                            <div v-if="uiState.detail.attachments.length" class="space-y-1">
+                                <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Lampiran</h5>
+                                <ul class="space-y-1">
+                                    <li v-for="att in uiState.detail.attachments" :key="att.name">
+                                        <span class="text-zinc-700 dark:text-zinc-300">{{ att.name }}</span>
+                                        <span v-if="att.meta" class="ml-2 text-xs text-zinc-500 dark:text-zinc-400">{{
+                                            att.meta
+                                        }}</span>
+                                    </li>
+                                </ul>
+                            </div>
+                        </div>
+
                         <!-- TaskMgr Web Link & Actions -->
                         <div class="pt-4 border-t border-zinc-200 dark:border-zinc-800">
                             <div class="flex flex-wrap items-center gap-2 mb-3">
@@ -1120,9 +1306,65 @@ function handleKeydown(e: KeyboardEvent) {
                         </div>
                     </div>
 
-                    <!-- Diskusi Tab (stub) -->
-                    <div v-if="uiState.activeTab === 'Diskusi'" class="text-center py-8 text-zinc-500">
-                        Belum tersedia — butuh integrasi komentar TaskMgr
+                    <!-- Diskusi Tab -->
+                    <div v-if="uiState.activeTab === 'Diskusi'" class="space-y-4">
+                        <div v-if="uiState.detailLoading" class="flex items-center gap-2 text-zinc-500">
+                            <svg class="animate-spin h-5 w-5" fill="none" viewBox="0 0 24 24">
+                                <circle
+                                    class="opacity-25"
+                                    cx="12"
+                                    cy="12"
+                                    r="10"
+                                    stroke="currentColor"
+                                    stroke-width="4"
+                                />
+                                <path
+                                    class="opacity-75"
+                                    fill="currentColor"
+                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                                />
+                            </svg>
+                            <span>Memuat diskusi dari TaskManager\u2026</span>
+                        </div>
+                        <div v-else-if="uiState.discussion.length === 0" class="text-center py-8 text-zinc-500">
+                            <p
+                                v-if="uiState.detail?.discussion_count && uiState.detail.discussion_count > 0"
+                                class="text-sm"
+                            >
+                                {{ uiState.detail.discussion_count }} pesan diskusi tidak dapat dimuat dari TaskManager.
+                            </p>
+                            <p v-else>Belum ada diskusi.</p>
+                        </div>
+                        <ul v-else class="space-y-3">
+                            <li
+                                v-for="msg in uiState.discussion"
+                                :key="msg.id"
+                                class="border-b border-zinc-200 dark:border-zinc-800 pb-3"
+                            >
+                                <div class="flex items-start gap-3">
+                                    <div
+                                        class="flex-shrink-0 w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-900/30 flex items-center justify-center"
+                                    >
+                                        <span class="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                                            {{ msg.author.charAt(0).toUpperCase() }}
+                                        </span>
+                                    </div>
+                                    <div class="flex-1 min-w-0">
+                                        <div class="flex items-center gap-2">
+                                            <span class="font-medium text-zinc-900 dark:text-zinc-100">{{
+                                                msg.author
+                                            }}</span>
+                                            <span class="text-xs text-zinc-500 dark:text-zinc-400">{{
+                                                msg.created_at ? formatDate(msg.created_at) : ''
+                                            }}</span>
+                                        </div>
+                                        <p class="text-zinc-700 dark:text-zinc-300 mt-1 whitespace-pre-wrap">
+                                            {{ msg.text }}
+                                        </p>
+                                    </div>
+                                </div>
+                            </li>
+                        </ul>
                     </div>
 
                     <!-- Worklog Tab -->

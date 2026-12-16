@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{employees, home, plans, products, session, supports, tasks, welcome, worklogs};
+use crate::http::handlers::{ai, employees, home, plans, products, session, supports, tasks, welcome, worklogs};
 
 pub fn routes(route: &mut Router) {
     route.get("/about", welcome::show);
@@ -59,6 +59,12 @@ pub fn routes(route: &mut Router) {
             route.get("", supports::index);
             route.post("", supports::store);
             route.get("/{support_capture}", supports::show);
+        });
+
+        route.prefix("/ai").group(|route| {
+            route.get("/settings", ai::settings);
+            route.post("/settings", ai::save_settings);
+            route.post("/test", ai::test_connection_handler);
         });
     });
 

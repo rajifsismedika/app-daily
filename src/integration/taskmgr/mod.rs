@@ -14,7 +14,10 @@ pub use catalog::{
 };
 pub use create::{CreateOutcome, NewTask, TaskCreator, TaskMgrCreate};
 pub use fallback::{store, verify};
-pub use tasks::{TaskMgrTask, TasksPage, fetch_tasks, sync_product_tasks, upsert_tasks};
+pub use tasks::{
+    TaskMgrAttachment, TaskMgrDiscussion, TaskMgrMessage, TaskMgrTask, TasksPage, fetch_task_detail,
+    fetch_task_discussion, fetch_tasks, sync_product_tasks, upsert_tasks,
+};
 pub use web_session::{
     TaskMgrWeb, WebLogin, WebLoginOutcome, WebSession, WorklogGateway, WorklogOutcome, WorklogSubmission,
 };

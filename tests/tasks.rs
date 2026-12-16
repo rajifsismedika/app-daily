@@ -288,14 +288,12 @@ async fn child_tasks_appear_under_parent_in_tree(app: Application) {
     task_row_with_parent(&alpha.product_code, "TSK-CHILD", "TSK-PARENT", "OPEN", "Child Task").await;
 
     // Debug - use a simple test to verify tree structure
-    let response = app.get("/tasks")
-        .acting_as(&user)
-        .await;
-    
+    let response = app.get("/tasks").acting_as(&user).await;
+
     // Get the raw response body for debugging
     let text = response.text();
     eprintln!("Raw response: {}", text);
-    
+
     response
         .assert_inertia()
         .component("Tasks/Index")

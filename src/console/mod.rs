@@ -2,6 +2,7 @@ mod inspire;
 
 use laravel::schedule::{self, Schedule};
 pub mod roles;
+pub mod taskmgr;
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
