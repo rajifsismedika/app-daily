@@ -9,10 +9,21 @@ use crate::models::{TaskCache, link};
 
 const TASKS_PAGE_SIZE: i64 = 100;
 const SYSTEM: &str = "taskmgr";
-/// TaskMgr omits empty fields, so every field below needs `serde(default)`.
-const DETAIL_SEARCH_PAGE_SIZE: i64 = 5;
 const DISCUSSION_LIMIT: i64 = 100;
 const DISCUSSION_UNAVAILABLE: u16 = 503;
+
+/// Timeline event from TaskMgr's task detail endpoint.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TimelineEvent {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub at: Option<String>,
+    #[serde(default)]
+    pub iteration: i64,
+    #[serde(rename = "byName", default)]
+    pub by_name: Option<String>,
+}
 
 /// TaskMgr omits empty fields, so every field below needs `serde(default)`.
 #[derive(Debug, Deserialize, Serialize)]
@@ -45,6 +56,8 @@ pub struct TaskMgrTask {
     pub first_lane_role: Option<String>,
     #[serde(rename = "branchSource", default)]
     pub branch_source: Option<String>,
+    #[serde(rename = "releaseStatus", default)]
+    pub release_status: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -57,6 +70,8 @@ pub struct TaskMgrTask {
     pub jam_labels: Vec<String>,
     #[serde(default)]
     pub attachments: Vec<TaskMgrAttachment>,
+    #[serde(default)]
+    pub timeline: Vec<TimelineEvent>,
     #[serde(rename = "reportedAt", default)]
     pub reported_at: Option<String>,
     #[serde(rename = "reportedByUserID", default)]
@@ -254,31 +269,46 @@ pub async fn sync_product_tasks(taskmgr: &TaskMgr, product_code: &str) -> Result
     Ok((total_fetched, total_upserted))
 }
 
-/// TaskMgr has no working single-task GET (it answers with an acknowledgement envelope), so the
-/// detail payload comes from the list endpoint's keyword search. Search is fuzzy — it also matches
-/// titles — so keep the item whose ID matches instead of trusting the first hit.
+/// A migrated task answers `301` with the new location; follow it once. `None` means TaskMgr does
+/// not know the task (`404`). The redirect target must stay on the TaskMgr host so the service
+/// token is never sent elsewhere.
 pub async fn fetch_task_detail(taskmgr: &TaskMgr, external_id: &str) -> Result<Option<TaskMgrTask>> {
     let token = service_token(taskmgr).await?;
-    let url = format!("{}/api/v1/tasks", taskmgr.base_url.trim_end_matches('/'));
-    let query = serde_json::json!({
-        "search": external_id,
-        "pageSize": DETAIL_SEARCH_PAGE_SIZE,
-    });
+    let base = taskmgr.base_url.trim_end_matches('/');
+    let url = format!("{base}/api/v1/tasks/{external_id}");
 
-    let response = client::get(&url)
-        .token(&token)
-        .query(query)
-        .await
-        .map_err(|_| laravel::Error::msg("Failed to connect to TaskMgr"))?;
+    let mut response = get_with_token(&url, &token).await?;
 
-    if !response.successful() {
-        let status = response.status();
-        return Err(laravel::Error::msg(format!("TaskMgr task search API failed: {status}")));
+    if response.redirect() {
+        let location = response
+            .header("location")
+            .ok_or_else(|| laravel::Error::msg("TaskMgr task redirect has no Location"))?;
+        let target = if location.starts_with('/') {
+            format!("{base}{location}")
+        } else if location.starts_with(base) {
+            location.to_string()
+        } else {
+            return Err(laravel::Error::msg("TaskMgr task redirect points to another host"));
+        };
+        response = get_with_token(&target, &token).await?;
     }
 
-    let page: TasksPage = response.json()?;
+    if response.status() == 404 {
+        return Ok(None);
+    }
+    if !response.successful() {
+        let status = response.status();
+        return Err(laravel::Error::msg(format!("TaskMgr task API failed: {status}")));
+    }
 
-    Ok(page.items.into_iter().find(|task| task.task_id == external_id))
+    Ok(Some(response.json()?))
+}
+
+async fn get_with_token(url: &str, token: &str) -> Result<client::Response> {
+    client::get(url)
+        .token(token)
+        .await
+        .map_err(|_| laravel::Error::msg("Failed to connect to TaskMgr"))
 }
 
 #[derive(Debug, Deserialize)]
