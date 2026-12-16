@@ -29,6 +29,21 @@ enum Reply {
     Unknown(&'static str),
 }
 
+/// Build the task summary TaskMgr answers a create with; parsing a payload keeps the fake in step
+/// with the DTO instead of listing every field of the contract again.
+fn created_task(external_id: &str) -> TaskMgrTask {
+    serde_json::from_value(serde_json::json!({
+        "taskID": external_id,
+        "title": "Support: printer macet",
+        "status": "REPORTED",
+        "productCode": "PRD-1",
+        "moduleCode": "MOD-1",
+        "typeCode": "IMPROVEMENT",
+        "preAssignedUserID": "tm-dev-1",
+    }))
+    .expect("created task payload parses")
+}
+
 #[derive(Clone)]
 struct SeenTask {
     product_code: String,
@@ -82,23 +97,7 @@ impl TaskCreator for FakeCreator {
             calls.lock().expect("calls lock").push(seen);
 
             match reply {
-                Reply::Created(external_id) => CreateOutcome::Created(Box::new(TaskMgrTask {
-                    task_id: external_id.to_string(),
-                    title: Some("Support: printer macet".to_string()),
-                    status: Some("REPORTED".to_string()),
-                    product_code: Some("PRD-1".to_string()),
-                    module_code: Some("MOD-1".to_string()),
-                    type_code: Some("IMPROVEMENT".to_string()),
-                    severity_code: None,
-                    pre_assigned_user_id: Some("tm-dev-1".to_string()),
-                    taken_by_user_id: None,
-                    dev_done_at: None,
-                    qc_done_at: None,
-                    parent_task_id: None,
-                    is_subtask: false,
-                    is_on_hold: false,
-                    is_deleted: false,
-                })),
+                Reply::Created(external_id) => CreateOutcome::Created(Box::new(created_task(external_id))),
                 Reply::Rejected(message) => CreateOutcome::Rejected(message.to_string()),
                 Reply::Unreachable(message) => CreateOutcome::Unreachable(message.to_string()),
                 Reply::Unknown(message) => CreateOutcome::Unknown(message.to_string()),

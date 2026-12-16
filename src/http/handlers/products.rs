@@ -1,6 +1,6 @@
 use crate::actions::sync::SyncProductJob;
 use crate::actions::task_actions::{TaskAction, queue_task_action, queued_actions};
-use crate::actions::taskmgr::{pull_master_products, start_sync_run};
+use crate::actions::taskmgr::{pull_master_modules, pull_master_products, start_sync_run};
 use crate::models::{Product, SyncRun, TaskCache, User};
 use laravel::auth::{Access, policy};
 use laravel::config::Section;
@@ -56,6 +56,41 @@ pub async fn index(user: laravel::auth::Authenticated<crate::models::User>) -> l
     }
 
     let products = Product::query().order_by(Product::name).get().await?;
+
+    // Add modules count to each product
+    let product_codes: Vec<String> = products.iter().map(|p| p.product_code.clone()).collect();
+    let modules_counts = if !product_codes.is_empty() {
+        crate::models::Module::query()
+            .filter(crate::models::Module::product_code.is_in(product_codes))
+            .filter(crate::models::Module::is_active.eq(true))
+            .get()
+            .await?
+            .into_iter()
+            .fold(std::collections::HashMap::new(), |mut acc, m| {
+                *acc.entry(m.product_code).or_insert(0) += 1;
+                acc
+            })
+    } else {
+        std::collections::HashMap::new()
+    };
+
+    // Convert to props with modules_count
+    let products_with_modules: Vec<serde_json::Value> = products
+        .into_iter()
+        .map(|p| {
+            let count = modules_counts.get(&p.product_code).copied().unwrap_or(0);
+            serde_json::json!({
+                "id": p.id,
+                "product_code": p.product_code,
+                "name": p.name,
+                "category": p.category,
+                "is_synced": p.is_synced,
+                "last_synced_at": p.last_synced_at,
+                "modules_count": count,
+            })
+        })
+        .collect();
+
     head::merge(Head::new().title("Produk"));
 
     // Get last catalog sync run for the banner
@@ -68,7 +103,7 @@ pub async fn index(user: laravel::auth::Authenticated<crate::models::User>) -> l
 
     Ok(inertia::render(
         "Products/Index",
-        props! { products, last_catalog_sync },
+        props! { products => products_with_modules, last_catalog_sync },
     ))
 }
 
@@ -77,10 +112,11 @@ pub async fn pull_master(
     Valid(_input): Valid<PullMasterInput>,
 ) -> laravel::Result<Redirect> {
     let (fetched, upserted) = pull_master_products(&taskmgr).await?;
+    let (_modules_fetched, modules_upserted) = pull_master_modules(&taskmgr).await?;
 
     Ok(Redirect::back().with(
         "success",
-        format!("Berhasil menarik {fetched} produk, {upserted} disimpan."),
+        format!("Berhasil menarik {fetched} produk, {upserted} disimpan, {modules_upserted} modul disimpan."),
     ))
 }
 
@@ -188,7 +224,10 @@ async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serd
     let mut enriched = Vec::with_capacity(tasks.len());
     for task in tasks {
         let taken_name = task.taken_by_user_id.as_ref().and_then(|id| name_map.get(id).cloned());
-        let pre_name = task.pre_assigned_user_id.as_ref().and_then(|id| name_map.get(id).cloned());
+        let pre_name = task
+            .pre_assigned_user_id
+            .as_ref()
+            .and_then(|id| name_map.get(id).cloned());
 
         let assignee_name = taken_name
             .clone()

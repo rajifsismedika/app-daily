@@ -17,6 +17,8 @@ const navigation = computed(() =>
         { label: 'Support', href: '/supports' },
         { label: 'Produk', href: '/products', leadOnly: true },
         { label: 'Karyawan', href: '/employees', leadOnly: true },
+        { label: 'AI Settings', href: '/ai/settings', leadOnly: true },
+        { label: 'AI Task', href: '/ai/tasks', leadOnly: true },
     ].filter((item) => !item.leadOnly || isLead.value),
 );
 

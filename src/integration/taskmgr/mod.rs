@@ -6,13 +6,16 @@ pub mod fallback;
 pub mod tasks;
 pub mod web_session;
 
-pub use actions::{dev_done_task, take_task};
+pub use actions::{assign_task, dev_done_task, take_task};
 pub use authenticate::{Outcome, TaskMgrSession, authenticate, service_token};
 pub use catalog::{
-    TaskMgrProduct, TaskMgrUser, fetch_products, fetch_users, finish_sync_run, pull_master_products, pull_master_users,
-    start_sync_run, upsert_products, upsert_users,
+    TaskMgrModule, TaskMgrProduct, TaskMgrUser, fetch_modules, fetch_products, fetch_users, finish_sync_run,
+    pull_master_modules, pull_master_products, pull_master_users, start_sync_run, upsert_modules, upsert_products,
+    upsert_users,
 };
-pub use create::{CreateOutcome, NewTask, TaskCreator, TaskMgrCreate};
+pub use create::{
+    AssignOutcome, CreateOutcome, GeneralTaskInput, NewTask, TaskCreator, TaskMgrCreate, TaskMgrGeneralCreate,
+};
 pub use fallback::{store, verify};
 pub use tasks::{
     TaskMgrAttachment, TaskMgrDiscussion, TaskMgrMessage, TaskMgrTask, TasksPage, fetch_task_detail,

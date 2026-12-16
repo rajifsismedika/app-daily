@@ -298,9 +298,9 @@ async fn child_tasks_appear_under_parent_in_tree(app: Application) {
         .assert_inertia()
         .component("Tasks/Index")
         .has_count("tasks", 2)
-        // Just verify both tasks are returned and have correct parent_external_id
-        .equals("tasks.0.parent_external_id", Option::<String>::None)
-        .equals("tasks.1.parent_external_id", "TSK-PARENT");
+        // Newest first (created_at desc): the child is created after its parent.
+        .equals("tasks.0.parent_external_id", "TSK-PARENT")
+        .equals("tasks.1.parent_external_id", Option::<String>::None);
 }
 
 #[laravel::test]
@@ -317,5 +317,5 @@ async fn clicking_parent_column_opens_parent_detail(app: Application) {
         .assert_inertia()
         .component("Tasks/Index")
         .has_count("tasks", 2)
-        .equals("tasks.1.parent_external_id", "TSK-PARENT");
+        .equals("tasks.0.parent_external_id", "TSK-PARENT");
 }

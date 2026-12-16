@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::authenticate::service_token;
-use crate::models::{Product, SyncRun, User};
+use crate::models::{Module, Product, SyncRun, User};
 
 #[derive(Debug, Deserialize)]
 pub struct TaskMgrProduct {
@@ -28,6 +28,23 @@ pub struct TaskMgrUser {
     pub username: String,
     pub role: String,
     pub active: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskMgrModule {
+    pub code: String,
+    pub name: String,
+    pub product_code: String,
+    #[serde(default)]
+    pub parent_code: Option<String>,
+    #[serde(default)]
+    pub level: Option<i32>,
+    pub active: bool,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }
 
 pub async fn fetch_products(taskmgr: &TaskMgr) -> Result<Vec<TaskMgrProduct>> {
@@ -225,4 +242,68 @@ pub async fn finish_sync_run(sync_run_id: i64, status: &str, error_message: Opti
     }
 
     Ok(())
+}
+
+/// Fetch master modules from TaskMgr.
+pub async fn fetch_modules(taskmgr: &TaskMgr) -> Result<Vec<TaskMgrModule>> {
+    let token = service_token(taskmgr).await?;
+    let url = format!("{}/api/v1/master/modules", taskmgr.base_url.trim_end_matches('/'));
+
+    let response = client::get(&url)
+        .token(&token)
+        .await
+        .map_err(|_| laravel::Error::msg("Failed to connect to TaskMgr"))?;
+
+    if !response.successful() {
+        let status = response.status();
+        return Err(laravel::Error::msg(format!("TaskMgr modules API failed: {status}")));
+    }
+
+    let modules: Vec<TaskMgrModule> = response.json()?;
+
+    Ok(modules)
+}
+
+/// Mirror the TaskMgr module master into `modules`, keyed by `code`.
+/// Does not delete rows absent from the response.
+pub async fn upsert_modules(modules: Vec<TaskMgrModule>) -> Result<(i64, i64)> {
+    let mut upserted = 0;
+    let fetched = modules.len() as i64;
+
+    for module in modules {
+        let existing = Module::query().filter(Module::code.eq(&module.code)).first().await?;
+
+        let parent_code = module.parent_code.filter(|s| !s.is_empty());
+
+        if let Some(mut row) = existing {
+            update!(row {
+                name: module.name,
+                product_code: module.product_code,
+                parent_code,
+                level: module.level,
+                is_active: module.active,
+            })
+            .await?;
+        } else {
+            create!(Module {
+                code: module.code,
+                name: module.name,
+                product_code: module.product_code,
+                parent_code,
+                level: module.level,
+                is_active: module.active,
+            })
+            .await?;
+        }
+        upserted += 1;
+    }
+
+    Ok((fetched, upserted))
+}
+
+/// Pull master modules from TaskMgr and upsert into local `modules`.
+/// Returns (fetched_count, upserted_count).
+pub async fn pull_master_modules(taskmgr: &TaskMgr) -> Result<(i64, i64)> {
+    let modules = fetch_modules(taskmgr).await?;
+    upsert_modules(modules).await
 }

@@ -4,6 +4,7 @@ use laravel::{Application, inertia, model};
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
 use crate::routes;
+use laravel::session::StartSession;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -28,6 +29,9 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
+            });
+            middleware.api(|api| {
+                api.append(StartSession);
             });
         })
 }

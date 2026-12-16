@@ -1,3 +1,5 @@
+pub mod ai;
+pub mod ai_generation;
 pub mod plan;
 pub mod roles;
 pub mod support;

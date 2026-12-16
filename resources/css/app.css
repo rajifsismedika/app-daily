@@ -1,7 +1,6 @@
 @import 'tailwindcss';
 
 @source '../js';
-
 @source not '../../src';
 @source not '../../storage';
 @source not '../../target';
@@ -11,4 +10,116 @@
         'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+}
+
+/*
+ * Dark-mode contrast layer. Unlayered rules beat Tailwind's @layer utilities,
+ * so no !important is needed. Selectors match class patterns used in resources/js.
+ */
+@media (prefers-color-scheme: dark) {
+    :root {
+        color-scheme: dark;
+    }
+
+    html,
+    body {
+        background-color: #09090b; /* zinc-950 */
+        color: #f4f4f5; /* zinc-100 */
+    }
+
+    /* Dim text utilities (often used without a dark: pair) */
+    .text-zinc-400,
+    .text-zinc-500,
+    .text-zinc-600,
+    .text-zinc-700 {
+        color: #d4d4d8; /* zinc-300 */
+    }
+
+    .text-zinc-900 {
+        color: #f4f4f5; /* zinc-100 */
+    }
+
+    /* Unstyled links */
+    a:not([class]) {
+        color: #a5b4fc; /* indigo-300 */
+    }
+
+    a:not([class]):hover {
+        color: #c7d2fe; /* indigo-200 */
+    }
+
+    /* Form controls */
+    input:not([type='checkbox']):not([type='radio']),
+    textarea,
+    select {
+        background-color: #18181b; /* zinc-900 */
+        color: #f4f4f5;
+        border-color: #52525b; /* zinc-600 */
+    }
+
+    input::placeholder,
+    textarea::placeholder {
+        color: #a1a1aa; /* zinc-400 */
+        opacity: 1;
+    }
+
+    input:focus,
+    textarea:focus,
+    select:focus {
+        border-color: #818cf8; /* indigo-400 */
+        box-shadow: 0 0 0 2px #818cf8;
+    }
+
+    input:disabled,
+    textarea:disabled,
+    select:disabled {
+        opacity: 0.7;
+        cursor: not-allowed;
+    }
+
+    /* Secondary (bordered, formerly white) buttons and popover list items */
+    button[class*='border-zinc-300'],
+    button[class*='border-zinc-200'] {
+        background-color: #27272a; /* zinc-800 */
+        color: #f4f4f5;
+        border-color: #71717a; /* zinc-500 */
+    }
+
+    button[class*='border-zinc-300']:hover:not(:disabled),
+    button[class*='border-zinc-200']:hover:not(:disabled) {
+        background-color: #3f3f46; /* zinc-700 */
+        border-color: #a1a1aa; /* zinc-400 */
+    }
+
+    /* Primary zinc buttons: light fill, dark text */
+    button[class*='bg-zinc-900'],
+    a[class*='bg-zinc-900'] {
+        background-color: #f4f4f5;
+        color: #18181b;
+    }
+
+    button[class*='bg-zinc-900']:hover:not(:disabled) {
+        background-color: #d4d4d8;
+    }
+
+    /* Icon/ghost buttons */
+    button[class*='bg-transparent'],
+    button[class*='hover:bg-zinc-100'] {
+        color: #d4d4d8;
+    }
+
+    /* Disabled stays legible */
+    button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
+
+    :focus-visible {
+        outline: 2px solid #818cf8; /* indigo-400 */
+        outline-offset: 2px;
+    }
+
+    * {
+        scrollbar-color: #52525b #09090b;
+    }
 }

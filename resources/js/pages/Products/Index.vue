@@ -12,6 +12,7 @@ interface Product {
     category: string | null;
     is_synced: boolean;
     last_synced_at: string | null;
+    modules_count?: number;
 }
 
 interface SyncRun {
@@ -224,6 +225,7 @@ function getStatusBadgeClass(status: string): string {
                         <th class="px-4 py-3">Kode Produk</th>
                         <th class="px-4 py-3">Nama Produk</th>
                         <th class="px-4 py-3">Kategori</th>
+                        <th class="w-24 px-4 py-3">Modul</th>
                         <th class="w-36 px-4 py-3">Sinkronisasi</th>
                         <th class="w-48 px-4 py-3">Terakhir Sync</th>
                         <th class="w-36 px-4 py-3">Aksi</th>
@@ -247,6 +249,7 @@ function getStatusBadgeClass(status: string): string {
                         <td class="px-4 py-3 font-mono text-zinc-900 dark:text-zinc-100">{{ product.product_code }}</td>
                         <td class="px-4 py-3 text-zinc-900 dark:text-zinc-100">{{ product.name }}</td>
                         <td class="px-4 py-3 text-zinc-500">{{ product.category ?? '-' }}</td>
+                        <td class="px-4 py-3 text-center text-zinc-500">{{ product.modules_count ?? 0 }}</td>
                         <td class="px-4 py-3">
                             <div v-if="isLead">
                                 <BaseCheckbox

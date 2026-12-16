@@ -4,7 +4,7 @@ use spatie_permission::HasRoles;
 
 use app::actions::roles::sync_roles_and_permissions;
 use app::actions::sync::SyncProductJob;
-use app::models::{Product, SyncRun, TaskCache, User};
+use app::models::{Module, Product, SyncRun, TaskCache, User};
 
 async fn create_lead_user() -> User {
     sync_roles_and_permissions().await.expect("roles synced");
@@ -320,6 +320,12 @@ async fn products_pull_master_creates_catalog_sync_run(app: Application) {
                 { "code": "PRD-001", "name": "Product 1", "active": true },
                 { "code": "PRD-002", "name": "Product 2", "active": true }
             ]),
+        )
+        .with(
+            "*/api/v1/master/modules",
+            serde_json::json!([
+                { "code": "MOD-001", "name": "Module 1", "productCode": "PRD-001", "parentCode": "", "level": 1, "active": true }
+            ]),
         );
 
     // Call the pull master endpoint
@@ -327,7 +333,7 @@ async fn products_pull_master_creates_catalog_sync_run(app: Application) {
         .acting_as(&user)
         .await
         .assert_redirect()
-        .assert_session_has("success", "Berhasil menarik 2 produk, 2 disimpan.");
+        .assert_session_has("success", "Berhasil menarik 2 produk, 2 disimpan, 1 modul disimpan.");
 
     // Verify products were created
     let products = Product::query()
@@ -338,6 +344,16 @@ async fn products_pull_master_creates_catalog_sync_run(app: Application) {
     assert_eq!(products.len(), 2, "should have 2 products");
     assert_eq!(products[0].product_code, "PRD-001");
     assert_eq!(products[1].product_code, "PRD-002");
+
+    // Verify module was mirrored
+    let modules = Module::query()
+        .order_by(Module::code)
+        .get()
+        .await
+        .expect("modules found");
+    assert_eq!(modules.len(), 1, "should have 1 module");
+    assert_eq!(modules[0].code, "MOD-001");
+    assert_eq!(modules[0].product_code, "PRD-001");
 
     // Verify a catalog sync_run was created with scope='catalog', product_code=NULL
     let sync_runs = SyncRun::query()
@@ -359,8 +375,8 @@ async fn products_pull_master_creates_catalog_sync_run(app: Application) {
     assert!(sync_run.finished_at.is_some(), "finished_at should be set");
     assert!(sync_run.error_message.is_none(), "error_message should be None");
 
-    // Verify HTTP calls were made
-    http.assert_sent_count(2);
+    // Verify HTTP calls were made (login, products, modules)
+    http.assert_sent_count(3);
 }
 
 #[laravel::test]

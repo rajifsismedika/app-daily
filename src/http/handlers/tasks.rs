@@ -164,6 +164,11 @@ fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<
         .cloned()
         .collect();
     let search_term = filters.search();
+    let reported_from = filters.reported_from.map(|date| day_start(date)).transpose()?;
+    let reported_to_exclusive = filters
+        .reported_to
+        .map(|date| date.tomorrow().map_err(laravel::Error::from).and_then(day_start))
+        .transpose()?;
 
     let mut result: Vec<TaskCache> = tasks
         .iter()
@@ -213,14 +218,14 @@ fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<
                 }
             }
 
-            // Date range filter
-            if let Some(from) = filters.reported_from {
-                if task.created_at < day_start(from).unwrap_or_default() {
+            // Date range filter (inclusive of the whole `reported_to` day)
+            if let Some(from) = reported_from {
+                if task.created_at < from {
                     return false;
                 }
             }
-            if let Some(to) = filters.reported_to {
-                if task.created_at > day_start(to).unwrap_or_default() {
+            if let Some(exclusive) = reported_to_exclusive {
+                if task.created_at >= exclusive {
                     return false;
                 }
             }
@@ -260,7 +265,7 @@ fn include_parent_tasks(matching: &[TaskCache], all_tasks: &[TaskCache]) -> lara
     }
 
     // Collect all included tasks, preserving original sort order (by created_at desc)
-    let mut result: Vec<TaskCache> = all_tasks
+    let result: Vec<TaskCache> = all_tasks
         .iter()
         .filter(|t| included.contains(&t.external_id))
         .cloned()

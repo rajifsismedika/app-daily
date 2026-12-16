@@ -3,7 +3,9 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 use app::config::services::TaskMgr;
-use app::integration::taskmgr::{TaskMgrProduct, TasksPage, fetch_products, fetch_tasks, upsert_tasks};
+use app::integration::taskmgr::{
+    TaskMgrModule, TaskMgrProduct, TasksPage, fetch_modules, fetch_products, fetch_tasks, upsert_modules, upsert_tasks,
+};
 use app::models::TaskCache;
 
 fn taskmgr_config() -> TaskMgr {
@@ -84,6 +86,37 @@ fn tasks_payload() -> serde_json::Value {
         "page": 1,
         "pageSize": 5
     })
+}
+
+fn modules_payload() -> serde_json::Value {
+    json!([{
+        "code": "MOD-001",
+        "name": "Authentication",
+        "productCode": "PRD-001",
+        "parentCode": "",
+        "level": 1,
+        "active": true,
+        "createdAt": "2026-05-29T22:52:03Z",
+        "updatedAt": "2026-05-29T22:52:03Z"
+    }, {
+        "code": "MOD-002",
+        "name": "Authorization",
+        "productCode": "PRD-001",
+        "parentCode": "MOD-001",
+        "level": 2,
+        "active": true,
+        "createdAt": "2026-05-29T22:52:03Z",
+        "updatedAt": "2026-05-29T22:52:03Z"
+    }, {
+        "code": "MOD-003",
+        "name": "Reporting",
+        "productCode": "PRD-002",
+        "parentCode": null,
+        "level": 1,
+        "active": false,
+        "createdAt": "2026-05-29T22:52:03Z",
+        "updatedAt": "2026-05-29T22:52:03Z"
+    }])
 }
 
 fn held_and_deleted_tasks_payload() -> serde_json::Value {
@@ -195,6 +228,119 @@ async fn fetch_tasks_asks_for_one_product_page(_app: Application) -> laravel::Re
     http.assert_sent(|request| request.url().contains("product=HISv3"));
     http.assert_sent(|request| request.url().contains("pageSize=5"));
     http.assert_not_sent(|request| request.url().contains("productCode=") || request.url().contains("limit="));
+
+    Ok(())
+}
+
+#[laravel::test]
+fn the_modules_payload_parses_camel_case_fields_and_null_parents() {
+    let modules: Vec<TaskMgrModule> = serde_json::from_value(modules_payload()).expect("modules payload parses");
+
+    assert_eq!(modules.len(), 3);
+    assert_eq!(modules[0].code, "MOD-001");
+    assert_eq!(modules[0].name, "Authentication");
+    assert_eq!(modules[0].product_code, "PRD-001");
+    assert_eq!(modules[0].parent_code, Some("".to_string())); // empty string, will be converted to NULL
+    assert_eq!(modules[0].level, Some(1));
+    assert!(modules[0].active);
+
+    assert_eq!(modules[1].code, "MOD-002");
+    assert_eq!(modules[1].parent_code, Some("MOD-001".to_string()));
+    assert_eq!(modules[1].level, Some(2));
+
+    assert_eq!(modules[2].code, "MOD-003");
+    assert_eq!(modules[2].parent_code, None); // null in JSON becomes None
+    assert!(!modules[2].active);
+}
+
+#[laravel::test]
+async fn fetch_modules_mirrors_the_master_list(_app: Application) -> laravel::Result<()> {
+    let http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/master/modules", modules_payload());
+
+    let modules = fetch_modules(&taskmgr_config()).await?;
+
+    assert_eq!(modules.len(), 3);
+    http.assert_sent(|request| request.has_header("authorization", "Bearer service-token"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn upserting_modules_inserts_new_rows_and_updates_changed_fields(_app: Application) -> laravel::Result<()> {
+    // Initial upsert
+    let modules: Vec<TaskMgrModule> = serde_json::from_value(modules_payload())?;
+    let (fetched, upserted) = upsert_modules(modules).await?;
+    assert_eq!(fetched, 3);
+    assert_eq!(upserted, 3);
+
+    // Verify initial state
+    let all = app::models::Module::query()
+        .order_by(app::models::Module::code)
+        .get()
+        .await?;
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0].code, "MOD-001");
+    assert_eq!(all[0].name, "Authentication");
+    assert_eq!(all[0].product_code, "PRD-001");
+    assert!(all[0].parent_code.is_none()); // empty string -> NULL
+    assert_eq!(all[0].level, Some(1));
+    assert!(all[0].is_active);
+
+    assert_eq!(all[1].code, "MOD-002");
+    assert_eq!(all[1].parent_code, Some("MOD-001".to_string()));
+    assert_eq!(all[1].level, Some(2));
+
+    assert_eq!(all[2].code, "MOD-003");
+    assert_eq!(all[2].parent_code, None); // null in JSON -> NULL
+    assert!(!all[2].is_active);
+
+    // Second upsert with changes: MOD-001 name change, MOD-003 active->true, MOD-004 new
+    let updated_payload = json!([
+        { "code": "MOD-001", "name": "Auth v2", "productCode": "PRD-001", "parentCode": "", "level": 1, "active": true },
+        { "code": "MOD-002", "name": "Authorization", "productCode": "PRD-001", "parentCode": "MOD-001", "level": 2, "active": true },
+        { "code": "MOD-003", "name": "Reporting", "productCode": "PRD-002", "parentCode": null, "level": 1, "active": true },
+        { "code": "MOD-004", "name": "New Module", "productCode": "PRD-003", "parentCode": "", "level": 1, "active": true }
+    ]);
+    let modules: Vec<TaskMgrModule> = serde_json::from_value(updated_payload)?;
+    let (fetched2, upserted2) = upsert_modules(modules).await?;
+    assert_eq!(fetched2, 4);
+    assert_eq!(upserted2, 4);
+
+    // Verify updates and new row, absent rows retained (none absent here)
+    let all = app::models::Module::query()
+        .order_by(app::models::Module::code)
+        .get()
+        .await?;
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].name, "Auth v2"); // updated
+    assert!(all[0].is_active);
+    assert_eq!(all[1].name, "Authorization"); // unchanged
+    assert_eq!(all[2].name, "Reporting");
+    assert!(all[2].is_active); // updated from false to true
+    assert_eq!(all[3].code, "MOD-004"); // new
+    assert_eq!(all[3].name, "New Module");
+
+    // Third upsert with only 2 modules - MOD-003 and MOD-004 should remain (no deletion)
+    let partial_payload = json!([
+        { "code": "MOD-001", "name": "Auth v3", "productCode": "PRD-001", "parentCode": "", "level": 1, "active": true },
+        { "code": "MOD-002", "name": "Authorization", "productCode": "PRD-001", "parentCode": "MOD-001", "level": 2, "active": true }
+    ]);
+    let modules: Vec<TaskMgrModule> = serde_json::from_value(partial_payload)?;
+    let (fetched3, upserted3) = upsert_modules(modules).await?;
+    assert_eq!(fetched3, 2);
+    assert_eq!(upserted3, 2);
+
+    let all = app::models::Module::query()
+        .order_by(app::models::Module::code)
+        .get()
+        .await?;
+    assert_eq!(all.len(), 4); // MOD-003 and MOD-004 retained
+    assert_eq!(all[0].name, "Auth v3"); // updated
+    assert_eq!(all[2].name, "Reporting"); // retained
+    assert!(all[2].is_active); // retained
+    assert_eq!(all[3].code, "MOD-004"); // retained
 
     Ok(())
 }

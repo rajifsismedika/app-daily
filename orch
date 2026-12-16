@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# orch - Orchestrator worktree session manager
+# Usage: orch <command> [args]
+#   orch start <slice-slug> [profile]
+#   orch list
+#   clean <slice-slug>
+#   status <slice-slug>
+
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || echo ~/rust/example-app)"
+STATE_DIR="$ROOT/.orch-state"
+mkdir -p "$STATE_DIR"
+
+ORCH_PROFILE="${ORCH_PROFILE:-laravel-rust-orch}"
+SETUP_SCRIPT="$ROOT/setup-orchestrator-worktree.sh"
+
+# --- Helpers ---
+
+slug_to_orch_name() {
+  local slug="$1"
+  echo "orch-$(echo "$slug" | sed 's/[^a-z0-9-]//g')"
+}
+
+slug_to_branch() {
+  local slug="$1"
+  echo "slice/$slug"
+}
+
+worktree_path() {
+  local orch_name="$1"
+  echo "$ROOT/worktrees/$orch_name"
+}
+
+state_file() {
+  local slug="$1"
+  echo "$STATE_DIR/$slug.json"
+}
+
+save_state() {
+  local slug="$1"
+  local orch_name="$2"
+  local branch="$3"
+  local pid="${4:-}"
+  local started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  
+  cat > "$(state_file "$slug")" <<EOF
+{
+  "slug": "$slug",
+  "orch_name": "$orch_name",
+  "branch": "$branch",
+  "worktree": "$(worktree_path "$orch_name")",
+  "pid": $pid,
+  "started_at": "$started_at",
+  "status": "active"
+}
+EOF
+}
+
+load_state() {
+  local slug="$1"
+  local file="$(state_file "$slug")"
+  [[ -f "$file" ]] && cat "$file" || echo "{}"
+}
+
+is_worktree_active() {
+  local slug="$1"
+  local state="$(load_state "$slug")"
+  local pid=$(echo "$state" | jq -r '.pid // 0' 2>/dev/null || echo 0)
+  [[ "$pid" != "0" && "$pid" != "null" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+get_active_worktree_for_slice() {
+  local slug="$1"
+  local state="$(load_state "$slug")"
+  local wt=$(echo "$state" | jq -r '.worktree // ""' 2>/dev/null)
+  
+  # If state has worktree and it exists, return it
+  if [[ -n "$wt" && "$wt" != "null" && -d "$wt" ]]; then
+    echo "$wt"
+    return
+  fi
+  
+  # Otherwise, search for any worktree using this slice's branch
+  local branch="$(slug_to_branch "$slug")"
+  git -C "$ROOT" worktree list --porcelain 2>/dev/null | awk -v b="$branch" '
+    /^worktree / { wt=$2 }
+    /^branch / { br=$2; if (br == "refs/heads/" b) print wt }
+  ' | head -1
+}
+
+# --- Commands ---
+
+cmd_start() {
+  local slug="${1:-}"
+  local profile="${2:-$ORCH_PROFILE}"
+  
+  if [[ -z "$slug" ]]; then
+    echo "Usage: orch start <slice-slug> [profile]"
+    echo "Example: orch start 3-task-list"
+    exit 1
+  fi
+  
+  local orch_name="$(slug_to_orch_name "$slug")"
+  local branch="$(slug_to_branch "$slug")"
+  local wt_path="$(worktree_path "$orch_name")"
+  
+  # Check if slice already has active worktree
+  local existing_wt="$(get_active_worktree_for_slice "$slug")"
+  local is_active=false
+  
+  if [[ -n "$existing_wt" && -d "$existing_wt" ]] && is_worktree_active "$slug"; then
+    is_active=true
+    echo "⚠️  Slice '$slug' already has active session in $existing_wt"
+    echo "   Creating NEW parallel worktree for concurrent work..."
+    
+    # Create new worktree with timestamp suffix
+    local ts=$(date +%s)
+    local new_orch_name="${orch_name}-${ts}"
+    local new_branch="${branch}-parallel-${ts}"
+    local new_wt_path="$(worktree_path "$new_orch_name")"
+    
+    echo "🔧 Creating parallel worktree: $new_orch_name"
+    "$SETUP_SCRIPT" "$new_orch_name" "$new_branch"
+    
+    orch_name="$new_orch_name"
+    branch="$new_branch"
+    wt_path="$new_wt_path"
+  elif [[ -n "$existing_wt" && -d "$existing_wt" ]]; then
+    # Worktree exists but not active (stale state) - reuse it
+    echo "♻️  Reusing existing worktree: $existing_wt"
+    wt_path="$existing_wt"
+  elif [[ -d "$wt_path" ]]; then
+    # Default worktree path exists
+    echo "♻️  Reusing existing worktree: $wt_path"
+  else
+    echo "🔧 Creating new worktree: $orch_name"
+    "$SETUP_SCRIPT" "$orch_name" "$branch"
+  fi
+  
+  # Start hermes in worktree, capture PID
+  cd "$wt_path"
+  echo "🚀 Starting Hermes ($profile) in $wt_path"
+  echo "   Slice: $slug"
+  echo "   Branch: $branch"
+  echo "   Press Ctrl+C to stop session"
+  echo ""
+  
+  # Run hermes in background, save PID
+  hermes --profile "$profile" &
+  local hermes_pid=$!
+  
+  # Determine actual orch_name from worktree path
+  local actual_orch_name=$(basename "$wt_path")
+  local actual_branch=$(git -C "$wt_path" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "$branch")
+  
+  # Save state with actual values
+  save_state "$slug" "$actual_orch_name" "$actual_branch" "$hermes_pid"
+  
+  # Wait for hermes to exit
+  wait $hermes_pid
+  local exit_code=$?
+  
+  # Update state on exit
+  local state="$(load_state "$slug")"
+  echo "$state" | jq --arg status "stopped" '.status = $status' > "$(state_file "$slug")"
+  
+  exit $exit_code
+}
+
+cmd_list() {
+  echo "📋 Active Orchestrator Worktrees:"
+  echo ""
+  
+  for f in "$STATE_DIR"/*.json; do
+    [[ -f "$f" ]] || continue
+    local state=$(cat "$f")
+    local slug=$(echo "$state" | jq -r '.slug')
+    local orch_name=$(echo "$state" | jq -r '.orch_name')
+    local branch=$(echo "$state" | jq -r '.branch')
+    local wt=$(echo "$state" | jq -r '.worktree')
+    local pid=$(echo "$state" | jq -r '.pid // 0')
+    local status=$(echo "$state" | jq -r '.status')
+    local started=$(echo "$state" | jq -r '.started_at')
+    
+    local running="❌"
+    if [[ "$pid" != "0" && "$pid" != "null" ]] && kill -0 "$pid" 2>/dev/null; then
+      running="✅ RUNNING (PID: $pid)"
+    fi
+    
+    printf "  %-20s │ %-25s │ %-30s │ %s\n" "$slug" "$orch_name" "$branch" "$running"
+    printf "  %*s │ Worktree: %s\n" 20 "" "$wt"
+    printf "  %*s │ Started: %s\n\n" 20 "" "$started"
+  done
+}
+
+cmd_status() {
+  local slug="${1:-}"
+  [[ -z "$slug" ]] && { echo "Usage: orch status <slice-slug>"; exit 1; }
+  
+  local state="$(load_state "$slug")"
+  [[ "$state" == "{}" ]] && { echo "No state for slice: $slug"; exit 1; }
+  
+  echo "$state" | jq .
+}
+
+cmd_clean() {
+  local slug="${1:-}"
+  [[ -z "$slug" ]] && { echo "Usage: orch clean <slice-slug>"; exit 1; }
+  
+  local state="$(load_state "$slug")"
+  [[ "$state" == "{}" ]] && { echo "No state for slice: $slug"; exit 1; }
+  
+  local orch_name=$(echo "$state" | jq -r '.orch_name')
+  local branch=$(echo "$state" | jq -r '.branch')
+  local wt=$(echo "$state" | jq -r '.worktree')
+  
+  echo "🧹 Cleaning up slice: $slug"
+  echo "   Worktree: $wt"
+  echo "   Branch: $branch"
+  
+  # Kill any running hermes
+  local pid=$(echo "$state" | jq -r '.pid // 0')
+  if [[ "$pid" != "0" && "$pid" != "null" ]] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    sleep 1
+  fi
+  
+  # Remove worktree
+  git -C "$ROOT" worktree remove "$wt" --force 2>/dev/null || true
+  git -C "$ROOT" branch -D "$branch" 2>/dev/null || true
+  
+  # Remove state
+  rm -f "$(state_file "$slug")"
+  
+  echo "✅ Cleaned up"
+}
+
+# --- Main ---
+
+case "${1:-}" in
+  start)
+    cmd_start "${2:-}" "${3:-}"
+    ;;
+  list)
+    cmd_list
+    ;;
+  status)
+    cmd_status "${2:-}"
+    ;;
+  clean)
+    cmd_clean "${2:-}"
+    ;;
+  *)
+    echo "orch - Orchestrator worktree session manager"
+    echo ""
+    echo "Usage: orch <command> [args]"
+    echo ""
+    echo "Commands:"
+    echo "  start <slice-slug> [profile]  Start hermes session for slice (auto-create worktree)"
+    echo "  list                          List all active worktrees"
+    echo "  status <slice-slug>           Show state for slice"
+    echo "  clean <slice-slug>            Remove worktree & state for slice"
+    echo ""
+    echo "Examples:"
+    echo "  orch start 3-task-list"
+    echo "  orch start 4-task-detail"
+    echo "  orch list"
+    echo "  orch clean 3-task-list"
+    exit 1
+    ;;
+esac

@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod employees;
 pub mod home;
 pub mod plans;

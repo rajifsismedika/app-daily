@@ -1,4 +1,4 @@
-use laravel::auth::{Authenticate, Authenticated};
+use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::json;
@@ -41,8 +41,4 @@ pub async fn employees_list(_user: Authenticated<User>) -> laravel::Result<Json<
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
-
-    route.middleware(Authenticate).group(|route| {
-        route.get("/employees", employees_list);
-    });
 }

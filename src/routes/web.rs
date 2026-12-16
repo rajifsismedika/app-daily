@@ -2,6 +2,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{ai, employees, home, plans, products, session, supports, tasks, welcome, worklogs};
+use crate::routes::api::employees_list;
 
 pub fn routes(route: &mut Router) {
     route.get("/about", welcome::show);
@@ -65,7 +66,14 @@ pub fn routes(route: &mut Router) {
             route.get("/settings", ai::settings);
             route.post("/settings", ai::save_settings);
             route.post("/test", ai::test_connection_handler);
+            route.get("/tasks", ai::tasks_page);
         });
+
+        // Authenticated API endpoints (share web session)
+        route.get("/api/employees", employees_list);
+        route.post("/api/ai-tasks", ai::generate_tasks_handler);
+        route.get("/api/ai-generations/{id}", ai::generation_status);
+        route.post("/api/ai-generations/approve", ai::approve_generation_handler);
     });
 
     route.fallback(async || laravel::abort(404));
