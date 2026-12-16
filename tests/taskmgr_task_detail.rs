@@ -24,21 +24,18 @@ fn service_login_payload() -> serde_json::Value {
     })
 }
 
-/// A keyword search is fuzzy, so the payload puts a near miss first: the caller has to pick the
-/// item whose `taskID` matches exactly instead of trusting the first row.
-fn search_payload() -> serde_json::Value {
+fn task_payload() -> serde_json::Value {
     json!({
-        "items": [
-            { "taskID": "TSK-10", "title": "Near miss", "description": "not this one" },
-            { "taskID": "TSK-1", "title": "Printer rilis", "description": "Setup APM KIOSK ke AppStore",
-              "status": "IN_DEV", "productCode": "MelawaiProduct", "moduleCode": "MlwAnjunganMandiri",
-              "typeCode": "IMPROVEMENT", "severityCode": "LOW", "priorityCode": "NORMAL",
-              "complexityCode": "UNKNOWN", "iterationCount": 1, "discussionCount": 3,
-              "reportedAt": "2026-12-15T09:35:25Z", "takenAt": "2026-12-15T09:38:28Z" }
-        ],
-        "total": 2,
-        "page": 1,
-        "pageSize": 5
+        "taskID": "TSK-1", "title": "Printer rilis", "description": "Setup APM KIOSK ke AppStore",
+        "status": "IN_DEV", "productCode": "MelawaiProduct", "moduleCode": "MlwAnjunganMandiri",
+        "typeCode": "IMPROVEMENT", "severityCode": "LOW", "priorityCode": "NORMAL",
+        "complexityCode": "UNKNOWN", "iterationCount": 1, "discussionCount": 3,
+        "releaseStatus": "RELEASED",
+        "reportedAt": "2026-12-15T09:35:25Z", "takenAt": "2026-12-15T09:38:28Z",
+        "timeline": [
+            { "type": "REPORTED", "at": "2026-12-15T09:35:25Z", "iteration": 0, "byUserID": "u-1", "byName": "Ani Lestari" },
+            { "type": "TAKEN", "at": "2026-12-15T09:38:28Z", "iteration": 1 }
+        ]
     })
 }
 
@@ -61,10 +58,10 @@ fn discussion_payload() -> serde_json::Value {
 }
 
 #[laravel::test]
-async fn task_detail_returns_the_exact_task_from_a_fuzzy_search(_app: Application) -> laravel::Result<()> {
+async fn task_detail_reads_the_single_task_endpoint(_app: Application) -> laravel::Result<()> {
     let http = client::fake()
         .with("*/api/v1/auth/login", service_login_payload())
-        .with("*/api/v1/tasks*", search_payload());
+        .with("*/api/v1/tasks/TSK-1", task_payload());
 
     let task = fetch_task_detail(&taskmgr_config(), "TSK-1")
         .await?
@@ -73,27 +70,65 @@ async fn task_detail_returns_the_exact_task_from_a_fuzzy_search(_app: Applicatio
     assert_eq!(task.task_id, "TSK-1");
     assert_eq!(task.description.as_deref(), Some("Setup APM KIOSK ke AppStore"));
     assert_eq!(task.priority_code.as_deref(), Some("NORMAL"));
-    assert_eq!(task.complexity_code.as_deref(), Some("UNKNOWN"));
     assert_eq!(task.iteration_count, 1);
     assert_eq!(task.discussion_count, 3);
+    assert_eq!(task.release_status.as_deref(), Some("RELEASED"));
+    assert_eq!(task.timeline.len(), 2);
+    assert_eq!(task.timeline[0].kind, "REPORTED");
+    assert_eq!(task.timeline[0].by_name.as_deref(), Some("Ani Lestari"));
+    assert_eq!(task.timeline[1].by_name, None);
+    assert_eq!(task.timeline[1].iteration, 1);
 
-    http.assert_sent(|request| request.url().contains("search=TSK-1"));
+    http.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-1"));
 
     Ok(())
 }
 
 #[laravel::test]
-async fn task_detail_reports_none_when_the_search_has_no_exact_match(_app: Application) -> laravel::Result<()> {
+async fn task_detail_follows_a_migrated_task_redirect_once(_app: Application) -> laravel::Result<()> {
+    let http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with(
+            "*/api/v1/tasks/OLD-1",
+            client::response().status(301).header("location", "/api/v1/tasks/TSK-1"),
+        )
+        .with("*/api/v1/tasks/TSK-1", task_payload());
+
+    let task = fetch_task_detail(&taskmgr_config(), "OLD-1")
+        .await?
+        .expect("migrated task found");
+
+    assert_eq!(task.task_id, "TSK-1");
+    http.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-1"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn task_detail_rejects_a_redirect_to_another_host(_app: Application) -> laravel::Result<()> {
     let _http = client::fake()
         .with("*/api/v1/auth/login", service_login_payload())
-        .with("*/api/v1/tasks*", search_payload());
+        .with(
+            "*/api/v1/tasks/OLD-1",
+            client::response()
+                .status(301)
+                .header("location", "https://evil.test/steal"),
+        );
+
+    assert!(fetch_task_detail(&taskmgr_config(), "OLD-1").await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn task_detail_reports_none_when_taskmgr_answers_404(_app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-404", 404u16);
 
     let task = fetch_task_detail(&taskmgr_config(), "TSK-404").await?;
 
-    assert!(
-        task.is_none(),
-        "a fuzzy hit for another task must not be treated as this task"
-    );
+    assert!(task.is_none());
 
     Ok(())
 }

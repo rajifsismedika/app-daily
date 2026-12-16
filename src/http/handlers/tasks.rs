@@ -613,6 +613,8 @@ pub struct TaskDetail {
     pub complexity_code: Option<String>,
     pub first_lane_role: Option<String>,
     pub branch_source: Option<String>,
+    pub release_status: Option<String>,
+    pub timeline: Vec<TimelineEntry>,
     pub iteration_count: i64,
     pub discussion_count: i64,
     pub is_draft: bool,
@@ -637,6 +639,14 @@ pub struct TaskDetail {
     pub qc_taken_by_name: Option<String>,
     pub qc_done_at: Option<String>,
     pub updated_at: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct TimelineEntry {
+    pub kind: String,
+    pub at: Option<String>,
+    pub iteration: i64,
+    pub by_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -753,6 +763,17 @@ fn task_detail(task: &TaskMgrTask, names: &std::collections::HashMap<String, Str
         complexity_code: task.complexity_code.clone(),
         first_lane_role: task.first_lane_role.clone(),
         branch_source: task.branch_source.clone(),
+        release_status: task.release_status.clone(),
+        timeline: task
+            .timeline
+            .iter()
+            .map(|event| TimelineEntry {
+                kind: event.kind.clone(),
+                at: event.at.clone(),
+                iteration: event.iteration,
+                by_name: event.by_name.clone(),
+            })
+            .collect(),
         iteration_count: task.iteration_count,
         discussion_count: task.discussion_count,
         is_draft: task.is_draft,
