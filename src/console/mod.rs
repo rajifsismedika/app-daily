@@ -1,4 +1,5 @@
 mod inspire;
+pub mod master;
 
 use laravel::schedule::{self, Schedule};
 pub mod roles;

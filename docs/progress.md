@@ -6,14 +6,14 @@ disebut. Otoritas: [`kpi-app-overview.md`](design/kpi-app-overview.md) (keputusa
 [`kpi-app-execution-plan.md`](design/kpi-app-execution-plan.md) (skema, aturan, slice) → berkas ini
 (status).
 
-Terakhir diperbarui: 15 Des 2026.
+Terakhir diperbarui: 16 Des 2026.
 
 ## Status sekarang
 
 Fase: **Day-1**, S0–S2c + **S3 (Plan POA + ekspor TSV)** + **S4 Worklog (backend + UI)** +
-**S5 Support (backend + UI)** selesai, termasuk P0 arsitektur integrasi, **F1 manajemen peran**,
-**penyempurnaan UI tugas (14 Des)**, dan **aksi tulis TaskMgr via outbox**. Berikutnya: **S6 Catatan +
-bukti + verifikasi** lalu S7–S10.
+**S5 Support (backend + UI)** + **AI Task Builder** selesai, termasuk P0 arsitektur integrasi,
+**F1 manajemen peran**, **penyempurnaan UI tugas (14 Des)**, dan **aksi tulis TaskMgr via outbox**.
+Berikutnya: **S6 Catatan + bukti + verifikasi** lalu S7–S10.
 
 Posisi yang mengikat sekarang: TaskMgr tetap sistem pencatat task; aplikasi ini workspace harian + lapisan
 data KPI, bukan task manager kedua. Tidak ada task/nomor task lokal, layar tidak memanggil TaskMgr saat
@@ -32,6 +32,7 @@ request, rujukan ke sistem lain lewat `external_refs` (detail: `integration-arch
 | S4b | Worklog UI: form inline + halaman status kirim + flush setelah login | DONE |
 | S5a | Support backend: `support_captures`, create-task client, capture→task+worklog+plan transaksional | DONE |
 | S5b | Support UI: form "Catat Support" + daftar capture | DONE |
+| AI | AI Task Builder: `/ai/settings` (config + test koneksi), `/ai/tasks` (generate → edit → approve → outbox → job ke TaskMgr), mirror modul (`modules`) | DONE |
 | S6–S10 | Catatan+bukti, penilaian, backfill, ekspor periode, cutover | READY (belum mulai) |
 
 ## S2 + P0 arsitektur — SELESAI 11 Des
@@ -179,12 +180,23 @@ dulu (lihat Catatan lingkungan).
     cd ~/rust/example-app
     docker start kpi-postgres        # pastikan PG jalan (OrbStack)
     cargo run -- migrate
-    cargo test                       # hasil terakhir (15 Des): 126 tes, semua lulus
+    cargo test                       # hasil terakhir (16 Des): 179 lulus, 0 gagal (3 known failures dari 15 Des sudah diperbaiki)
     npm run types:check              # vue-tsc, bersih
     npm run check                    # vp check (format + lint type-aware), bersih
     npm run build                    # lulus
-    cargo clippy --all-targets       # 14 Des: tanpa peringatan
+    cargo clippy --all-targets       # 16 Des: 19 peringatan pre-existing di file tidak terkait; 0 di file yang disentuh slice ini
     npm run dev                      # server 8000 + queue + vite 5173
+
+### Known failures — sudah 0 (diperbaiki 16 Des)
+
+Tiga merah lama di `tests/tasks.rs` sudah ditutup 16 Des:
+
+- `the_reported_date_range_is_inclusive` — bug nyata di `apply_filters` (`src/http/handlers/tasks.rs`):
+  batas `reported_to` dibandingkan dengan `day_start(to)` (00:00 hari itu) sehingga task siang hari terbuang.
+  Sekarang memakai batas eksklusif `day_start(to.tomorrow())`, sama seperti jalur SQL ekspor.
+- `child_tasks_appear_under_parent_in_tree` dan `clicking_parent_column_opens_parent_detail` — asersi test
+  mengasumsikan urutan tree, padahal server mengirim flat list urut `created_at` desc (tree dihitung di
+  computed frontend). Asersi disesuaikan ke urutan server (anak lebih dulu).
 
 Uji manual terakhir (11 Des, headless Chrome): `/login` dan `/about` ter-mount oleh Vue (`data-v-app`), title
 server `Masuk · KPI Tim Developer`; `GET /` → 302 ke `/login`. Ulang via `cargo run -- serve --port 8010`:
@@ -421,6 +433,44 @@ Berkas: `src/http/handlers/supports.rs`, `src/routes/web.rs`, `src/models/mod.rs
   plan item + 1 outbox + dispatch job; validasi tolak input invalid tanpa menulis; anggota 404
   capture orang lain; Lead filter karyawan; `existing_task_id` skip create → link refs + worklog +
   published; duplikat korelasi idempoten; detail page tampil link plan/worklog/task.
+
+## AI Task Builder — SELESAI 16 Des
+
+Fitur dari `~/www/task-mgr-mgr` (AI Task + Worklog AI) diadaptasi ke stack Rust + Inertia Vue.
+
+- **Config AI** (`/ai/settings`, `Ai/Settings.vue`, `src/actions/ai.rs`, `src/integration/ai/`): per user
+  `ai_configs` (`base_url`, `api_key_encrypted` via `crypt::encrypt_string`, `model`, `is_active`); tombol tes koneksi (stream SSE di-parse). Handler `GET/POST /ai/settings`, `POST /ai/test`.
+- **Generate** (`/ai/tasks` → `POST /api/ai-tasks`): sinkron, memanggil provider AI dengan daftar
+  produk + modul aktif dari mirror lokal, lalu mengembalikan `{ok, proposals[]}` — **tidak** menulis DB.
+  Prompt memuat kode produk & modul dari mirror; parser (`parser.rs`) memvalidasi kode ada di mirror.
+- **Edit + Approve** (`POST /api/ai-generations/approve`): user mengedit baris (judul, deskripsi,
+  prioritas, severity, tipe, produk, modul, **assignee**), lalu approve → `actions/ai_generation.rs`
+  menyimpan `ai_generations` (`proposals` = usulan asli, `approved_proposals` = hasil edit,
+  `approval_status`) + baris `integration_outbox` (system=taskmgr, event=ai.task_created) +
+  dispatch `ApproveAiTaskJob` per baris (retry/backoff 30s/2m/10m) yang membuat task di TaskMgr
+  lalu upsert `tasks_cache` + `external_refs`. TaskMgr mati tidak membatalkan input user (outbox).
+- **Assignee otomatis & manual**: AI mengusulkan assignee dari mirror `users` (`taskmgr_user_id`);
+  reviewer bisa memilih/ubah assignee per baris di `/ai/tasks`. TaskMgr tidak menerapkan assignee
+  saat create, jadi assignment dilakukan **panggilan kedua** `POST /api/v1/tasks/{id}/assignments`
+  (mode `preassign`) setelah create sukses. Retry aman: `task_id` dipersistkan ke outbox sebelum
+  assign; retry hanya menjalankan ulang assign tanpa duplikasi task.
+- **Mirror modul**: `modules` (code, name, product_code, parent_code, level, is_active) dari
+  `GET /api/v1/master/modules`; ditarik oleh tombol "Tarik daftar produk dari TaskMgr" (`/products/pull`
+  menarik produk + modul) dan console baru `taskmgr:pull-master`. Produk tanpa modul aktif ditampilkan di
+  kolom **Modul** pada `/products`.
+- **Frontend**: semua panggilan API dari halaman AI memakai `fetch()` (bukan `router.post`, yang memicu
+  error "Inertia requests must receive a valid Inertia response"); polling status approval per baris.
+- **Tes** (`tests/ai.rs` 28, `tests/ai_generation.rs` 24 = 52): config, parser, generate sinkron + fakes,
+  approve → outbox → job, validasi, policy owner-only. Verifikasi: `cargo test` 186 lulus / 0 gagal;
+  `npm run types:check`, `npm run check` bersih.
+- **Kode valid TaskMgr** (16 Des): prompt & parser & UI dropdown diselaraskan ke enum TaskMgr
+  `RoutineTaskCreateRequest`: `typeCode` ∈ {ANALYSIS, BUG, FEATURE, IMPROVEMENT, SUBTASK},
+  `severityCode` ∈ {LOW, MEDIUM, HIGH, CRITICAL}, `priorityCode` ∈ {URGENT, HIGH, NORMAL, LOW}.
+  Kode lama (feature/bug/chore/..., P0–P4, critical/high/medium/low/info) diganti; error
+  "unknown task type code" sebelumnya karena mismatch ini.
+
+Catatan operasional: setelah migrasi, jalankan `cargo run -- taskmgr:pull-master` (atau tombol tarik di
+`/products`) agar `modules` terisi — tanpa itu generate ditolak dengan pesan "Belum ada modul aktif…".
 
 ## Langkah berikutnya
 
