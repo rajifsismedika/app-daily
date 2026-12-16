@@ -59,7 +59,52 @@ const props = defineProps<{
     worklog_session: boolean;
 }>();
 
+interface TaskLink {
+    label: string;
+    url: string;
+}
+
+interface TaskAttachment {
+    name: string;
+    meta: string;
+}
+
+interface TimelineEntry {
+    kind: string;
+    at: string | null;
+    iteration: number;
+    by_name: string | null;
+}
+
+interface TaskDetail {
+    description: string | null;
+    notes: string | null;
+    priority_code: string | null;
+    complexity_code: string | null;
+    iteration_count: number;
+    discussion_count: number;
+    release_status?: string | null;
+    on_hold_reason?: string | null;
+    tags: string[];
+    links: TaskLink[];
+    jam_links: TaskLink[];
+    attachments: TaskAttachment[];
+    timeline?: TimelineEntry[];
+}
+
+interface DiscussionMessage {
+    id: string;
+    author: string;
+    text: string;
+    created_at: string | null;
+}
+
 const selectedTask = ref<TaskRow | null>(null);
+const detail = ref<TaskDetail | null>(null);
+const discussion = ref<DiscussionMessage[]>([]);
+const detailLoading = ref(false);
+const detailError = ref<string | null>(null);
+let detailRequest = 0;
 const showWorklog = ref(false);
 const showAddToPlan = ref(false);
 
@@ -214,9 +259,40 @@ function onFilterChange(state: TaskFilterState) {
     filterSort.value = state.sort || 'reported';
 }
 
-function openTask(task: TaskRow) {
+async function openTask(task: TaskRow) {
     selectedTask.value = task;
     showWorklog.value = false;
+    detail.value = null;
+    discussion.value = [];
+    detailError.value = null;
+    detailLoading.value = true;
+
+    // Guards against a slower earlier response overwriting the task opened last.
+    const request = ++detailRequest;
+    try {
+        const response = await fetch(`/tasks/${encodeURIComponent(task.external_id)}/detail`, {
+            headers: { Accept: 'application/json' },
+        });
+        if (request !== detailRequest) return;
+        if (!response.ok) {
+            detailError.value = `Gagal memuat detail (server error ${response.status}). Menampilkan data tersimpan.`;
+            return;
+        }
+        const data = await response.json();
+        if (request !== detailRequest) return;
+        if (data.available && data.task) {
+            detail.value = data.task;
+            discussion.value = data.discussion || [];
+        } else {
+            detailError.value = data.message || 'Detail dari TaskManager tidak tersedia. Menampilkan data tersimpan.';
+        }
+    } catch {
+        if (request === detailRequest) {
+            detailError.value = 'Gagal memuat detail dari TaskManager. Menampilkan data tersimpan.';
+        }
+    } finally {
+        if (request === detailRequest) detailLoading.value = false;
+    }
 }
 
 /** Open the detail drawer for a parent task if it is on the current page. */
@@ -224,11 +300,16 @@ function openParent(externalId: string | null | undefined) {
     if (!externalId) return;
     // Use taskMap which includes all tasks (not filtered by tree)
     const parent = taskMap.value[externalId];
-    if (parent) selectedTask.value = parent;
+    if (parent) void openTask(parent);
 }
 
 function closeTask() {
+    detailRequest++;
     selectedTask.value = null;
+    detail.value = null;
+    discussion.value = [];
+    detailError.value = null;
+    detailLoading.value = false;
     showWorklog.value = false;
     showAddToPlan.value = false;
 }
@@ -529,6 +610,171 @@ function handleKeydown(event: KeyboardEvent) {
                         </dd>
                     </div>
                 </dl>
+
+                <!-- Full detail from TaskMgr -->
+                <div class="mt-4 space-y-4 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
+                    <div v-if="detailLoading" class="flex items-center gap-2 text-zinc-500">
+                        <svg class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                            <path
+                                class="opacity-75"
+                                fill="currentColor"
+                                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                            />
+                        </svg>
+                        <span>Memuat detail dari TaskManager…</span>
+                    </div>
+                    <div
+                        v-else-if="detailError"
+                        class="rounded-md bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                    >
+                        {{ detailError }}
+                    </div>
+
+                    <template v-if="detail">
+                        <div v-if="detail.description" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Deskripsi</h5>
+                            <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">{{ detail.description }}</p>
+                        </div>
+
+                        <div v-if="detail.notes" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Catatan</h5>
+                            <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">{{ detail.notes }}</p>
+                        </div>
+
+                        <dl class="grid grid-cols-2 gap-3">
+                            <div>
+                                <dt class="text-xs text-zinc-500">Prioritas</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                    {{ detail.priority_code || '-' }}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt class="text-xs text-zinc-500">Kompleksitas</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                    {{ detail.complexity_code || '-' }}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt class="text-xs text-zinc-500">Iterasi</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ detail.iteration_count }}</dd>
+                            </div>
+                            <div>
+                                <dt class="text-xs text-zinc-500">Diskusi</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ detail.discussion_count }}</dd>
+                            </div>
+                            <div v-if="detail.release_status">
+                                <dt class="text-xs text-zinc-500">Status Rilis</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ detail.release_status }}</dd>
+                            </div>
+                            <div v-if="detail.on_hold_reason">
+                                <dt class="text-xs text-zinc-500">Alasan Hold</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ detail.on_hold_reason }}</dd>
+                            </div>
+                        </dl>
+
+                        <div v-if="detail.tags?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Tags</h5>
+                            <div class="flex flex-wrap gap-1">
+                                <span
+                                    v-for="tag in detail.tags"
+                                    :key="tag"
+                                    class="inline-flex items-center rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                                >
+                                    {{ tag }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div v-if="detail.links?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Tautan</h5>
+                            <ul class="space-y-1">
+                                <li v-for="link in detail.links" :key="link.url">
+                                    <a
+                                        :href="link.url"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        class="text-sm text-indigo-600 underline hover:text-indigo-900 dark:text-indigo-400"
+                                        >{{ link.label }}</a
+                                    >
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div v-if="detail.jam_links?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Jam.dev</h5>
+                            <ul class="space-y-1">
+                                <li v-for="link in detail.jam_links" :key="link.url">
+                                    <a
+                                        :href="link.url"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        class="text-sm text-indigo-600 underline hover:text-indigo-900 dark:text-indigo-400"
+                                        >🎥 {{ link.label }}</a
+                                    >
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div v-if="detail.attachments?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Lampiran</h5>
+                            <ul class="space-y-1">
+                                <li v-for="att in detail.attachments" :key="att.name">
+                                    <span class="text-zinc-700 dark:text-zinc-300">{{ att.name }}</span>
+                                    <span v-if="att.meta" class="ml-2 text-xs text-zinc-500">{{ att.meta }}</span>
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div v-if="detail.timeline?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Timeline</h5>
+                            <ol class="space-y-2 border-l border-zinc-200 pl-3 dark:border-zinc-700">
+                                <li
+                                    v-for="(entry, index) in detail.timeline"
+                                    :key="`${entry.kind}-${entry.iteration}-${index}`"
+                                >
+                                    <p class="text-zinc-900 dark:text-zinc-100">
+                                        {{ entry.kind }}
+                                        <span v-if="entry.iteration > 0" class="text-xs text-zinc-500"
+                                            >(iterasi {{ entry.iteration }})</span
+                                        >
+                                    </p>
+                                    <p class="text-xs text-zinc-500">
+                                        {{ formatDateTime(entry.at)
+                                        }}<template v-if="entry.by_name"> · {{ entry.by_name }}</template>
+                                    </p>
+                                </li>
+                            </ol>
+                        </div>
+
+                        <div class="space-y-2">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Diskusi</h5>
+                            <p v-if="discussion.length === 0" class="text-zinc-500">
+                                <template v-if="detail.discussion_count > 0">
+                                    {{ detail.discussion_count }} pesan diskusi tidak dapat dimuat dari TaskManager.
+                                </template>
+                                <template v-else>Belum ada diskusi.</template>
+                            </p>
+                            <ul v-else class="space-y-3">
+                                <li
+                                    v-for="msg in discussion"
+                                    :key="msg.id"
+                                    class="border-b border-zinc-200 pb-3 dark:border-zinc-800"
+                                >
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-medium text-zinc-900 dark:text-zinc-100">{{
+                                            msg.author
+                                        }}</span>
+                                        <span class="text-xs text-zinc-500">{{ formatDateTime(msg.created_at) }}</span>
+                                    </div>
+                                    <p class="mt-1 whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
+                                        {{ msg.text }}
+                                    </p>
+                                </li>
+                            </ul>
+                        </div>
+                    </template>
+                </div>
 
                 <!-- TaskMgr Web Link & Actions -->
                 <div class="mt-4 pt-4 border-t border-zinc-200 dark:border-zinc-800">
