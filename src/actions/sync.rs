@@ -20,7 +20,7 @@ impl SyncProductJob {
 
         // Perform sync
         match sync_product_tasks(&taskmgr, &self.product_code).await {
-            Ok((fetched, upserted)) => {
+            Ok((fetched, upserted, reconciled)) => {
                 // Update product is_synced = true
                 let now = laravel::now();
                 let product_code = self.product_code.clone();
@@ -31,7 +31,7 @@ impl SyncProductJob {
                 .await?;
 
                 finish_sync_run(sync_run.id, "success", None).await?;
-                info!(product_code = %self.product_code, fetched, upserted, "Sync completed");
+                info!(product_code = %self.product_code, fetched, upserted, reconciled, "Sync completed");
             }
             Err(e) => {
                 finish_sync_run(sync_run.id, "failed", Some(e.to_string())).await?;

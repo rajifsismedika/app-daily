@@ -250,13 +250,18 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
     Ok(upserted)
 }
 
-pub async fn sync_product_tasks(taskmgr: &TaskMgr, product_code: &str) -> Result<(i64, i64)> {
+pub async fn sync_product_tasks(taskmgr: &TaskMgr, product_code: &str) -> Result<(i64, i64, i64)> {
     let mut total_fetched = 0i64;
     let mut total_upserted = 0i64;
+    let mut total_reconciled = 0i64;
     let mut page = 1;
+    let mut seen_external_ids: Vec<String> = Vec::new();
 
     loop {
         let tasks = fetch_tasks(taskmgr, product_code, page, TASKS_PAGE_SIZE).await?;
+        for task in &tasks.items {
+            seen_external_ids.push(task.task_id.clone());
+        }
         total_fetched += tasks.items.len() as i64;
         total_upserted += upsert_tasks(tasks.items).await?;
 
@@ -266,7 +271,51 @@ pub async fn sync_product_tasks(taskmgr: &TaskMgr, product_code: &str) -> Result
         page += 1;
     }
 
-    Ok((total_fetched, total_upserted))
+    // Reconcile: find local tasks for this product that TaskMgr no longer returns in the list.
+    let local_tasks = TaskCache::query()
+        .filter(TaskCache::system.eq(SYSTEM))
+        .filter(TaskCache::product_code.eq(product_code))
+        .get()
+        .await?;
+
+    for local in local_tasks {
+        if local.status == "DELETED" {
+            continue;
+        }
+        if seen_external_ids.contains(&local.external_id) {
+            continue;
+        }
+
+        // Task no longer in list; fetch detail to confirm deletion.
+        match fetch_task_detail(taskmgr, &local.external_id).await {
+            Ok(Some(detail)) => {
+                // Upsert will set status to DELETED if is_deleted is true.
+                if let Err(e) = upsert_tasks(vec![detail]).await {
+                    tracing::warn!(
+                        product_code = %product_code,
+                        external_id = %local.external_id,
+                        error = %e,
+                        "Failed to reconcile deleted task"
+                    );
+                } else {
+                    total_reconciled += 1;
+                }
+            }
+            Ok(None) => {
+                // 404: TaskMgr doesn't know this task; leave local row unchanged.
+            }
+            Err(e) => {
+                tracing::warn!(
+                    product_code = %product_code,
+                    external_id = %local.external_id,
+                    error = %e,
+                    "Failed to fetch task detail for reconciliation"
+                );
+            }
+        }
+    }
+
+    Ok((total_fetched, total_upserted, total_reconciled))
 }
 
 /// A migrated task answers `301` with the new location; follow it once. `None` means TaskMgr does

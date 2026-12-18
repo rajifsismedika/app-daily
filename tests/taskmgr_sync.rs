@@ -1,10 +1,12 @@
 use laravel::http::client;
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
 use app::config::services::TaskMgr;
 use app::integration::taskmgr::{
-    TaskMgrModule, TaskMgrProduct, TasksPage, fetch_modules, fetch_products, fetch_tasks, upsert_modules, upsert_tasks,
+    TaskMgrModule, TaskMgrProduct, TasksPage, fetch_modules, fetch_products, fetch_tasks, sync_product_tasks,
+    upsert_modules, upsert_tasks,
 };
 use app::models::TaskCache;
 
@@ -341,6 +343,211 @@ async fn upserting_modules_inserts_new_rows_and_updates_changed_fields(_app: App
     assert_eq!(all[2].name, "Reporting"); // retained
     assert!(all[2].is_active); // retained
     assert_eq!(all[3].code, "MOD-004"); // retained
+
+    Ok(())
+}
+
+fn tasks_list_payload_with(items: Vec<serde_json::Value>) -> serde_json::Value {
+    json!({
+        "items": items,
+        "total": items.len(),
+        "page": 1,
+        "pageSize": 100
+    })
+}
+
+fn task_detail_payload_deleted(task_id: &str) -> serde_json::Value {
+    json!({
+        "taskID": task_id,
+        "title": "Deleted Task",
+        "status": "open",
+        "productCode": "PRD-1",
+        "isDeleted": true,
+        "deletedAt": "2026-12-15T10:00:00Z"
+    })
+}
+
+async fn cached_task(external_id: &str, title: &str, status: &str) {
+    let mut task = TaskCache::factory().create().await.expect("task created");
+    update!(task {
+        product_code: "PRD-1".to_string(),
+        external_id: external_id.to_string(),
+        title: title.to_string(),
+        status: status.to_string(),
+    })
+    .await
+    .expect("task updated");
+}
+
+#[laravel::test]
+async fn sync_product_tasks_reconciles_deleted_task_from_detail(_app: Application) -> laravel::Result<()> {
+    // Initial sync: task TSK-DEL is in the list with status REPORTED
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with(
+            "*/api/v1/tasks?*",
+            tasks_list_payload_with(vec![json!({
+                "taskID": "TSK-DEL",
+                "title": "Will be deleted",
+                "status": "REPORTED",
+                "productCode": "PRD-1",
+                "isDeleted": false
+            })]),
+        );
+
+    let (fetched, upserted, reconciled) = sync_product_tasks(&taskmgr_config(), "PRD-1").await?;
+    assert_eq!(fetched, 1);
+    assert_eq!(upserted, 1);
+    assert_eq!(reconciled, 0);
+
+    // Verify initial state
+    let cached = TaskCache::first_where(TaskCache::external_id.eq("TSK-DEL"))
+        .await?
+        .expect("task cached");
+    assert_eq!(cached.status, "REPORTED");
+
+    // Second sync: task TSK-DEL is omitted from list, but detail returns isDeleted=true
+    let http2 = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks?*", tasks_list_payload_with(vec![]))
+        .with("*/api/v1/tasks/TSK-DEL", task_detail_payload_deleted("TSK-DEL"));
+
+    let (fetched2, upserted2, reconciled2) = sync_product_tasks(&taskmgr_config(), "PRD-1").await?;
+    assert_eq!(fetched2, 0);
+    assert_eq!(upserted2, 0);
+    assert_eq!(reconciled2, 1);
+
+    // Verify status changed to DELETED
+    let cached = TaskCache::first_where(TaskCache::external_id.eq("TSK-DEL"))
+        .await?
+        .expect("task still cached");
+    assert_eq!(cached.status, "DELETED");
+
+    // Verify detail was fetched
+    http2.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-DEL"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sync_product_tasks_does_not_fetch_detail_for_task_still_in_list(_app: Application) -> laravel::Result<()> {
+    // Task TSK-ACTIVE is in the list; should not trigger detail fetch
+    let http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with(
+            "*/api/v1/tasks?*",
+            tasks_list_payload_with(vec![json!({
+                "taskID": "TSK-ACTIVE",
+                "title": "Active Task",
+                "status": "IN_DEV",
+                "productCode": "PRD-1",
+                "isDeleted": false
+            })]),
+        );
+
+    let (fetched, upserted, reconciled) = sync_product_tasks(&taskmgr_config(), "PRD-1").await?;
+    assert_eq!(fetched, 1);
+    assert_eq!(upserted, 1);
+    assert_eq!(reconciled, 0);
+
+    // No detail fetch should have happened
+    http.assert_not_sent(|request| request.url().contains("/api/v1/tasks/TSK-ACTIVE"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sync_product_tasks_detail_404_leaves_row_unchanged(_app: Application) -> laravel::Result<()> {
+    // Initial sync: task TSK-404 exists
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with(
+            "*/api/v1/tasks?*",
+            tasks_list_payload_with(vec![json!({
+                "taskID": "TSK-404",
+                "title": "Task to vanish",
+                "status": "REPORTED",
+                "productCode": "PRD-1",
+                "isDeleted": false
+            })]),
+        );
+
+    sync_product_tasks(&taskmgr_config(), "PRD-1").await?;
+
+    // Second sync: task omitted from list, detail returns 404
+    let http2 = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks?*", tasks_list_payload_with(vec![]))
+        .with("*/api/v1/tasks/TSK-404", 404u16);
+
+    let (fetched, upserted, reconciled) = sync_product_tasks(&taskmgr_config(), "PRD-1").await?;
+    assert_eq!(fetched, 0);
+    assert_eq!(upserted, 0);
+    assert_eq!(reconciled, 0);
+
+    // Row should remain unchanged (still REPORTED)
+    let cached = TaskCache::first_where(TaskCache::external_id.eq("TSK-404"))
+        .await?
+        .expect("task still cached");
+    assert_eq!(cached.status, "REPORTED");
+
+    // Detail was still consulted, it just answered 404.
+    http2.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-404"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sync_product_tasks_skips_already_deleted_row(_app: Application) -> laravel::Result<()> {
+    // Pre-create a DELETED task
+    cached_task("TSK-ALREADY-DEL", "Already deleted", "DELETED").await;
+
+    // Sync: task omitted from list, but already DELETED locally
+    let http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks?*", tasks_list_payload_with(vec![]));
+
+    let (fetched, upserted, reconciled) = sync_product_tasks(&taskmgr_config(), "PRD-1").await?;
+    assert_eq!(fetched, 0);
+    assert_eq!(upserted, 0);
+    assert_eq!(reconciled, 0);
+
+    // No detail fetch for already-deleted task
+    http.assert_not_sent(|request| request.url().contains("/api/v1/tasks/TSK-ALREADY-DEL"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sync_product_tasks_detail_error_on_one_task_continues_others(_app: Application) -> laravel::Result<()> {
+    // Pre-create two tasks that will be omitted from list
+    cached_task("TSK-ERR-1", "Error task 1", "REPORTED").await;
+    cached_task("TSK-ERR-2", "Error task 2", "REPORTED").await;
+
+    // Sync: both omitted from list; TSK-ERR-1 detail fails, TSK-ERR-2 detail returns deleted
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks?*", tasks_list_payload_with(vec![]))
+        .with("*/api/v1/tasks/TSK-ERR-1", 500u16) // server error
+        .with("*/api/v1/tasks/TSK-ERR-2", task_detail_payload_deleted("TSK-ERR-2"));
+
+    let (fetched, upserted, reconciled) = sync_product_tasks(&taskmgr_config(), "PRD-1").await?;
+    assert_eq!(fetched, 0);
+    assert_eq!(upserted, 0);
+    // Only TSK-ERR-2 should be reconciled
+    assert_eq!(reconciled, 1);
+
+    // TSK-ERR-1 unchanged
+    let cached1 = TaskCache::first_where(TaskCache::external_id.eq("TSK-ERR-1"))
+        .await?
+        .expect("task 1 still cached");
+    assert_eq!(cached1.status, "REPORTED");
+
+    // TSK-ERR-2 becomes DELETED
+    let cached2 = TaskCache::first_where(TaskCache::external_id.eq("TSK-ERR-2"))
+        .await?
+        .expect("task 2 still cached");
+    assert_eq!(cached2.status, "DELETED");
 
     Ok(())
 }
