@@ -158,6 +158,27 @@ async fn the_task_page_renders_synced_tasks_for_members(app: Application) {
 }
 
 #[laravel::test]
+async fn parent_included_when_child_matches_status_filter(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    // Parent with QC_DONE (not matching filter)
+    task_row(&alpha.product_code, "TSK-PARENT", "QC_DONE", "Parent Task").await;
+    // Child with HOLD (matching filter)
+    task_row_with_parent(&alpha.product_code, "TSK-CHILD", "TSK-PARENT", "HOLD", "Child Task").await;
+
+    // Filter by HOLD only
+    app.get("/tasks?status=HOLD")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .has_count("tasks", 2)  // Both parent and child should be present
+        .equals("tasks.0.parent_external_id", "TSK-PARENT")  // Child first (newer)
+        .equals("tasks.1.parent_external_id", Option::<String>::None);
+}
+
+
+#[laravel::test]
 async fn the_product_filter_narrows_to_the_selected_products(app: Application) {
     let user = member().await;
     let alpha = synced_product("PRD-ALPHA", "Alpha").await;
