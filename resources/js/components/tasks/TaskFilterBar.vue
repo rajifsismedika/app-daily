@@ -99,17 +99,20 @@ function loadFilterState(): void {
         const stored = localStorage.getItem(STORAGE_KEY);
         if (stored) {
             const parsed = JSON.parse(stored);
-            // Only restore URL-mode state; local mode manages its own state
+            // Restore for both url and local modes
+            selected.product = parsed.product || [];
+            selected.status = parsed.status || [];
+            selected.assignee = parsed.assignee || [];
+            selected.q = parsed.q || '';
+            selected.dates = parsed.dates || {};
+            selected.sort = parsed.sort || 'reported';
+            selected.quickFilter = parsed.quickFilter;
+            // Apply the loaded filter
             if (props.mode === 'url') {
-                selected.product = parsed.product || [];
-                selected.status = parsed.status || [];
-                selected.assignee = parsed.assignee || [];
-                selected.q = parsed.q || '';
-                selected.dates = parsed.dates || {};
-                selected.sort = parsed.sort || 'reported';
-                selected.quickFilter = parsed.quickFilter;
-                // Apply the loaded filter by navigating to the URL with query params
                 apply();
+            } else {
+                // Local mode: emit so parent can sync its refs
+                emit('change', selectedState());
             }
         }
     } catch {
@@ -118,7 +121,6 @@ function loadFilterState(): void {
 }
 
 function saveFilterState(): void {
-    if (props.mode !== 'url') return;
     try {
         const state = {
             product: selected.product,
@@ -344,6 +346,7 @@ function apply(): void {
 
     if (props.mode === 'local') {
         emit('change', state);
+        saveFilterState();
         return;
     }
 
