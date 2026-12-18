@@ -48,6 +48,7 @@ interface TaskCache {
     qc_done_at: string | null;
     synced_at: string | null;
     created_at: string;
+    reported_at: string | null;
     updated_at: string;
     blocked: boolean;
     parent_external_id: string | null;
@@ -224,7 +225,7 @@ const barOptions = computed<TaskFilterOptions>(() => ({
 
 const barFilters = computed<TaskFilterState>(() => {
     const dates: Record<string, DateRange> = {};
-    const reported = filters.dateRanges['created_at'];
+    const reported = filters.dateRanges['reported_at'];
     if (reported && (reported.from || reported.to)) dates.reported = { from: reported.from, to: reported.to };
 
     return {
@@ -245,12 +246,12 @@ function applyBarFilters(state: TaskFilterState): void {
     filters.quickFilter = state.quickFilter;
 
     const range = state.dates.reported;
-    filters.dateRanges = range && (range.from || range.to) ? { created_at: { from: range.from, to: range.to } } : {};
+    filters.dateRanges = range && (range.from || range.to) ? { reported_at: { from: range.from, to: range.to } } : {};
 }
 
 function sortCompare(a: TaskCache, b: TaskCache): number {
-    let aVal = (a as any)[uiState.sortColumn];
-    let bVal = (b as any)[uiState.sortColumn];
+    let aVal = uiState.sortColumn === 'reported_at' ? reportedAt(a) : (a as any)[uiState.sortColumn];
+    let bVal = uiState.sortColumn === 'reported_at' ? reportedAt(b) : (b as any)[uiState.sortColumn];
 
     if (uiState.sortColumn === 'status') {
         const aIdx = STATUS_WORKFLOW_ORDER.indexOf(aVal);
@@ -299,7 +300,7 @@ function matchesFilters(t: TaskCache): boolean {
 
     for (const [field, range] of Object.entries(filters.dateRanges)) {
         if (!range.from && !range.to) continue;
-        const dateStr = (t as any)[field];
+        const dateStr = field === 'reported_at' ? reportedAt(t) : (t as any)[field];
         if (!dateStr) return false;
         const date = new Date(dateStr);
         if (range.from && date < new Date(range.from)) return false;
@@ -367,6 +368,11 @@ function formatDate(value: string | null): string {
 
 function formatDateOnly(value: string | null): string {
     return value ? dateOnlyFormat.format(new Date(value)) : '-';
+}
+
+/** TaskMgr's report date; rows synced before the field existed fall back to the mirror insert time. */
+function reportedAt(task: TaskCache): string {
+    return task.reported_at ?? task.created_at;
 }
 
 function getSeverityBadgeClass(severity: string | null): string {
@@ -561,7 +567,7 @@ function exportTSV() {
         task.type_code || '',
         task.severity_code || '',
         task.taken_by_user_id || task.pre_assigned_user_id || 'Unassigned',
-        formatDateOnly(task.created_at),
+        formatDateOnly(reportedAt(task)),
         task.taken_by_user_id ? formatDateOnly(task.updated_at) : '',
         formatDateOnly(task.dev_done_at),
         '', // QA Done - not in model yet
@@ -662,7 +668,7 @@ function handleKeydown(e: KeyboardEvent) {
                         <th class="px-4 py-3 cursor-pointer" @click="handleSort('title')">Judul</th>
                         <th class="w-24 px-4 py-3 cursor-pointer" @click="handleSort('severity_code')">Severity</th>
                         <th class="w-36 px-4 py-3">Assignee</th>
-                        <th class="w-32 px-4 py-3 cursor-pointer" @click="handleSort('created_at')">Dibuat</th>
+                        <th class="w-32 px-4 py-3 cursor-pointer" @click="handleSort('reported_at')">Dilaporkan</th>
                         <th class="w-32 px-4 py-3">Diambil</th>
                         <th class="w-32 px-4 py-3 cursor-pointer" @click="handleSort('dev_done_at')">Dev Done</th>
                         <th class="w-32 px-4 py-3">QA Done</th>
@@ -763,7 +769,7 @@ function handleKeydown(e: KeyboardEvent) {
                                 </span>
                             </div>
                         </td>
-                        <td class="px-4 py-3 text-zinc-500">{{ formatDateOnly(task.created_at) }}</td>
+                        <td class="px-4 py-3 text-zinc-500">{{ formatDateOnly(reportedAt(task)) }}</td>
                         <td class="px-4 py-3 text-zinc-500">
                             {{ task.taken_by_user_id ? formatDateOnly(task.updated_at) : '-' }}
                         </td>
@@ -1060,8 +1066,8 @@ function handleKeydown(e: KeyboardEvent) {
                                 <dd class="font-medium">{{ uiState.selectedTask!.pre_assigned_user_id || '-' }}</dd>
                             </div>
                             <div>
-                                <dt class="text-zinc-500 dark:text-zinc-400">Dibuat</dt>
-                                <dd class="font-medium">{{ formatDate(uiState.selectedTask!.created_at) }}</dd>
+                                <dt class="text-zinc-500 dark:text-zinc-400">Dilaporkan</dt>
+                                <dd class="font-medium">{{ formatDate(reportedAt(uiState.selectedTask!)) }}</dd>
                             </div>
                             <div>
                                 <dt class="text-zinc-500 dark:text-zinc-400">Diambil</dt>

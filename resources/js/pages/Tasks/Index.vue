@@ -34,6 +34,7 @@ interface TaskRow {
     qc_done_at: string | null;
     synced_at: string | null;
     created_at: string;
+    reported_at: string | null;
     updated_at: string;
     blocked: boolean;
     parent_external_id: string | null;
@@ -173,8 +174,9 @@ function matchesDateRange(task: TaskRow): boolean {
     const from = filterReportedFrom.value;
     const to = filterReportedTo.value;
     if (!from && !to) return true;
-    if (!task.created_at) return false;
-    const day = task.created_at.slice(0, 10);
+    const reportedAt = task.reported_at ?? task.created_at;
+    if (!reportedAt) return false;
+    const day = reportedAt.slice(0, 10);
     return (!from || day >= from) && (!to || day <= to);
 }
 
@@ -219,8 +221,10 @@ const taskTree = computed(() => {
     };
 
     const visibleRoots = roots.filter(collectVisible);
-    // Sort roots by created_at descending (newest first)
-    visibleRoots.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    // Sort roots by reported date descending (newest first)
+    visibleRoots.sort(
+        (a, b) => new Date(b.reported_at ?? b.created_at).getTime() - new Date(a.reported_at ?? a.created_at).getTime(),
+    );
     return visibleRoots;
 });
 
@@ -487,7 +491,9 @@ function handleKeydown(event: KeyboardEvent) {
                                     <span class="text-zinc-700 dark:text-zinc-300">{{ assigneeOf(task) }}</span>
                                 </div>
                             </td>
-                            <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.created_at) }}</td>
+                            <td class="px-2 py-1.5 text-zinc-500">
+                                {{ formatDate(task.reported_at ?? task.created_at) }}
+                            </td>
                             <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.dev_done_at) }}</td>
                             <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.qc_done_at) }}</td>
                         </tr>
@@ -582,7 +588,7 @@ function handleKeydown(event: KeyboardEvent) {
                     <div>
                         <dt class="text-xs text-zinc-500">Dilaporkan</dt>
                         <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            {{ formatDateTime(selectedTask.created_at) }}
+                            {{ formatDateTime(selectedTask.reported_at ?? selectedTask.created_at) }}
                         </dd>
                     </div>
                     <div>

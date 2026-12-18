@@ -227,8 +227,11 @@ const summary = computed(() => {
     }
     if (statusIsFiltered.value) parts.push(`Status: ${selected.status.join(', ')}`);
     if (selected.assignee.length > 0) {
+        const map = employeeMap.value;
         parts.push(
-            `Assignee: ${selected.assignee.map((id) => (id === UNASSIGNED ? 'Belum ditugaskan' : id)).join(', ')}`,
+            `Assignee: ${selected.assignee
+                .map((id) => (id === UNASSIGNED ? 'Belum ditugaskan' : (map.get(id)?.name ?? id)))
+                .join(', ')}`,
         );
     }
     for (const field of DATE_FIELDS) {
@@ -746,9 +749,6 @@ onMounted(() => {
                                     @update:model-value="toggleAssignee(item.emp.taskmgr_user_id)"
                                 >
                                     <span class="min-w-0 flex-1 truncate">{{ item.emp.name }}</span>
-                                    <span class="shrink-0 font-mono text-[11px] text-zinc-400">{{
-                                        item.emp.taskmgr_user_id
-                                    }}</span>
                                 </BaseCheckbox>
                             </div>
                             <div v-else :class="ROW">

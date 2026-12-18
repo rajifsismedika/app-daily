@@ -78,6 +78,7 @@ fn tasks_payload() -> serde_json::Value {
             "typeCode": "BUG",
             "severityCode": "HIGH",
             "devDoneAt": "2026-05-29T22:52:03Z",
+            "reportedAt": "2026-05-20T08:15:00Z",
             "preAssignedUserID": "u-1",
             "isOnHold": false,
             "isDeleted": false,
@@ -159,6 +160,7 @@ fn the_tasks_payload_parses_into_a_page_with_absent_optional_fields() {
     assert!(task.pre_assigned_user_id.is_some());
     assert!(task.taken_by_user_id.is_none());
     assert!(task.qc_done_at.is_none());
+    assert_eq!(task.reported_at.as_deref(), Some("2026-05-20T08:15:00Z"));
 }
 
 #[laravel::test]
@@ -166,9 +168,14 @@ async fn upserting_the_same_task_twice_updates_one_row(_app: Application) -> lar
     let page: TasksPage = serde_json::from_value(tasks_payload())?;
     upsert_tasks(page.items).await?;
 
+    let reported: laravel::time::Timestamp = "2026-05-20T08:15:00Z".parse()?;
+    let tasks = TaskCache::query().filter(TaskCache::system.eq("taskmgr")).get().await?;
+    assert_eq!(tasks[0].reported_at, Some(reported), "reportedAt is mirrored on create");
+
     let mut revised: TasksPage = serde_json::from_value(tasks_payload())?;
     revised.items[0].title = Some("Fix login (revised)".to_string());
     revised.items[0].status = Some("done".to_string());
+    revised.items[0].reported_at = Some("2026-06-01T11:30:00Z".to_string());
     upsert_tasks(revised.items).await?;
 
     let tasks = TaskCache::query().filter(TaskCache::system.eq("taskmgr")).get().await?;
@@ -179,6 +186,12 @@ async fn upserting_the_same_task_twice_updates_one_row(_app: Application) -> lar
     assert_eq!(tasks[0].title, "Fix login (revised)");
     assert_eq!(tasks[0].status, "done");
     assert!(tasks[0].dev_done_at.is_some());
+    let revised_reported: laravel::time::Timestamp = "2026-06-01T11:30:00Z".parse()?;
+    assert_eq!(
+        tasks[0].reported_at,
+        Some(revised_reported),
+        "reportedAt is refreshed on re-sync"
+    );
 
     Ok(())
 }

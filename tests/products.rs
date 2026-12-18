@@ -416,6 +416,7 @@ async fn products_tasks_page_accessible_by_member(app: Application) {
         .await
         .expect("product created");
 
+    let reported_at: laravel::time::Timestamp = "2026-12-05T10:00:00Z".parse().expect("timestamp");
     let _task = TaskCache::create()
         .system("taskmgr".to_string())
         .external_id("TSK-001".to_string())
@@ -425,6 +426,7 @@ async fn products_tasks_page_accessible_by_member(app: Application) {
         .synced_at(laravel::now())
         .created_at(laravel::now())
         .updated_at(laravel::now())
+        .reported_at(reported_at)
         .blocked(false)
         .is_subtask(false)
         .await
@@ -452,6 +454,15 @@ async fn products_tasks_page_accessible_by_member(app: Application) {
     response.component("Products/Tasks").has_count("tasks", 1);
     response.has("product");
     response.has("sync_runs");
+
+    let page = response.page();
+    let tasks = page.props.get("tasks").expect("tasks prop");
+    let tasks: Vec<serde_json::Value> = serde_json::from_value(tasks.clone()).expect("tasks array");
+    let reported_at = tasks[0]["reported_at"].as_str().expect("reported_at in task JSON");
+    assert!(
+        reported_at.starts_with("2026-12-05T10:00:00"),
+        "product page exposes TaskMgr's reported date: {reported_at}"
+    );
 }
 
 #[laravel::test]

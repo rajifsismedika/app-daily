@@ -189,6 +189,7 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
         let status = task.cached_status();
         let dev_done_at = parse_timestamp(task.dev_done_at.as_deref());
         let qc_done_at = parse_timestamp(task.qc_done_at.as_deref());
+        let reported_at = parse_timestamp(task.reported_at.as_deref());
         // TaskMgr sends an empty string for root tasks; keep only real parent references.
         let parent_external_id = task.parent_task_id.clone().filter(|value| !value.trim().is_empty());
         let is_subtask = task.is_subtask || parent_external_id.is_some();
@@ -212,6 +213,7 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
                     taken_by_user_id: task.taken_by_user_id,
                     dev_done_at: dev_done_at,
                     qc_done_at: qc_done_at,
+                    reported_at: reported_at,
                     parent_external_id: parent_external_id.clone(),
                     is_subtask: is_subtask,
                     synced_at: Some(laravel::now()),
@@ -233,6 +235,7 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
                     taken_by_user_id: task.taken_by_user_id,
                     dev_done_at,
                     qc_done_at,
+                    reported_at,
                     parent_external_id,
                     is_subtask,
                     synced_at: Some(laravel::now()),

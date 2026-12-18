@@ -44,6 +44,30 @@ async fn task_row_at(
         .synced_at(reported_at)
         .created_at(reported_at)
         .updated_at(reported_at)
+        .reported_at(reported_at)
+        .blocked(false)
+        .is_subtask(false)
+        .await
+        .expect("task created")
+}
+
+async fn task_row_with_dates(
+    product_code: &str,
+    external_id: &str,
+    title: &str,
+    created_at: Timestamp,
+    reported_at: Timestamp,
+) -> TaskCache {
+    TaskCache::create()
+        .system("taskmgr".to_string())
+        .external_id(external_id.to_string())
+        .product_code(product_code.to_string())
+        .title(title.to_string())
+        .status("OPEN".to_string())
+        .synced_at(reported_at)
+        .created_at(created_at)
+        .updated_at(created_at)
+        .reported_at(reported_at)
         .blocked(false)
         .is_subtask(false)
         .await
@@ -244,6 +268,111 @@ async fn the_reported_date_range_is_inclusive(app: Application) {
         .assert_inertia()
         .has_count("tasks", 1)
         .equals("tasks.0.external_id", "TSK-IN");
+}
+
+#[laravel::test]
+async fn the_reported_date_range_uses_reported_at_not_created_at(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let created_outside: Timestamp = "2026-11-01T10:00:00Z".parse().expect("timestamp");
+    let reported_inside: Timestamp = "2026-12-04T10:00:00Z".parse().expect("timestamp");
+    task_row_with_dates(
+        &alpha.product_code,
+        "TSK-REPORTED",
+        "Dilaporkan Desember",
+        created_outside,
+        reported_inside,
+    )
+    .await;
+    let created_inside: Timestamp = "2026-12-02T10:00:00Z".parse().expect("timestamp");
+    let reported_outside: Timestamp = "2026-10-15T10:00:00Z".parse().expect("timestamp");
+    task_row_with_dates(
+        &alpha.product_code,
+        "TSK-CREATED",
+        "Dibuat Desember",
+        created_inside,
+        reported_outside,
+    )
+    .await;
+
+    app.get("/tasks?reported_from=2026-12-01&reported_to=2026-12-05")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-REPORTED");
+}
+
+#[laravel::test]
+async fn the_default_sort_orders_by_reported_at_newest_first(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let old_created: Timestamp = "2026-01-01T10:00:00Z".parse().expect("timestamp");
+    let recent_reported: Timestamp = "2026-12-20T10:00:00Z".parse().expect("timestamp");
+    task_row_with_dates(
+        &alpha.product_code,
+        "TSK-OLD-CREATED",
+        "Lama dibuat",
+        old_created,
+        recent_reported,
+    )
+    .await;
+    let recent_created: Timestamp = "2026-12-31T10:00:00Z".parse().expect("timestamp");
+    let older_reported: Timestamp = "2026-12-01T10:00:00Z".parse().expect("timestamp");
+    task_row_with_dates(
+        &alpha.product_code,
+        "TSK-RECENT-CREATED",
+        "Baru dibuat",
+        recent_created,
+        older_reported,
+    )
+    .await;
+
+    app.get("/tasks")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("tasks", 2)
+        .equals("tasks.0.external_id", "TSK-OLD-CREATED")
+        .equals("tasks.1.external_id", "TSK-RECENT-CREATED");
+}
+
+#[laravel::test]
+async fn the_export_reports_the_taskmgr_reported_date(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let created: Timestamp = "2026-01-15T10:00:00Z".parse().expect("timestamp");
+    let reported: Timestamp = "2026-12-05T10:00:00Z".parse().expect("timestamp");
+    task_row_with_dates(&alpha.product_code, "TSK-EXP", "Ekspor tanggal", created, reported).await;
+    let created_in_range: Timestamp = "2026-12-02T10:00:00Z".parse().expect("timestamp");
+    let reported_outside: Timestamp = "2026-10-15T10:00:00Z".parse().expect("timestamp");
+    task_row_with_dates(
+        &alpha.product_code,
+        "TSK-EXP-OUT",
+        "Dibuat dalam rentang",
+        created_in_range,
+        reported_outside,
+    )
+    .await;
+
+    let body = app
+        .get(format!(
+            "/tasks/export?product={}&reported_from=2026-12-01&reported_to=2026-12-05",
+            alpha.product_code
+        ))
+        .acting_as(&user)
+        .await
+        .text();
+
+    assert!(body.contains("2026-12-05"), "export uses reported_at: {body}");
+    assert!(
+        !body.contains("2026-01-15"),
+        "export ignores created_at when reported_at is set: {body}"
+    );
+    assert!(
+        !body.contains("TSK-EXP-OUT"),
+        "export date filter uses reported_at: {body}"
+    );
 }
 
 #[laravel::test]

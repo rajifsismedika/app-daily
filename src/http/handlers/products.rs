@@ -251,6 +251,7 @@ async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serd
             "dev_done_at": task.dev_done_at,
             "qc_done_at": task.qc_done_at,
             "created_at": task.created_at,
+            "reported_at": task.reported_at,
             "updated_at": task.updated_at,
             "synced_at": task.synced_at,
             "parent_external_id": task.parent_external_id,

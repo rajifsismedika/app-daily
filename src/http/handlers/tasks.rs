@@ -92,7 +92,7 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
     // Get all tasks for the selected products first
     let all_tasks = TaskCache::query()
         .filter(TaskCache::product_code.is_in(product_codes.clone()))
-        .order_by(TaskCache::created_at.desc())
+        .order_by(db::raw!("coalesce(reported_at, created_at)").desc())
         .order_by(TaskCache::id.desc())
         .get()
         .await?;
@@ -147,7 +147,7 @@ fn filtered_tasks(filters: &TaskFilters, codes: &[String]) -> laravel::Result<Bu
     Ok(match filters.sort.as_str() {
         "status" => query.order_by(TaskCache::status).order_by(TaskCache::id.desc()),
         _ => query
-            .order_by(TaskCache::created_at.desc())
+            .order_by(db::raw!("coalesce(reported_at, created_at)").desc())
             .order_by(TaskCache::id.desc()),
     })
 }
@@ -219,13 +219,14 @@ fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<
             }
 
             // Date range filter (inclusive of the whole `reported_to` day)
+            let reported_at = task.reported_at.unwrap_or(task.created_at);
             if let Some(from) = reported_from {
-                if task.created_at < from {
+                if reported_at < from {
                     return false;
                 }
             }
             if let Some(exclusive) = reported_to_exclusive {
-                if task.created_at >= exclusive {
+                if reported_at >= exclusive {
                     return false;
                 }
             }
@@ -238,7 +239,12 @@ fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<
     // Sort
     match filters.sort.as_str() {
         "status" => result.sort_by(|a, b| a.status.cmp(&b.status).then_with(|| b.id.cmp(&a.id))),
-        _ => result.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id))),
+        _ => result.sort_by(|a, b| {
+            b.reported_at
+                .unwrap_or(b.created_at)
+                .cmp(&a.reported_at.unwrap_or(a.created_at))
+                .then_with(|| b.id.cmp(&a.id))
+        }),
     }
 
     Ok(result)
@@ -323,10 +329,12 @@ fn task_conditions(filters: &TaskFilters, codes: &[String]) -> laravel::Result<V
         );
     }
     if let Some(from) = filters.reported_from {
-        conditions.push(col("created_at").ge(day_start(from)?));
+        let from = day_start(from)?;
+        conditions.push(col("reported_at").ge(from) | (col("reported_at").is_null() & col("created_at").ge(from)));
     }
     if let Some(to) = filters.reported_to {
-        conditions.push(col("created_at").lt(day_start(to.tomorrow()?)?));
+        let before = day_start(to.tomorrow()?)?;
+        conditions.push(col("reported_at").lt(before) | (col("reported_at").is_null() & col("created_at").lt(before)));
     }
 
     Ok(conditions)
@@ -426,7 +434,7 @@ fn tab_separated(tasks: &[TaskCache], products: &[Product]) -> String {
                     .clone()
                     .or_else(|| task.pre_assigned_user_id.clone())
                     .unwrap_or_else(|| "Unassigned".to_string()),
-                date_cell(task.created_at),
+                date_cell(task.reported_at.unwrap_or(task.created_at)),
                 date_cell_opt(task.dev_done_at),
                 date_cell_opt(task.qc_done_at),
                 date_cell_opt(task.synced_at),
@@ -506,6 +514,7 @@ async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serd
             "dev_done_at": task.dev_done_at,
             "qc_done_at": task.qc_done_at,
             "created_at": task.created_at,
+            "reported_at": task.reported_at,
             "updated_at": task.updated_at,
             "synced_at": task.synced_at,
             "parent_external_id": task.parent_external_id,
