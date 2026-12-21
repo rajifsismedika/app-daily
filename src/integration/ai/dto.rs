@@ -22,29 +22,35 @@ impl From<&AiConfig> for AiConfigDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: String,
-    pub content: String,
+    #[serde(default)]
+    pub content: Option<String>,
 }
 
 impl ChatMessage {
     pub fn system(content: impl Into<String>) -> Self {
         Self {
             role: "system".to_string(),
-            content: content.into(),
+            content: Some(content.into()),
         }
     }
 
     pub fn user(content: impl Into<String>) -> Self {
         Self {
             role: "user".to_string(),
-            content: content.into(),
+            content: Some(content.into()),
         }
     }
 
     pub fn assistant(content: impl Into<String>) -> Self {
         Self {
             role: "assistant".to_string(),
-            content: content.into(),
+            content: Some(content.into()),
         }
+    }
+
+    /// Get content as string, empty if null/missing.
+    pub fn content_text(&self) -> &str {
+        self.content.as_deref().unwrap_or("")
     }
 }
 
@@ -58,9 +64,27 @@ pub struct ChatOpts {
 
 /// Response format for structured output.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ResponseFormat {
-    #[serde(rename = "type")]
-    pub format_type: String,
+#[serde(untagged)]
+pub enum ResponseFormat {
+    /// Simple format type (json_object, text)
+    Simple {
+        #[serde(rename = "type")]
+        format_type: String,
+    },
+    /// JSON Schema format for structured output
+    JsonSchema {
+        #[serde(rename = "type")]
+        format_type: String,
+        json_schema: JsonSchemaDef,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsonSchemaDef {
+    pub name: String,
+    pub schema: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strict: Option<bool>,
 }
 
 /// Request body for chat completions.

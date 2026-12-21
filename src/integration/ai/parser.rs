@@ -94,7 +94,61 @@ fn extract_json_array(response: &str) -> Result<String> {
         }
     }
 
-    Err(Error::msg("No valid JSON array found in AI response"))
+    // Fallback: some providers wrap the array in an object (e.g. {"tasks": [...]})
+    // even when the prompt asks for a bare array. Pull the first array out of it.
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(arr) = value.as_array() {
+            return Ok(serde_json::Value::Array(arr.clone()).to_string());
+        }
+        if let Some(obj) = value.as_object() {
+            if let Some(arr) = obj.values().find(|v| v.is_array()) {
+                return Ok(arr.to_string());
+            }
+        }
+    }
+
+    // Fallback: response might be truncated (no closing ]). Try to parse as many
+    // complete objects as we can from the partial array.
+    if trimmed.starts_with('[') {
+        // Find complete objects by counting braces
+        let mut depth = 0;
+        let mut in_string = false;
+        let mut escape_next = false;
+        let mut last_valid_end = 0;
+
+        for (i, ch) in trimmed.char_indices() {
+            if escape_next {
+                escape_next = false;
+                continue;
+            }
+            match ch {
+                '\\' if in_string => escape_next = true,
+                '"' => in_string = !in_string,
+                '{' if !in_string => depth += 1,
+                '}' if !in_string => {
+                    depth -= 1;
+                    if depth == 0 {
+                        last_valid_end = i + 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if last_valid_end > 1 {
+            // Reconstruct a valid array with the complete objects we found
+            let partial = &trimmed[..last_valid_end];
+            let candidate = format!("{partial}]");
+            if serde_json::from_str::<Vec<serde_json::Value>>(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    let preview: String = trimmed.chars().take(280).collect();
+    Err(Error::msg(format!(
+        "No valid JSON array found in AI response. Response started with: {preview}"
+    )))
 }
 
 /// Validate a single task object and convert to ProposedTask.

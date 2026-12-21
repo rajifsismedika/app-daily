@@ -188,7 +188,7 @@ async fn ai_http_client_chat_returns_completion(_app: Application) -> laravel::R
 
     assert_eq!(response.model, "gpt-4o");
     assert_eq!(response.choices.len(), 1);
-    assert_eq!(response.choices[0].message.content, "Hello!");
+    assert_eq!(response.choices[0].message.content_text(), "Hello!");
     assert_eq!(response.usage.total_tokens, 15);
 
     http.assert_sent(|request| {
@@ -365,6 +365,73 @@ fn parser_tolerates_fenced_without_language() {
 
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].title, "No lang fence");
+}
+
+#[laravel::test]
+fn parser_extracts_array_wrapped_in_object() {
+    let allowed_products = vec!["PRD-AUTH".to_string()];
+    let allowed_modules = vec![ProductModuleRef {
+        product_code: "PRD-AUTH".to_string(),
+        module_code: "MOD-LOGIN".to_string(),
+    }];
+
+    // Some providers with response_format=json_object wrap the array in an object
+    let response = r#"{
+        "tasks": [
+            {
+                "title": "Wrapped task",
+                "description": "desc",
+                "product_code": "PRD-AUTH",
+                "module_code": "MOD-LOGIN",
+                "type_code": "FEATURE",
+                "severity_code": "MEDIUM",
+                "priority_code": "NORMAL"
+            }
+        ]
+    }"#;
+
+    let tasks = parse_ai_tasks(response, &allowed_products, &allowed_modules, &[]).expect("parse ok");
+
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "Wrapped task");
+}
+
+#[laravel::test]
+fn parser_recovers_truncated_array() {
+    let allowed_products = vec!["PRD-AUTH".to_string()];
+    let allowed_modules = vec![ProductModuleRef {
+        product_code: "PRD-AUTH".to_string(),
+        module_code: "MOD-LOGIN".to_string(),
+    }];
+
+    // Truncated response - missing closing ]
+    let response = r#"[
+        {
+            "title": "Complete task one",
+            "description": "desc",
+            "product_code": "PRD-AUTH",
+            "module_code": "MOD-LOGIN",
+            "type_code": "FEATURE",
+            "severity_code": "MEDIUM",
+            "priority_code": "NORMAL"
+        },
+        {
+            "title": "Complete task two",
+            "description": "desc",
+            "product_code": "PRD-AUTH",
+            "module_code": "MOD-LOGIN",
+            "type_code": "BUG",
+            "severity_code": "HIGH",
+            "priority_code": "HIGH"
+        },
+        {
+            "title": "Incomplete tas"#;
+
+    let tasks = parse_ai_tasks(response, &allowed_products, &allowed_modules, &[]).expect("parse ok");
+
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0].title, "Complete task one");
+    assert_eq!(tasks[1].title, "Complete task two");
 }
 
 #[laravel::test]

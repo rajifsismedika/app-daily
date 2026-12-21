@@ -7,7 +7,7 @@ use laravel::http::client;
 use laravel::{Error, Result};
 use std::time::Duration;
 
-const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
+const CHAT_TIMEOUT: Duration = Duration::from_secs(300);
 const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// HTTP client for OpenAI-compatible AI APIs.

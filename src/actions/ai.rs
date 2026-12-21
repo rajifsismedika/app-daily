@@ -1,8 +1,8 @@
 //! Domain actions for AI configuration and task generation.
 
 use crate::integration::ai::{
-    AiClient, AiConfigDto, AiHttpClient, ChatMessage, ChatOpts, ProductModuleRef, ProposedTask,
-    SYSTEM_PROMPT_TASK_BUILDER,
+    AiClient, AiConfigDto, AiHttpClient, ChatMessage, ChatOpts, JsonSchemaDef, ProductModuleRef, ProposedTask,
+    ResponseFormat, SYSTEM_PROMPT_TASK_BUILDER,
 };
 use crate::models::{AiConfig, Module, Product, User};
 use laravel::crypt;
@@ -196,6 +196,9 @@ pub async fn generate_tasks(user_id: u64, text: String, product_codes: Vec<Strin
             .collect::<Vec<_>>(),
     )?;
 
+    // Build JSON schema for strict structured output (array of tasks)
+    let task_schema = build_task_array_schema(&allowed_products, &allowed_modules, &allowed_assignees);
+
     let user_prompt = format!(
         r#"Available products:
 {}
@@ -220,9 +223,15 @@ Generate tasks as JSON array."#,
 
     let opts = ChatOpts {
         temperature: Some(0.3),
-        max_tokens: Some(4000),
-        response_format: Some(crate::integration::ai::dto::ResponseFormat {
-            format_type: "json_object".to_string(),
+        max_tokens: Some(8000),
+        // Use json_schema to enforce array output structure
+        response_format: Some(ResponseFormat::JsonSchema {
+            format_type: "json_schema".to_string(),
+            json_schema: JsonSchemaDef {
+                name: "task_array".to_string(),
+                schema: task_schema,
+                strict: Some(true),
+            },
         }),
     };
 
@@ -234,7 +243,7 @@ Generate tasks as JSON array."#,
     let content = response
         .choices
         .first()
-        .map(|c| c.message.content.clone())
+        .map(|c| c.message.content_text().to_string())
         .unwrap_or_default();
 
     let tasks = crate::integration::ai::parser::parse_ai_tasks(
@@ -245,4 +254,86 @@ Generate tasks as JSON array."#,
     )?;
 
     Ok(tasks)
+}
+
+/// Build JSON Schema for an array of task objects with enum constraints from mirror data.
+fn build_task_array_schema(
+    allowed_products: &[String],
+    allowed_modules: &[ProductModuleRef],
+    allowed_assignees: &[String],
+) -> serde_json::Value {
+    // Build product_code enum from allowed products
+    let product_enum: Vec<serde_json::Value> = allowed_products.iter().map(|p| serde_json::json!(p)).collect();
+
+    // Build module_code enum from allowed modules (unique codes)
+    let mut module_codes: Vec<String> = allowed_modules.iter().map(|m| m.module_code.clone()).collect();
+    module_codes.sort();
+    module_codes.dedup();
+    let module_enum: Vec<serde_json::Value> = module_codes.iter().map(|m| serde_json::json!(m)).collect();
+
+    // Build assignee enum from allowed assignees
+    let assignee_enum: Vec<serde_json::Value> = allowed_assignees.iter().map(|a| serde_json::json!(a)).collect();
+
+    // Type, severity, priority enums from constants
+    let type_enum = vec!["ANALYSIS", "BUG", "FEATURE", "IMPROVEMENT", "SUBTASK"];
+    let severity_enum = vec!["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+    let priority_enum = vec!["URGENT", "HIGH", "NORMAL", "LOW"];
+
+    serde_json::json!({
+        "type": "array",
+        "minItems": 0,
+        "maxItems": 15,
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "description", "product_code", "module_code", "type_code", "severity_code", "priority_code"],
+            "properties": {
+                "title": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "description": "Concise, imperative task title"
+                },
+                "description": {
+                    "type": "string",
+                    "description": "Detailed implementation notes, acceptance criteria, edge cases"
+                },
+                "product_code": {
+                    "type": "string",
+                    "enum": product_enum,
+                    "description": "Must match one of the provided product codes exactly"
+                },
+                "module_code": {
+                    "type": "string",
+                    "enum": module_enum,
+                    "description": "Must match one of the provided module codes exactly"
+                },
+                "type_code": {
+                    "type": "string",
+                    "enum": type_enum,
+                    "description": "Task type"
+                },
+                "severity_code": {
+                    "type": "string",
+                    "enum": severity_enum,
+                    "description": "Task severity"
+                },
+                "priority_code": {
+                    "type": "string",
+                    "enum": priority_enum,
+                    "description": "Task priority"
+                },
+                "estimated_hours": {
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 40.0,
+                    "description": "Estimated effort in hours"
+                },
+                "assignee_user_id": {
+                    "type": "string",
+                    "enum": assignee_enum,
+                    "description": "Must be an id from the provided assignees list; omit when unsure"
+                }
+            }
+        }
+    })
 }

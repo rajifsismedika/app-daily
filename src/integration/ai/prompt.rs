@@ -32,6 +32,7 @@ RULES:
 9. Keep titles concise; put details in description.
 10. Return an empty array `[]` if the request cannot be mapped to any valid tasks.
 11. Only set assignee_user_id to an id from the provided assignees list; never invent an id.
+12. **Match the language of the user's request**: if the user writes in Indonesian, generate tasks in Indonesian; if English, generate in English; same for any other language.
 
 EXAMPLE:
 [
