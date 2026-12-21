@@ -32,6 +32,8 @@ pub struct WorklogEntry {
     pub sent_at: Option<Timestamp>,
     pub resolved_by_employee_id: Option<i64>,
     pub resolved_at: Option<Timestamp>,
+    pub backfilled_at: Option<Timestamp>,
+    pub backfilled_by_employee_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -70,6 +72,8 @@ impl WorklogEntryFactory {
             sent_at: None,
             resolved_by_employee_id: None,
             resolved_at: None,
+            backfilled_at: None,
+            backfilled_by_employee_id: None,
         })
     }
 }

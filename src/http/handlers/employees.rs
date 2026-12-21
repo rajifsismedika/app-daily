@@ -9,14 +9,15 @@ use spatie_permission::{HasRoles, permission_to};
 
 use crate::actions::roles::{AppRole, sync_roles_and_permissions, would_leave_zero_leads};
 use crate::actions::taskmgr::pull_master_users;
+use crate::actions::team;
 use crate::models::{User, UserPolicy};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct UpdateEmployeeInput {
-    #[validate(required, one_of("junior", "senior", "lead"))]
+    #[validate(required, one_of(["junior", "senior", "lead"]))]
     pub level: String,
-    #[validate(required, one_of("anggota", "lead"))]
+    #[validate(required, one_of(["anggota", "lead"]))]
     pub role: String,
     #[validate(date)]
     pub joined_at: Option<Date>,
@@ -29,6 +30,8 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
 
     sync_roles_and_permissions().await?;
 
+    let watched = team::team_ids(user.id as i64).await?;
+    let team_size = watched.len() as i64;
     let roster = User::query().order_by(User::name).order_by(User::id).get().await?;
     let mut employees = Vec::with_capacity(roster.len());
     for member in &roster {
@@ -40,12 +43,13 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             "joined_at": member.joined_at,
             "left_at": member.left_at,
             "taskmgr_username": member.taskmgr_username,
+            "watching": watched.contains(&(member.id as i64)),
         }));
     }
 
     head::merge(Head::new().title("Karyawan"));
 
-    Ok(inertia::render("Employees/Index", props! { employees }))
+    Ok(inertia::render("Employees/Index", props! { employees, team_size }))
 }
 
 pub async fn update(

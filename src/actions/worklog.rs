@@ -4,13 +4,17 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::queue::job;
-use laravel::time::{ToSpan, civil::Date};
+use laravel::time::{Timestamp, ToSpan, civil::Date};
+use laravel::validation::invalid;
 use laravel::{Error, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::actions::periods::ensure_date_open;
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::{TaskMgrWeb, WorklogGateway, WorklogOutcome, WorklogSubmission};
-use crate::models::{IntegrationOutbox, NEEDS_CHECK, QUEUED, SENDING, SENT, User, WorklogEntry, link};
+use crate::models::{
+    AuditEvent, IntegrationOutbox, NEEDS_CHECK, QUEUED, SENDING, SENT, TaskCache, User, WorklogEntry, link,
+};
 
 const WEB_SESSION_KEY_PREFIX: &str = "taskmgr:web_session:";
 const WEB_SESSION_TTL_HOURS: i64 = 24;
@@ -100,6 +104,7 @@ pub async fn queue_entry(
     hours: laravel::numeric::Decimal,
     description: &str,
 ) -> Result<WorklogEntry> {
+    ensure_date_open(work_date).await?;
     let employee_id: i64 = user.id.try_into().expect("user id fits in i64");
     let idempotency_key = compute_idempotency_key(employee_id, task_external_id, work_date, &hours, description);
 
@@ -130,6 +135,8 @@ pub async fn queue_entry(
             sent_at: None,
             resolved_by_employee_id: None,
             resolved_at: None,
+            backfilled_at: None::<Timestamp>,
+            backfilled_by_employee_id: None::<i64>,
         })
         .await?;
 
@@ -174,6 +181,70 @@ pub async fn queue_entry(
     .await?;
 
     Ok(entry)
+}
+
+/// Queue a worklog for another employee on a past date and stamp it as a backfill, so the row never
+/// passes for something logged when the work happened. An entry that already exists keeps its
+/// original history untouched. Returns the entry and whether it was newly queued.
+pub async fn backfill_entry(
+    employee: &User,
+    taskmgr: &TaskMgr,
+    task_external_id: &str,
+    work_date: Date,
+    hours: laravel::numeric::Decimal,
+    description: &str,
+    lead_id: i64,
+) -> Result<(WorklogEntry, bool)> {
+    if work_date > laravel::time::today() {
+        invalid!(work_date => "Tanggal backfill harus hari ini atau sebelumnya.");
+    }
+    ensure_date_open(work_date).await?;
+
+    let known_task = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(task_external_id))
+        .first()
+        .await?
+        .is_some();
+    if !known_task {
+        return Err(laravel::abort(404));
+    }
+
+    let employee_id: i64 = employee.id.try_into().expect("user id fits in i64");
+    let key = idempotency_key_for(employee_id, task_external_id, work_date, &hours, description);
+    let already_logged = WorklogEntry::query()
+        .filter(WorklogEntry::idempotency_key.eq(&key))
+        .first()
+        .await?
+        .is_some();
+
+    let mut entry = queue_entry(employee, taskmgr, task_external_id, work_date, hours, description).await?;
+    if already_logged {
+        return Ok((entry, false));
+    }
+
+    update!(entry {
+        backfilled_at: Some(laravel::now().timestamp()),
+        backfilled_by_employee_id: Some(lead_id),
+    })
+    .await?;
+
+    create!(AuditEvent {
+        actor_employee_id: lead_id,
+        action: "backfill".to_string(),
+        target_type: "worklog_entry".to_string(),
+        target_id: entry.id,
+        before: None,
+        after: Some(serde_json::json!({
+            "employee_id": employee_id,
+            "task_external_id": task_external_id,
+            "work_date": work_date.format("%Y-%m-%d"),
+            "hours": entry.hours.normalized().to_string(),
+        })),
+    })
+    .await?;
+
+    Ok((entry, true))
 }
 
 /// Entries a flush dispatches per call, so a login or a button press never fans out unbounded work.

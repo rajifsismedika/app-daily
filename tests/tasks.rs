@@ -172,11 +172,10 @@ async fn parent_included_when_child_matches_status_filter(app: Application) {
         .await
         .assert_inertia()
         .component("Tasks/Index")
-        .has_count("tasks", 2)  // Both parent and child should be present
-        .equals("tasks.0.parent_external_id", "TSK-PARENT")  // Child first (newer)
+        .has_count("tasks", 2) // Both parent and child should be present
+        .equals("tasks.0.parent_external_id", "TSK-PARENT") // Child first (newer)
         .equals("tasks.1.parent_external_id", Option::<String>::None);
 }
-
 
 #[laravel::test]
 async fn the_product_filter_narrows_to_the_selected_products(app: Application) {
@@ -468,4 +467,38 @@ async fn clicking_parent_column_opens_parent_detail(app: Application) {
         .component("Tasks/Index")
         .has_count("tasks", 2)
         .equals("tasks.0.parent_external_id", "TSK-PARENT");
+}
+
+#[laravel::test]
+async fn switching_status_filters_returns_only_matches_plus_their_ancestors(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let code = &alpha.product_code;
+    let now = laravel::now();
+    task_row_at(code, "TSK-ROOT", "QC_DONE", "Root", (now.clone() - 3.hours()).into()).await;
+    task_row_with_parent(code, "TSK-HOLD", "TSK-ROOT", "HOLD", "Child hold").await;
+    task_row_with_parent(code, "TSK-DEV", "TSK-ROOT", "IN_DEV", "Child dev").await;
+    task_row_at(code, "TSK-LONE", "IN_DEV", "Lone", (now.clone() - 2.hours()).into()).await;
+    task_row_at(code, "TSK-GONE", "DELETED", "Gone", (now.clone() - 1.hours()).into()).await;
+
+    app.get("/tasks?status=HOLD").acting_as(&user).await.assert_inertia()
+        .has_count("tasks", 2)
+        .equals("filters.status", vec!["HOLD"]);
+
+    app.get("/tasks?status=IN_DEV").acting_as(&user).await.assert_inertia()
+        .has_count("tasks", 3); // TSK-DEV, TSK-LONE and ancestor TSK-ROOT
+
+    app.get("/tasks?status=HOLD,IN_DEV").acting_as(&user).await.assert_inertia()
+        .has_count("tasks", 4);
+
+    app.get("/tasks?status=QC_DONE").acting_as(&user).await.assert_inertia()
+        .has_count("tasks", 1)
+        .equals("tasks.0.external_id", "TSK-ROOT");
+
+    app.get("/tasks?status=__all__").acting_as(&user).await.assert_inertia()
+        .has_count("tasks", 5)
+        .equals("filters.status", vec!["__all__"]);
+
+    app.get("/tasks").acting_as(&user).await.assert_inertia()
+        .has_count("tasks", 4);
 }

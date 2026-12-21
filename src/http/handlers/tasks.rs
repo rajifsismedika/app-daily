@@ -32,7 +32,7 @@ pub struct TaskFilters {
     pub reported_from: Option<Date>,
     pub reported_to: Option<Date>,
     #[default = "reported".to_string()]
-    #[validate(one_of("reported", "status"))]
+    #[validate(one_of(["reported", "status"]))]
     pub sort: String,
 }
 

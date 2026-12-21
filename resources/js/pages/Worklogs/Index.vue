@@ -2,6 +2,8 @@
 import { computed, reactive } from 'vue';
 import { router } from '@inertiajs/vue3';
 
+import ScopeToggle from '@/components/ui/ScopeToggle.vue';
+
 import {
     canResend,
     hoursText,
@@ -17,6 +19,8 @@ interface EmployeeOption {
 }
 
 const props = defineProps<{
+    scope: string;
+    team_size: number;
     entries: WorklogEntryRow[];
     employee_id: number;
     can_view_team: boolean;
@@ -39,6 +43,7 @@ function visit(overrides: Record<string, string>) {
         '/worklogs',
         {
             ...(props.status_filter ? { status: props.status_filter } : {}),
+            ...(props.scope === 'all' ? { scope: 'all' } : {}),
             ...(props.can_view_team ? { employee: String(props.employee_id) } : {}),
             ...overrides,
         },
@@ -75,6 +80,8 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
 
 <template>
     <div class="flex flex-col gap-4">
+        <ScopeToggle v-if="can_view_team" :scope="scope" :team-size="team_size" />
+
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
                 <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Worklog</h1>

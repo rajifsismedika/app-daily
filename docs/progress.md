@@ -6,14 +6,14 @@ disebut. Otoritas: [`kpi-app-overview.md`](design/kpi-app-overview.md) (keputusa
 [`kpi-app-execution-plan.md`](design/kpi-app-execution-plan.md) (skema, aturan, slice) → berkas ini
 (status).
 
-Terakhir diperbarui: 16 Des 2026.
+Terakhir diperbarui: 18 Des 2026.
 
 ## Status sekarang
 
 Fase: **Day-1**, S0–S2c + **S3 (Plan POA + ekspor TSV)** + **S4 Worklog (backend + UI)** +
-**S5 Support (backend + UI)** + **AI Task Builder** selesai, termasuk P0 arsitektur integrasi,
+**S5 Support (backend + UI)** + **AI Task Builder** + **KPI App Notes (S6 backend + UI)** + **S7 Penilaian** + **S8 Backfill** + **S9 Ekspor periode & kunci** + **S10 Cutover Day-1** selesai, termasuk P0 arsitektur integrasi,
 **F1 manajemen peran**, **penyempurnaan UI tugas (14 Des)**, dan **aksi tulis TaskMgr via outbox**.
-Berikutnya: **S6 Catatan + bukti + verifikasi** lalu S7–S10.
+Berikutnya: **AI Assistant Platform — Phase 0 (Background Job)** (satu-satunya slice READY; S10 sudah DONE).
 
 Posisi yang mengikat sekarang: TaskMgr tetap sistem pencatat task; aplikasi ini workspace harian + lapisan
 data KPI, bukan task manager kedua. Tidak ada task/nomor task lokal, layar tidak memanggil TaskMgr saat
@@ -33,7 +33,12 @@ request, rujukan ke sistem lain lewat `external_refs` (detail: `integration-arch
 | S5a | Support backend: `support_captures`, create-task client, capture→task+worklog+plan transaksional | DONE |
 | S5b | Support UI: form "Catat Support" + daftar capture | DONE |
 | AI | AI Task Builder: `/ai/settings` (config + test koneksi), `/ai/tasks` (generate → edit → approve → outbox → job ke TaskMgr), mirror modul (`modules`) | DONE |
-| S6–S10 | Catatan+bukti, penilaian, backfill, ekspor periode, cutover | READY (belum mulai) |
+| S6 | Catatan (training/documentation/sharing/code_review/process_improvement), bukti (file/link), audit_events, draft→submitted→verified/rejected, backfill | DONE |
+| S7 | Penilaian atasan (team_communication/stakeholder), upsert per periode, Lead only create/update/delete | DONE |
+| S8 | Backfill Lead-only: `/backfill` (plan, worklog, assessment; catatan lewat `/notes/backfill`), semua entri bertanda `backfilled_at` + `backfilled_by_employee_id` | DONE |
+| **AI-P0** | **AI Assistant Platform — Phase 0: Background Job untuk Generate Tasks** | **READY** |
+| S9 | Ekspor periode (CSV + JSON, ringkasan per orang, indeks bukti, legenda) + kunci periode (`periods`, `export_runs`, `ensure_period_open`); xlsx menyusul | DONE |
+| S10 | Cutover Day-1: halaman Lead-only `/cutover` (checklist 9 item dari DB + panduan tim), perintah `kpi:cutover`, `docs/design/day1-cutover-guide.md`, tes offline `tests/offline_cutover.rs` | DONE |
 
 ## S2 + P0 arsitektur — SELESAI 11 Des
 
@@ -508,6 +513,58 @@ Aturan yang harus dipegang saat mengerjakan slice berikutnya: tidak ada task/nom
 memanggil TaskMgr saat request, nama master disimpan sebagai kode, dan rujukan sistem lain lewat
 `external_refs` (`design/integration-architecture.md` §2).
 
-Catatan: berkas ini adalah entrypoint status. Bila ada dokumen yang bertentangan, `integration-architecture.md`
+*Dokumen ini adalah entrypoint status. Bila ada dokumen yang bertentangan, `integration-architecture.md`
 (batas sistem), overview, dan rencana eksekusi yang menang; perbarui berkas ini agar tidak menjadi sumber
-usang.
+usang.*
+
+---
+
+## AI-P0 — AI Assistant Platform: Phase 0 Background Job (Rencana)
+
+> **Referensi desain:** [`ai-assistant-platform.md`](design/ai-assistant-platform.md) — arsitektur lengkap AI Assistant.
+
+### Masalah
+- `POST /api/ai-tasks` (generate tasks) **sync** memanggil LLM lokal
+- Text panjang (>2000 token) butuh >300s → timeout route (300s) dan HTTP client (300s)
+- UX buruk: user nunggu lama tanpa feedback
+
+### Solusi: Background Job + Polling (Pola Sama Seperti Approve Flow)
+
+**Migration (`ai_generations`):**
+```sql
+ALTER TABLE ai_generations ADD COLUMN status VARCHAR(32) NOT NULL DEFAULT 'generating';
+-- status: generating | ready | failed
+ALTER TABLE ai_generations ADD COLUMN proposals JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE ai_generations ADD COLUMN error TEXT;
+```
+
+**Job Baru:** `GenerateAiTasksJob` (di `src/jobs/` atau inline `#[job]`)
+- Queue: `sync`
+- Timeout: 10 menit (600s)
+- Retry: 3× backoff 30s / 2m / 10m
+- Input: `generation_id`, `user_id`, `text`, `product_codes`
+- Output: update `ai_generations` (status=ready, proposals=[]) atau (status=failed, error=...)
+
+**Handler Update:** `POST /api/ai-tasks` (`ai::generate_tasks_handler`)
+1. Validasi input + cek config aktif
+2. Create `AiGeneration` row: `status=generating`, `proposals=[]`
+3. Dispatch `GenerateAiTasksJob`
+4. Return `{generation_id, status: "generating"}`
+
+**Frontend Polling:** `GET /api/ai-generations/{id}` (existing endpoint `ai::generation_status`)
+- Poll setiap 2s hingga `status != generating`
+- Tampilkan proposals saat `status=ready`
+- Tampilkan error saat `status=failed`
+
+**Verifikasi:**
+- `cargo test` — test long text generation tidak timeout
+- Manual: kirim text ~5000 token → job selesai <10 menit → polling return proposals
+
+### Estimasi: 45-60 menit
+
+### Blocker
+Tidak ada. Pola sudah terbukti di `ApproveAiTaskJob` + polling approve.
+
+---
+
+*Catatan: Phase 0 ini adalah prasyarat untuk semua skill AI mendatang (Worklog from Commits, Lead Notes, Decision Log, dll) karena semua skill memakai pola background job yang sama.*

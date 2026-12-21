@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::actions::team;
 use crate::actions::worklog::{SendWorklogJob, flush_queued, idempotency_key_for, load_web_session, queue_entry};
 use crate::config::services::TaskMgr;
 use crate::models::{
@@ -36,7 +37,7 @@ pub struct WorklogInput {
 #[laravel::input]
 #[validate(anyone)]
 pub struct ResolveInput {
-    #[validate(required, one_of("already_exists", "resend"))]
+    #[validate(required, one_of(["already_exists", "resend"]))]
     pub resolution: String,
 }
 
@@ -44,6 +45,7 @@ pub struct ResolveInput {
 pub struct WorklogScope {
     pub status: Option<String>,
     pub employee: Option<i64>,
+    pub scope: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -113,11 +115,13 @@ pub async fn store(
     Ok(Redirect::back().with("success", message))
 }
 
-/// The signed-in employee's entries; a Lead may look at the whole team and filter by employee.
+/// The signed-in employee's entries; a Lead sees their team by default (`?scope=all` = everyone) and
+/// may filter by employee.
 pub async fn index(user: Authenticated<User>, Query(scope): Query<WorklogScope>) -> laravel::Result<Page> {
     let team = can_view_team(&user).await?;
+    let viewer = team::scope_view(&user, scope.scope.as_deref()).await?;
     let employee_filter = if team {
-        // Lead: optional filter by employee; None = all team.
+        // Lead: optional filter by employee; None = the whole current scope.
         scope.employee
     } else if let Some(requested) = scope.employee {
         // Member asking for another employee's entries answers 404.
@@ -131,8 +135,18 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<WorklogScope>)
     };
     let status_filter = status_filter(scope.status.as_deref());
 
-    let entries = entry_rows(employee_filter, status_filter.as_deref(), PAGE_ENTRIES).await?;
-    let employees = if team { employee_options().await? } else { Vec::new() };
+    let entries = entry_rows(
+        employee_filter,
+        viewer.visible.as_deref(),
+        status_filter.as_deref(),
+        PAGE_ENTRIES,
+    )
+    .await?;
+    let employees = if team {
+        employee_options(viewer.visible.as_deref()).await?
+    } else {
+        Vec::new()
+    };
     let session_ready = session_ready(&user).await?;
 
     head::merge(Head::new().title("Worklog"));
@@ -143,6 +157,8 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<WorklogScope>)
             entries,
             employee_id => employee_filter.unwrap_or(user.id as i64),
             can_view_team => team,
+            scope => viewer.name,
+            team_size => viewer.team_size,
             employees,
             status_filter => status_filter.unwrap_or_default(),
             session_ready,
@@ -215,10 +231,18 @@ pub async fn recent_entries(user: &User) -> laravel::Result<Vec<WorklogRow>> {
     rows_with_tasks(entries).await
 }
 
-async fn entry_rows(employee_id: Option<i64>, status: Option<&str>, limit: u64) -> laravel::Result<Vec<WorklogRow>> {
+async fn entry_rows(
+    employee_id: Option<i64>,
+    employee_ids: Option<&[i64]>,
+    status: Option<&str>,
+    limit: u64,
+) -> laravel::Result<Vec<WorklogRow>> {
     let mut query = WorklogEntry::query();
     if let Some(employee_id) = employee_id {
         query = query.filter(WorklogEntry::employee_id.eq(employee_id));
+    }
+    if let Some(ids) = employee_ids {
+        query = query.filter(WorklogEntry::employee_id.is_in(ids.to_vec()));
     }
     if let Some(status) = status {
         query = query.filter(WorklogEntry::status.eq(status));
@@ -315,8 +339,12 @@ fn status_filter(status: Option<&str>) -> Option<String> {
     }
 }
 
-async fn employee_options() -> laravel::Result<Vec<EmployeeOption>> {
-    let users = User::query().order_by(User::name).order_by(User::id).get().await?;
+async fn employee_options(visible: Option<&[i64]>) -> laravel::Result<Vec<EmployeeOption>> {
+    let mut query = User::query().order_by(User::name).order_by(User::id);
+    if let Some(ids) = visible {
+        query = query.filter(User::id.is_in(ids.iter().map(|id| *id as u64).collect::<Vec<u64>>()));
+    }
+    let users = query.get().await?;
 
     Ok(users
         .into_iter()

@@ -95,7 +95,7 @@ pub struct PlanFromTaskInput {
     pub week: Date,
     #[validate(date)]
     pub exec_date: Option<Date>,
-    #[validate(required, one_of("high", "medium", "low"))]
+    #[validate(required, one_of(["high", "medium", "low"]))]
     pub priority: String,
     /// A lead may set this to plan for another employee; otherwise the current user is the employee.
     pub employee_id: Option<i64>,
@@ -245,7 +245,7 @@ pub async fn update(
 pub async fn destroy(user: Authenticated<User>, item: PlanItem) -> laravel::Result<Redirect> {
     user.authorize(PlanItemPolicy::manage, &item).await?;
 
-    item.delete().await?;
+    plan::delete_item(item).await?;
 
     Ok(Redirect::back().with("success", "Rencana dihapus."))
 }
@@ -353,7 +353,7 @@ fn row_json(item: &PlanItem) -> serde_json::Value {
 }
 
 /// Master names are resolved from the local mirror at render time, never stored on the plan.
-async fn product_options() -> laravel::Result<Vec<ProductOption>> {
+pub(crate) async fn product_options() -> laravel::Result<Vec<ProductOption>> {
     let products = Product::query()
         .filter(Product::is_synced.eq(true))
         .order_by(Product::name)
@@ -370,8 +370,17 @@ async fn product_options() -> laravel::Result<Vec<ProductOption>> {
         .collect())
 }
 
-async fn employee_options() -> laravel::Result<Vec<EmployeeOption>> {
-    let users = User::query().order_by(User::name).order_by(User::id).get().await?;
+pub(crate) async fn employee_options() -> laravel::Result<Vec<EmployeeOption>> {
+    employee_options_in(None).await
+}
+
+/// Employee picker rows, narrowed to `visible` when the viewer's scope is restricted (`None` = everyone).
+pub(crate) async fn employee_options_in(visible: Option<&[i64]>) -> laravel::Result<Vec<EmployeeOption>> {
+    let mut query = User::query().order_by(User::name).order_by(User::id);
+    if let Some(ids) = visible {
+        query = query.filter(User::id.is_in(ids.iter().map(|id| *id as u64).collect::<Vec<u64>>()));
+    }
+    let users = query.get().await?;
 
     Ok(users
         .into_iter()

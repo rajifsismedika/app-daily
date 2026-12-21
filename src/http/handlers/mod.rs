@@ -1,6 +1,12 @@
 pub mod ai;
+pub mod assessments;
+pub mod backfill;
+pub mod cutover;
+pub mod employee_watch;
 pub mod employees;
 pub mod home;
+pub mod notes;
+pub mod periods;
 pub mod plans;
 pub mod products;
 pub mod session;

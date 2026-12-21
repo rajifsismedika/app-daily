@@ -1,6 +1,17 @@
 <script setup lang="ts">
-import { Link, usePage } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { Link, router, usePage } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, ref } from 'vue';
+import BaseDropdown from '@/components/ui/BaseDropdown.vue';
+
+interface NavLink {
+    label: string;
+    href: string;
+}
+
+interface NavGroup {
+    label: string;
+    items: NavLink[];
+}
 
 const page = usePage();
 
@@ -8,23 +19,61 @@ const auth = computed(() => page.props.auth);
 
 const isLead = computed(() => page.props.can.roles.includes('lead'));
 
-const navigation = computed(() =>
-    [
-        { label: 'Beranda', href: '/' },
-        { label: 'Task', href: '/tasks' },
-        { label: 'Plan', href: '/plans' },
-        { label: 'Worklog', href: '/worklogs' },
-        { label: 'Support', href: '/supports' },
-        { label: 'Produk', href: '/products', leadOnly: true },
-        { label: 'Karyawan', href: '/employees', leadOnly: true },
-        { label: 'AI Settings', href: '/ai/settings', leadOnly: true },
-        { label: 'AI Task', href: '/ai/tasks', leadOnly: true },
-    ].filter((item) => !item.leadOnly || isLead.value),
-);
+const primaryLinks: NavLink[] = [
+    { label: 'Beranda', href: '/' },
+    { label: 'Task', href: '/tasks' },
+    { label: 'Plan', href: '/plans' },
+    { label: 'Worklog', href: '/worklogs' },
+    { label: 'Support', href: '/supports' },
+    { label: 'Catatan', href: '/notes' },
+];
+
+const leadGroups: NavGroup[] = [
+    {
+        label: 'Penilaian & Periode',
+        items: [
+            { label: 'Penilaian', href: '/assessments' },
+            { label: 'Backfill', href: '/backfill' },
+            { label: 'Periode', href: '/periods' },
+        ],
+    },
+    {
+        label: 'Data',
+        items: [
+            { label: 'Produk', href: '/products' },
+            { label: 'Karyawan', href: '/employees' },
+            { label: 'Cutover', href: '/cutover' },
+        ],
+    },
+    {
+        label: 'AI',
+        items: [
+            { label: 'AI Task', href: '/ai/tasks' },
+            { label: 'AI Settings', href: '/ai/settings' },
+        ],
+    },
+];
+
+const groups = computed(() => (isLead.value ? leadGroups : []));
 
 function isActive(href: string): boolean {
-    return href === '/' ? page.url === '/' : page.url.startsWith(href);
+    const path = page.url.split('?')[0];
+
+    return href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`);
 }
+
+const groupActive = (group: NavGroup) => group.items.some((item) => isActive(item.href));
+
+const linkClass = (href: string) =>
+    isActive(href)
+        ? 'font-medium text-zinc-900 dark:text-zinc-100'
+        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100';
+
+const mobileOpen = ref(false);
+const stopNavigate = router.on('navigate', () => {
+    mobileOpen.value = false;
+});
+onBeforeUnmount(stopNavigate);
 </script>
 
 <template>
@@ -34,40 +83,95 @@ function isActive(href: string): boolean {
             menyusul saat layanan pulih.
         </div>
 
-        <header
-            class="flex items-center justify-between gap-6 border-b border-zinc-200 bg-white px-6 py-3 dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="flex items-center gap-6">
-                <Link href="/" class="text-base font-semibold text-zinc-900 dark:text-zinc-100">KPI Tim Developer</Link>
-
-                <nav class="flex gap-4 text-sm">
-                    <Link
-                        v-for="item in navigation"
-                        :key="item.href"
-                        :href="item.href"
-                        :class="
-                            isActive(item.href)
-                                ? 'font-medium text-zinc-900 dark:text-zinc-100'
-                                : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                        "
-                    >
-                        {{ item.label }}
+        <header class="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div class="flex items-center justify-between gap-4 px-4 py-3 md:px-6">
+                <div class="flex items-center gap-6">
+                    <Link href="/" class="text-base font-semibold whitespace-nowrap text-zinc-900 dark:text-zinc-100">
+                        KPI Tim Developer
                     </Link>
-                </nav>
+
+                    <nav class="hidden items-center gap-4 text-sm md:flex" aria-label="Navigasi utama">
+                        <Link
+                            v-for="item in primaryLinks"
+                            :key="item.href"
+                            :href="item.href"
+                            :class="linkClass(item.href)"
+                        >
+                            {{ item.label }}
+                        </Link>
+
+                        <BaseDropdown
+                            v-for="group in groups"
+                            :key="group.label"
+                            :label="group.label"
+                            :items="group.items"
+                            :active="groupActive(group)"
+                            :is-active="isActive"
+                        />
+                    </nav>
+                </div>
+
+                <div class="flex items-center gap-3">
+                    <p v-if="auth" class="hidden text-xs whitespace-nowrap text-zinc-500 sm:block dark:text-zinc-400">
+                        {{ auth.name }} · {{ auth.level }}
+                    </p>
+
+                    <Link
+                        href="/logout"
+                        method="post"
+                        as="button"
+                        class="rounded border border-zinc-300 px-3 py-1.5 text-sm text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+                    >
+                        Keluar
+                    </Link>
+
+                    <button
+                        type="button"
+                        class="rounded border border-zinc-300 p-1.5 text-zinc-700 md:hidden dark:border-zinc-700 dark:text-zinc-300"
+                        :aria-expanded="mobileOpen"
+                        aria-controls="mobile-nav"
+                        aria-label="Menu"
+                        @click="mobileOpen = !mobileOpen"
+                    >
+                        <svg class="size-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                            <path
+                                fill-rule="evenodd"
+                                d="M2 4.75A.75.75 0 0 1 2.75 4h14.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 4.75Zm0 5.25a.75.75 0 0 1 .75-.75h14.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 10Zm0 5.25a.75.75 0 0 1 .75-.75h14.5a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1-.75-.75Z"
+                                clip-rule="evenodd"
+                            />
+                        </svg>
+                    </button>
+                </div>
             </div>
 
-            <div class="flex items-center gap-4">
-                <p v-if="auth" class="text-xs text-zinc-500 dark:text-zinc-400">{{ auth.name }} · {{ auth.level }}</p>
-
+            <nav
+                v-show="mobileOpen"
+                id="mobile-nav"
+                class="border-t border-zinc-200 px-4 py-2 text-sm md:hidden dark:border-zinc-800"
+                aria-label="Navigasi seluler"
+            >
+                <p v-if="auth" class="py-1 text-xs text-zinc-500 sm:hidden dark:text-zinc-400">
+                    {{ auth.name }} · {{ auth.level }}
+                </p>
                 <Link
-                    href="/logout"
-                    method="post"
-                    as="button"
-                    class="rounded border border-zinc-300 px-3 py-1.5 text-sm text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+                    v-for="item in primaryLinks"
+                    :key="item.href"
+                    :href="item.href"
+                    :class="['block py-1.5', linkClass(item.href)]"
                 >
-                    Keluar
+                    {{ item.label }}
                 </Link>
-            </div>
+
+                <BaseDropdown
+                    v-for="group in groups"
+                    :key="group.label"
+                    :label="group.label"
+                    :items="group.items"
+                    :active="groupActive(group)"
+                    :is-active="isActive"
+                    expanded
+                />
+            </nav>
         </header>
 
         <main class="mx-auto max-w-6xl px-6 py-8">

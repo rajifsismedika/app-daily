@@ -118,7 +118,7 @@ pub struct SupportCaptureInput {
     pub module_code: Option<String>,
     #[validate(required, min_length(3), max_length(5000))]
     pub problem: String,
-    #[validate(required, one_of("chat_group", "pm", "qa", "client"))]
+    #[validate(required, one_of(["chat_group", "pm", "qa", "client"]))]
     pub source: String,
     #[validate(required, decimal(0, 2), min_value(0.01), max_value(24))]
     pub hours: Decimal,

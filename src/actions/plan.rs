@@ -1,5 +1,6 @@
+use crate::actions::periods::ensure_date_open;
 use crate::models::{
-    ExternalRef, PlanItem, TaskCache, User,
+    AuditEvent, ExternalRef, PlanItem, TaskCache, User,
     plan_item::{OPEN_STATUSES, ORIGINS, PRIORITIES, STATUSES},
 };
 use laravel::Result;
@@ -76,6 +77,9 @@ pub async fn create_item(
     fields: PlanFields,
 ) -> Result<PlanItem> {
     let week = week_start(week);
+    // A plan week belongs to the month of its Monday, for every plan lock check and for the summary.
+    // `backfill_item` and support captures create through here, so they inherit the lock.
+    ensure_date_open(week).await?;
     let priority = code(&PRIORITIES, &fields.priority, "priority")?;
     let status = code(&STATUSES, &fields.status, "status")?;
     let origin = if fields.is_adhoc { "adhoc" } else { "planned" };
@@ -102,8 +106,40 @@ pub async fn create_item(
     .await
 }
 
+/// Create a plan row for a past week on someone's behalf and stamp it as a backfill. The row follows
+/// the same rules as `create_item`, so the week is still normalized and `first_planned` stays history.
+pub async fn backfill_item(employee_id: i64, lead_id: i64, week: Date, fields: PlanFields) -> Result<PlanItem> {
+    let mut item = create_item(employee_id, lead_id, week, fields).await?;
+
+    laravel::model::update! {
+        item {
+            backfilled_at: Some(laravel::now().timestamp()),
+            backfilled_by_employee_id: Some(lead_id),
+        }
+    }
+    .await?;
+
+    laravel::model::create!(AuditEvent {
+        actor_employee_id: lead_id,
+        action: "backfill".to_string(),
+        target_type: "plan_item".to_string(),
+        target_id: item.id,
+        before: None,
+        after: Some(serde_json::json!({
+            "employee_id": employee_id,
+            "week": item.week.to_string(),
+            "title": item.title.clone(),
+        })),
+    })
+    .await?;
+
+    Ok(item)
+}
+
 /// Apply an edit to an existing row. `first_planned` is history, so it is never recomputed here.
 pub async fn update_item(item: &mut PlanItem, week: Date, fields: PlanFields) -> Result<()> {
+    ensure_date_open(item.week).await?;
+    ensure_date_open(week_start(week)).await?;
     let priority = code(&PRIORITIES, &fields.priority, "priority")?;
     let status = code(&STATUSES, &fields.status, "status")?;
     let origin = code(&ORIGINS, &item.origin, "origin")?;
@@ -125,10 +161,18 @@ pub async fn update_item(item: &mut PlanItem, week: Date, fields: PlanFields) ->
     .await
 }
 
+/// Delete a plan row unless its month is locked.
+pub async fn delete_item(item: PlanItem) -> Result<()> {
+    ensure_date_open(item.week).await?;
+    item.delete().await?;
+    Ok(())
+}
+
 /// Copy last week's still-open rows into `week`. Rows already present in the target week (same
 /// product and title) are skipped, so calling this twice never duplicates a plan.
 pub async fn carry_over(week: Date, employee_id: i64) -> Result<Vec<PlanItem>> {
     let target = week_start(week);
+    ensure_date_open(target).await?;
     let previous = target.checked_sub(Span::new().days(7))?;
 
     let sources = PlanItem::query()

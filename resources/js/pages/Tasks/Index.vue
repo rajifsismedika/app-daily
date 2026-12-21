@@ -12,8 +12,8 @@ import {
     statusBadgeClass,
     type TaskFilterOptions,
     type TaskFiltersEcho,
-    type TaskFilterState,
 } from '@/components/tasks/filters';
+import { flattenTaskTree } from '@/components/tasks/tree';
 
 interface TaskRow {
     id: number;
@@ -39,7 +39,6 @@ interface TaskRow {
     blocked: boolean;
     parent_external_id: string | null;
     is_subtask: boolean;
-    children?: TaskRow[];
     _depth?: number;
 }
 
@@ -109,140 +108,18 @@ let detailRequest = 0;
 const showWorklog = ref(false);
 const showAddToPlan = ref(false);
 
-// --- Client-side filtering with tree awareness (Excel-style like task-mgr-mgr) ---
-// The server returns ALL tasks for selected products; we filter here so parents
-// of matching children stay visible as containers.
-
-// Parse echoed filters into reactive state
-const filterProducts = ref<string[]>(props.filters.product || []);
-const filterStatuses = ref<string[]>(props.filters.status || []);
-const filterAssignees = ref<string[]>(props.filters.assignee || []);
-const filterSearch = ref<string>(props.filters.q || '');
-const filterReportedFrom = ref<string | null>(props.filters.reported_from || null);
-const filterReportedTo = ref<string | null>(props.filters.reported_to || null);
-const filterSort = ref<string>(props.filters.sort || 'reported');
-
-// Sync filter state back to URL (debounced)
-function updateFilters() {
-    const params: Record<string, string> = {};
-    if (filterProducts.value.length) params.product = filterProducts.value.join(',');
-    if (filterStatuses.value.length) params.status = filterStatuses.value.join(',');
-    if (filterAssignees.value.length) params.assignee = filterAssignees.value.join(',');
-    if (filterSearch.value.trim()) params.q = filterSearch.value.trim();
-    if (filterReportedFrom.value) params.reported_from = filterReportedFrom.value;
-    if (filterReportedTo.value) params.reported_to = filterReportedTo.value;
-    if (filterSort.value !== 'reported') params.sort = filterSort.value;
-
-    router.get('/tasks', params, { preserveState: true, preserveScroll: true, replace: true });
-}
-
-// Debounced URL sync
-let filterDebounce: ReturnType<typeof setTimeout> | null = null;
-function scheduleFilterSync() {
-    if (filterDebounce) clearTimeout(filterDebounce);
-    filterDebounce = setTimeout(updateFilters, 150);
-}
-
-// Column matchers (Excel-style: own values only, empty = All)
-function matchesProduct(task: TaskRow): boolean {
-    return filterProducts.value.length === 0 || filterProducts.value.includes(task.product_code);
-}
-function matchesStatus(task: TaskRow): boolean {
-    return filterStatuses.value.length === 0 || filterStatuses.value.includes(task.status);
-}
-function matchesAssignee(task: TaskRow): boolean {
-    if (filterAssignees.value.length === 0) return true;
-    const assignee = task.taken_by_user_id || task.pre_assigned_user_id;
-    if (!assignee) return filterAssignees.value.includes('__unassigned__');
-    return filterAssignees.value.includes(assignee);
-}
-function matchesSearchText(task: TaskRow): boolean {
-    const q = filterSearch.value.trim().toLowerCase();
-    if (!q) return true;
-    const haystack = [
-        task.external_id,
-        task.title,
-        task.assignee_name,
-        task.taken_by_name || '',
-        task.pre_assigned_name || '',
-    ]
-        .join(' ')
-        .toLowerCase();
-    return haystack.includes(q);
-}
-function matchesDateRange(task: TaskRow): boolean {
-    const from = filterReportedFrom.value;
-    const to = filterReportedTo.value;
-    if (!from && !to) return true;
-    const reportedAt = task.reported_at ?? task.created_at;
-    if (!reportedAt) return false;
-    const day = reportedAt.slice(0, 10);
-    return (!from || day >= from) && (!to || day <= to);
-}
-
-// Row matches all active filters (AND across columns)
-function matchesColumn(task: TaskRow): boolean {
-    return (
-        matchesProduct(task) &&
-        matchesStatus(task) &&
-        matchesAssignee(task) &&
-        matchesSearchText(task) &&
-        matchesDateRange(task)
-    );
-}
-
-// Build task tree from flat list (parent/child hierarchy)
+// The server owns filtering, ordering and ancestor inclusion; the page only renders `props.tasks`
+// and the filter bar edits a projection of the echoed filters.
 const taskMap = computed(() => {
     const map: Record<string, TaskRow> = {};
     props.tasks.forEach((task) => {
-        map[task.external_id] = { ...task, children: [] };
+        map[task.external_id] = task;
     });
     return map;
 });
 
-// Excel-style tree filtering: a node renders if it matches columns OR has visible children
-const taskTree = computed(() => {
-    if (!props.tasks.length) return [];
-    const map = taskMap.value;
-    const roots: TaskRow[] = [];
-    Object.values(map).forEach((task) => {
-        if (task.parent_external_id && map[task.parent_external_id]) {
-            map[task.parent_external_id].children!.push(task);
-        } else {
-            roots.push(task);
-        }
-    });
+const flatTaskTree = computed(() => flattenTaskTree(props.tasks));
 
-    // collectVisible: filter children first, then keep node if it matches OR has visible children
-    const collectVisible = (node: TaskRow): boolean => {
-        if (!node.children) return matchesColumn(node);
-        node.children = node.children.filter(collectVisible);
-        return matchesColumn(node) || node.children.length > 0;
-    };
-
-    const visibleRoots = roots.filter(collectVisible);
-    // Sort roots by reported date descending (newest first)
-    visibleRoots.sort(
-        (a, b) => new Date(b.reported_at ?? b.created_at).getTime() - new Date(a.reported_at ?? a.created_at).getTime(),
-    );
-    return visibleRoots;
-});
-
-// Flatten tree with depth for rendering
-const flatTaskTree = computed(() => {
-    const result: TaskRow[] = [];
-    const traverse = (node: TaskRow, depth: number) => {
-        result.push({ ...node, _depth: depth });
-        if (node.children && node.children.length) {
-            node.children.forEach((c) => traverse(c, depth + 1));
-        }
-    };
-    taskTree.value.forEach((t) => traverse(t, 0));
-    return result;
-});
-
-// The server owns the filtering, so the bar edits a projection of the echoed filters and every
-// change becomes a fresh visit to the list route.
 const filterState = computed(() => stateFromEcho(props.filters));
 const appliedQuery = computed(() => queryFromEcho(props.filters));
 
@@ -251,17 +128,6 @@ const exportUrl = computed(() => {
 
     return search ? `/tasks/export?${search}` : '/tasks/export';
 });
-
-// Sync local filter refs from TaskFilterBar change event
-function onFilterChange(state: TaskFilterState) {
-    filterProducts.value = state.product || [];
-    filterStatuses.value = state.status || [];
-    filterAssignees.value = state.assignee || [];
-    filterSearch.value = state.q || '';
-    filterReportedFrom.value = state.dates?.reported?.from || null;
-    filterReportedTo.value = state.dates?.reported?.to || null;
-    filterSort.value = state.sort || 'reported';
-}
 
 async function openTask(task: TaskRow) {
     selectedTask.value = task;
@@ -390,13 +256,7 @@ function handleKeydown(event: KeyboardEvent) {
             </div>
         </div>
 
-        <TaskFilterBar
-            :filters="filterState"
-            :options="options"
-            base-url="/tasks"
-            mode="local"
-            @change="onFilterChange"
-        />
+        <TaskFilterBar :filters="filterState" :options="options" base-url="/tasks" mode="url" />
 
         <div
             class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"

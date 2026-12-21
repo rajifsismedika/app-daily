@@ -1,9 +1,15 @@
 pub mod ai;
 pub mod ai_generation;
+pub mod assessments;
+pub mod cutover;
+pub mod dashboard;
+pub mod notes;
+pub mod periods;
 pub mod plan;
 pub mod roles;
 pub mod support;
 pub mod sync;
 pub mod task_actions;
 pub mod taskmgr;
+pub mod team;
 pub mod worklog;

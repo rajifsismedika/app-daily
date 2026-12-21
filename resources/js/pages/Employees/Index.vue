@@ -12,13 +12,16 @@ interface Employee {
     joined_at: string | null;
     left_at: string | null;
     taskmgr_username: string | null;
+    watching: boolean;
 }
 
 defineProps<{
     employees: Employee[];
+    team_size: number;
 }>();
 
 const page = usePage();
+const viewerId = computed(() => page.props.auth?.id);
 
 const isLead = computed(() => page.props.can.roles.includes('lead'));
 
@@ -88,6 +91,13 @@ function save(employee: Employee) {
     );
 }
 
+function toggleWatch(employee: Employee) {
+    const url = `/employees/${employee.id}/watch`;
+    const options = { preserveScroll: true };
+    if (employee.watching) router.delete(url, options);
+    else router.post(url, {}, options);
+}
+
 function roleLabel(role: string | null): string {
     return roleOptions.find((option) => option.value === role)?.label ?? '—';
 }
@@ -113,6 +123,10 @@ function isActive(employee: Employee): boolean {
             </div>
         </div>
 
+        <p class="text-sm text-zinc-500 dark:text-zinc-400">
+            Memantau {{ team_size }} dari {{ employees.length }} karyawan
+        </p>
+
         <div
             class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
         >
@@ -128,6 +142,7 @@ function isActive(employee: Employee): boolean {
                         <th class="px-4 py-3">Keluar</th>
                         <th class="px-4 py-3">Status</th>
                         <th class="px-4 py-3">TaskMgr</th>
+                        <th class="px-4 py-3">Pantau</th>
                         <th class="px-4 py-3"></th>
                     </tr>
                 </thead>
@@ -137,7 +152,10 @@ function isActive(employee: Employee): boolean {
                         :key="employee.id"
                         class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                     >
-                        <td class="px-4 py-3 text-zinc-900 dark:text-zinc-100">{{ employee.name }}</td>
+                        <td class="px-4 py-3 text-zinc-900 dark:text-zinc-100">
+                            {{ employee.name
+                            }}<span v-if="employee.id === viewerId" class="ml-1 text-xs text-zinc-500">(Anda)</span>
+                        </td>
                         <td class="px-4 py-3">
                             <select
                                 v-if="editing === employee.id"
@@ -202,6 +220,15 @@ function isActive(employee: Employee): boolean {
                             </span>
                         </td>
                         <td class="px-4 py-3 text-zinc-500">{{ employee.taskmgr_username ?? '—' }}</td>
+                        <td class="px-4 py-3">
+                            <input
+                                type="checkbox"
+                                :checked="employee.watching"
+                                :aria-label="`Pantau ${employee.name}`"
+                                class="h-4 w-4 rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-800"
+                                @change="toggleWatch(employee)"
+                            />
+                        </td>
                         <td class="px-4 py-3 text-right">
                             <template v-if="editing === employee.id">
                                 <button

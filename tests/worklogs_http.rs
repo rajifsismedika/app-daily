@@ -268,7 +268,7 @@ async fn a_lead_sees_the_team_and_can_filter_by_employee(app: Application) {
     entry_for(&lead, QUEUED, "punya lead").await;
     entry_for(&member, NEEDS_CHECK, "punya anggota").await;
 
-    app.get("/worklogs")
+    app.get("/worklogs?scope=all")
         .acting_as(&lead)
         .await
         .assert_inertia()
@@ -277,7 +277,7 @@ async fn a_lead_sees_the_team_and_can_filter_by_employee(app: Application) {
         .equals("can_view_team", true)
         .has_count_in("employees", 2..=3);
 
-    app.get(format!("/worklogs?employee={}", member.id))
+    app.get(format!("/worklogs?scope=all&employee={}", member.id))
         .acting_as(&lead)
         .await
         .assert_inertia()
@@ -289,13 +289,13 @@ async fn a_lead_sees_the_team_and_can_filter_by_employee(app: Application) {
         })
         .equals("employee_id", member.id as i64);
 
-    app.get("/worklogs?status=sent")
+    app.get("/worklogs?scope=all&status=sent")
         .acting_as(&lead)
         .await
         .assert_inertia()
         .has_count("entries", 0);
 
-    app.get("/worklogs?status=selesai")
+    app.get("/worklogs?scope=all&status=selesai")
         .acting_as(&lead)
         .await
         .assert_inertia()
