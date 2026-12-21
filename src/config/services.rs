@@ -17,3 +17,11 @@ pub struct TaskMgr {
     #[env("TASKMGR_SERVICE_PASSWORD")]
     pub service_password: Option<String>,
 }
+
+/// Reverse proxies whose `X-Forwarded-*` headers are trusted (Nginx on the same host in production).
+#[derive(Debug, Clone, Section)]
+pub struct TrustedProxies {
+    /// Comma-separated IPs or networks; loopback by default.
+    #[env("TRUSTED_PROXIES", default = "127.0.0.1/32,::1/128")]
+    pub addresses: String,
+}

@@ -1,0 +1,31 @@
+[Unit]
+Description=KPI app - scheduler
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kpi
+Group=kpi
+WorkingDirectory=/opt/kpi/current
+EnvironmentFile=/etc/kpi/kpi.env
+ExecStart=/opt/kpi/current/kpi schedule:work
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kpi-schedule
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/kpi/shared/storage
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

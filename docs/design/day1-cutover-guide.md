@@ -50,7 +50,7 @@ Cek kesiapan kapan saja dengan `cargo run -- kpi:cutover` atau buka `/cutover` (
 
 | Item | Lulus bila |
 | --- | --- |
-| `employees` | Ada akun ber-level lead/anggota dengan username TaskMgr. |
+| `employees` | Ada akun dengan username TaskMgr (hasil `taskmgr:pull-users`). |
 | `products` | Mirror produk terisi. |
 | `modules` | Mirror modul terisi. |
 | `weekly_plan` | Ada plan item untuk minggu berjalan. |

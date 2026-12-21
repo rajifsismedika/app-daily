@@ -481,24 +481,42 @@ async fn switching_status_filters_returns_only_matches_plus_their_ancestors(app:
     task_row_at(code, "TSK-LONE", "IN_DEV", "Lone", (now.clone() - 2.hours()).into()).await;
     task_row_at(code, "TSK-GONE", "DELETED", "Gone", (now.clone() - 1.hours()).into()).await;
 
-    app.get("/tasks?status=HOLD").acting_as(&user).await.assert_inertia()
+    app.get("/tasks?status=HOLD")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
         .has_count("tasks", 2)
         .equals("filters.status", vec!["HOLD"]);
 
-    app.get("/tasks?status=IN_DEV").acting_as(&user).await.assert_inertia()
+    app.get("/tasks?status=IN_DEV")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
         .has_count("tasks", 3); // TSK-DEV, TSK-LONE and ancestor TSK-ROOT
 
-    app.get("/tasks?status=HOLD,IN_DEV").acting_as(&user).await.assert_inertia()
+    app.get("/tasks?status=HOLD,IN_DEV")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
         .has_count("tasks", 4);
 
-    app.get("/tasks?status=QC_DONE").acting_as(&user).await.assert_inertia()
+    app.get("/tasks?status=QC_DONE")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
         .has_count("tasks", 1)
         .equals("tasks.0.external_id", "TSK-ROOT");
 
-    app.get("/tasks?status=__all__").acting_as(&user).await.assert_inertia()
+    app.get("/tasks?status=__all__")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
         .has_count("tasks", 5)
         .equals("filters.status", vec!["__all__"]);
 
-    app.get("/tasks").acting_as(&user).await.assert_inertia()
+    app.get("/tasks")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
         .has_count("tasks", 4);
 }

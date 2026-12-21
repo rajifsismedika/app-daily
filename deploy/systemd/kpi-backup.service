@@ -1,0 +1,14 @@
+[Unit]
+Description=KPI PostgreSQL backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+# Runs as root to read /etc/kpi/kpi.env and write /var/backups/kpi; installed by install-server.sh.
+ExecStart=/usr/local/sbin/kpi-backup-postgres
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kpi-backup

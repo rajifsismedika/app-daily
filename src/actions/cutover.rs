@@ -44,7 +44,6 @@ fn item(key: &str, label: &str, ok: bool, detail: String) -> CheckItem {
 pub async fn checklist() -> Result<Vec<CheckItem>> {
     let employees = User::query()
         .filter(User::taskmgr_username.is_not_null())
-        .filter(User::level.is_in(["lead", "anggota"]))
         .count()
         .await?;
     let products = Product::query().count().await?;
