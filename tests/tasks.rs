@@ -572,3 +572,79 @@ async fn can_add_to_plan_prop_follows_the_plans_create_permission(app: Applicati
         .component("Tasks/Index")
         .equals("can_add_to_plan", true);
 }
+
+#[laravel::test]
+async fn the_task_page_only_offers_takeover_to_users_who_may_use_it(app: Application) {
+    sync_roles_and_permissions().await.expect("roles synced");
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-TAKEN", "IN_DEV", "Taken task").await;
+
+    let member = member().await;
+    app.get("/tasks")
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .equals("can_take_over", false);
+
+    let lead = User::factory()
+        .taskmgr("lead.user")
+        .create()
+        .await
+        .expect("lead created");
+    lead.assign_role("lead").await.expect("role assigned");
+    app.get("/tasks")
+        .acting_as(&lead)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .equals("can_take_over", true);
+}
+
+#[laravel::test]
+async fn the_task_page_offers_assignment_to_leads_with_employees_having_a_taskmgr_id(app: Application) {
+    sync_roles_and_permissions().await.expect("roles synced");
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-ASSIGN", "REPORTED", "Assignable task").await;
+
+    let target = User::factory()
+        .taskmgr("dev.target")
+        .create()
+        .await
+        .expect("target created");
+    let mut target = target;
+    laravel::model::update!(target {
+        taskmgr_user_id: Some("tm-target-1".to_string()),
+    })
+    .await
+    .expect("target taskmgr id stored");
+    User::factory()
+        .taskmgr("no.taskmgr.id")
+        .create()
+        .await
+        .expect("user without taskmgr id created");
+
+    let member = member().await;
+    app.get("/tasks")
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .equals("can_assign", false);
+
+    let lead = User::factory()
+        .taskmgr("lead.user")
+        .create()
+        .await
+        .expect("lead created");
+    lead.assign_role("lead").await.expect("role assigned");
+    app.get("/tasks")
+        .acting_as(&lead)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .equals("can_assign", true)
+        .has_count("employees", 1)
+        .equals("employees.0.name", target.name)
+        .equals("employees.0.taskmgr_user_id", "tm-target-1");
+}

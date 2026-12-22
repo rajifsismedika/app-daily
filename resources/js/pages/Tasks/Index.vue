@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 
 import TaskFilterBar from '@/components/tasks/TaskFilterBar.vue';
@@ -51,6 +51,12 @@ interface QueuedAction {
     last_error: string | null;
 }
 
+interface EmployeeOption {
+    id: number;
+    name: string;
+    taskmgr_user_id: string;
+}
+
 const props = defineProps<{
     tasks: TaskRow[];
     filters: TaskFiltersEcho;
@@ -59,6 +65,9 @@ const props = defineProps<{
     worklogs: WorklogEntryRow[];
     worklog_session: boolean;
     can_add_to_plan: boolean;
+    can_take_over: boolean;
+    can_assign: boolean;
+    employees: EmployeeOption[];
     current_taskmgr_user_id: string | null;
 }>();
 
@@ -121,6 +130,9 @@ const detailError = ref<string | null>(null);
 let detailRequest = 0;
 const showWorklog = ref(false);
 const showAddToPlan = ref(false);
+const showAssign = ref(false);
+const assignTargetId = ref<number | null>(null);
+const assignSelect = ref<HTMLSelectElement | null>(null);
 
 // The server owns filtering, ordering and ancestor inclusion; the page only renders `props.tasks`
 // and the filter bar edits a projection of the echoed filters.
@@ -146,6 +158,9 @@ const exportUrl = computed(() => {
 async function openTask(task: TaskRow) {
     selectedTask.value = task;
     showWorklog.value = false;
+    showAddToPlan.value = false;
+    showAssign.value = false;
+    assignTargetId.value = null;
     detail.value = null;
     discussion.value = [];
     assignmentEvents.value = [];
@@ -199,6 +214,8 @@ function closeTask() {
     detailLoading.value = false;
     showWorklog.value = false;
     showAddToPlan.value = false;
+    showAssign.value = false;
+    assignTargetId.value = null;
 }
 
 // Actions are queued, not sent inline: the worker delivers them and the next visit shows the result.
@@ -206,13 +223,19 @@ function queuedActionFor(taskId: number): QueuedAction | undefined {
     return props.task_actions.find((action) => action.task_id === taskId);
 }
 
-async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'worklog' | 'add_to_plan') {
+type TaskActionKind = 'take' | 'takeover' | 'assign' | 'dev_done' | 'worklog' | 'add_to_plan';
+
+async function handleTaskAction(task: TaskRow, action: TaskActionKind) {
     try {
         if (action === 'take') {
-            if (canTakeOver(task) && !confirm(`Ambil alih task ${task.external_id} dari ${takerLabel(task)}?`)) {
+            await router.post(`/tasks/${encodeURIComponent(task.external_id)}/take`, {
+                external_id: task.external_id,
+            });
+        } else if (action === 'takeover') {
+            if (!confirm(`Ambil alih task ${task.external_id} dari ${takerLabel(task)}?`)) {
                 return;
             }
-            await router.post(`/tasks/${encodeURIComponent(task.external_id)}/take`, {
+            await router.post(`/tasks/${encodeURIComponent(task.external_id)}/takeover`, {
                 external_id: task.external_id,
             });
         } else if (action === 'dev_done') {
@@ -220,8 +243,10 @@ async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'wo
                 external_id: task.external_id,
             });
         } else if (action === 'worklog') {
+            showAssign.value = false;
             showWorklog.value = !showWorklog.value;
         } else if (action === 'add_to_plan') {
+            showAssign.value = false;
             showWorklog.value = false;
             showAddToPlan.value = true;
         }
@@ -235,23 +260,53 @@ function isSelected(task: TaskRow): boolean {
     return selectedTask.value?.id === task.id;
 }
 
+/** TaskMgr /take only accepts REPORTED; IN_DEV/HOLD answer 409, so do not offer it. */
 function canTake(task: TaskRow): boolean {
-    return !task.taken_by_user_id && !queuedActionFor(task.id);
+    return task.status === 'REPORTED' && !task.taken_by_user_id && !hasPendingAction(task);
 }
 
-/** Taken by someone else and still open for TaskMgr's take endpoint (IN_DEV / HOLD). */
+/** Someone else holds the task in IN_DEV, so TaskMgr's web takeover-dev form can be posted. */
 function canTakeOver(task: TaskRow): boolean {
     return (
-        !!task.taken_by_user_id &&
+        props.can_take_over &&
         !!props.current_taskmgr_user_id &&
+        !!task.taken_by_user_id &&
         task.taken_by_user_id !== props.current_taskmgr_user_id &&
-        ['IN_DEV', 'HOLD'].includes(task.status) &&
-        !queuedActionFor(task.id)
+        task.status === 'IN_DEV' &&
+        !hasPendingAction(task)
     );
 }
 
 function takerLabel(task: TaskRow): string {
     return task.taken_by_name || task.taken_by_user_id || '-';
+}
+
+/** TaskMgr's web assignment form only covers the dev lane: REPORTED or IN_DEV. */
+function canAssign(task: TaskRow): boolean {
+    return props.can_assign && (task.status === 'REPORTED' || task.status === 'IN_DEV') && !hasPendingAction(task);
+}
+
+async function submitAssign(task: TaskRow) {
+    const employee = props.employees.find((option) => option.id === assignTargetId.value);
+    if (!employee) return;
+    if (!confirm(`Tugaskan task ${task.external_id} ke ${employee.name}?`)) {
+        return;
+    }
+    try {
+        await router.post(`/tasks/${encodeURIComponent(task.external_id)}/assign`, {
+            external_id: task.external_id,
+            target_employee_id: employee.id,
+        });
+    } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        alert(`Gagal: ${message}`);
+    }
+}
+
+/** A failed send must not block the row forever; only pending/sending actions do. */
+function hasPendingAction(task: TaskRow): boolean {
+    const action = queuedActionFor(task.id);
+    return !!action && action.status !== 'failed';
 }
 
 function eventLabel(event: AssignmentEvent): string {
@@ -263,13 +318,22 @@ function eventLabel(event: AssignmentEvent): string {
 }
 
 function canDevDone(task: TaskRow): boolean {
-    return !!task.taken_by_user_id && !task.dev_done_at && !queuedActionFor(task.id);
+    return !!task.taken_by_user_id && !task.dev_done_at && !hasPendingAction(task);
 }
 
-/** Row buttons select the row first so the drawer hosts the worklog and plan panels. */
-function rowAction(task: TaskRow, action: 'take' | 'dev_done' | 'worklog' | 'add_to_plan') {
+/** Row buttons select the row first so the drawer hosts the worklog, plan and assign panels. */
+function rowAction(task: TaskRow, action: TaskActionKind) {
+    if (action === 'assign') {
+        if (!isSelected(task)) void openTask(task);
+        showWorklog.value = false;
+        showAddToPlan.value = false;
+        showAssign.value = true;
+        void nextTick(() => assignSelect.value?.focus());
+        return;
+    }
     if (action === 'worklog' || action === 'add_to_plan') {
         if (!isSelected(task)) void openTask(task);
+        showAssign.value = false;
         showWorklog.value = action === 'worklog';
         showAddToPlan.value = action === 'add_to_plan';
         return;
@@ -467,7 +531,7 @@ function handleKeydown(event: KeyboardEvent) {
                                         class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300 dark:hover:bg-rose-900"
                                         :aria-label="`Ambil alih dari ${takerLabel(task)}`"
                                         v-if="canTakeOver(task)"
-                                        @click.stop="rowAction(task, 'take')"
+                                        @click.stop="rowAction(task, 'takeover')"
                                     >
                                         <svg
                                             class="h-3.5 w-3.5"
@@ -487,6 +551,32 @@ function handleKeydown(event: KeyboardEvent) {
                                         <span
                                             class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
                                             >{{ `Ambil alih dari ${takerLabel(task)}` }}</span
+                                        >
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 dark:hover:bg-indigo-900"
+                                        aria-label="Tugaskan ke..."
+                                        v-if="canAssign(task)"
+                                        @click.stop="rowAction(task, 'assign')"
+                                    >
+                                        <svg
+                                            class="h-3.5 w-3.5"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            aria-hidden="true"
+                                        >
+                                            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                                            <circle cx="9" cy="7" r="4" />
+                                            <path d="M19 8v6M22 11h-6" />
+                                        </svg>
+                                        <span
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            >Tugaskan ke...</span
                                         >
                                     </button>
                                     <button
@@ -908,7 +998,7 @@ function handleKeydown(event: KeyboardEvent) {
                             type="button"
                             class="inline-flex items-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300 dark:hover:bg-rose-900"
                             v-if="canTakeOver(selectedTask)"
-                            @click="handleTaskAction(selectedTask, 'take')"
+                            @click="handleTaskAction(selectedTask, 'takeover')"
                         >
                             <svg
                                 class="h-4 w-4"
@@ -975,6 +1065,37 @@ function handleKeydown(event: KeyboardEvent) {
                             </svg>
                             Tambah ke Plan
                         </button>
+                    </div>
+
+                    <div
+                        v-if="canAssign(selectedTask)"
+                        class="mt-3 rounded-md border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900 dark:bg-indigo-950/30"
+                        :class="showAssign ? 'ring-2 ring-indigo-400' : ''"
+                    >
+                        <label for="assign-employee" class="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                            Tugaskan ke developer
+                        </label>
+                        <div class="mt-1 flex items-center gap-2">
+                            <select
+                                id="assign-employee"
+                                ref="assignSelect"
+                                v-model.number="assignTargetId"
+                                class="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                            >
+                                <option :value="null" disabled>Pilih developer</option>
+                                <option v-for="employee in employees" :key="employee.id" :value="employee.id">
+                                    {{ employee.name }}
+                                </option>
+                            </select>
+                            <button
+                                type="button"
+                                class="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 dark:hover:bg-indigo-900"
+                                :disabled="assignTargetId === null"
+                                @click="submitAssign(selectedTask)"
+                            >
+                                Tugaskan
+                            </button>
+                        </div>
                     </div>
 
                     <p

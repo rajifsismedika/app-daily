@@ -68,3 +68,35 @@ async fn both_roles_hold_plans_create_after_the_sync(app: Application) {
         assert!(allowed, "{role} should hold plans.create");
     }
 }
+
+#[laravel::test]
+async fn every_role_holds_tasks_takeover_after_the_sync(app: Application) {
+    app.command_args(["roles:sync"]).await.assert_successful();
+
+    for (username, role, expected) in [("member.user", "anggota", true), ("lead.user", "lead", true)] {
+        let user = User::factory().taskmgr(username).create().await.expect("user created");
+        user.assign_role(role).await.expect("role assigned");
+
+        let allowed = user
+            .can(spatie_permission::permission_to("tasks.takeover"), ())
+            .await
+            .expect("permission checked");
+        assert_eq!(allowed, expected, "{role} holds tasks.takeover");
+    }
+}
+
+#[laravel::test]
+async fn only_leads_hold_tasks_assign_after_the_sync(app: Application) {
+    app.command_args(["roles:sync"]).await.assert_successful();
+
+    for (username, role, expected) in [("member.user", "anggota", false), ("lead.user", "lead", true)] {
+        let user = User::factory().taskmgr(username).create().await.expect("user created");
+        user.assign_role(role).await.expect("role assigned");
+
+        let allowed = user
+            .can(spatie_permission::permission_to("tasks.assign"), ())
+            .await
+            .expect("permission checked");
+        assert_eq!(allowed, expected, "{role} holds tasks.assign");
+    }
+}

@@ -16,6 +16,7 @@ use laravel::prelude::*;
 use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::Valid;
 use serde::Serialize;
+use spatie_permission::permission_to;
 
 const EXPORT_LIMIT: u64 = 10_000;
 const UNASSIGNED: &str = "__unassigned__";
@@ -79,6 +80,13 @@ pub struct FilterOptions {
     pub assignees: Vec<String>,
 }
 
+#[derive(Serialize)]
+pub struct EmployeeOption {
+    pub id: u64,
+    pub name: String,
+    pub taskmgr_user_id: String,
+}
+
 pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>) -> laravel::Result<Page> {
     let products = synced_products().await?;
     let codes = product_codes(&products);
@@ -113,6 +121,9 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
     let worklog_entries = worklogs::recent_entries(&user).await?;
     let worklog_session = worklogs::session_ready(&user).await?;
     let can_add_to_plan = plans::can_create(&user).await?;
+    let can_take_over = can_take_over(&user).await?;
+    let can_assign = can_assign(&user).await?;
+    let employees = assignable_employees().await?;
     let current_taskmgr_user_id = user.taskmgr_user_id.clone();
 
     head::merge(Head::new().title("Task"));
@@ -127,6 +138,9 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
             worklogs => worklog_entries,
             worklog_session,
             can_add_to_plan,
+            can_take_over,
+            can_assign,
+            employees,
             current_taskmgr_user_id,
         },
     ))
@@ -556,6 +570,38 @@ fn date_cell_opt(date: Option<Timestamp>) -> String {
     date.map(date_cell).unwrap_or_default()
 }
 
+/// Whether the page may offer the takeover button at all; the action re-checks per task.
+async fn can_take_over(user: &User) -> laravel::Result<bool> {
+    Ok(user.can(permission_to("tasks.takeover"), ()).await.unwrap_or(false))
+}
+
+/// Whether the page may offer the assign control at all; the action re-checks per task.
+async fn can_assign(user: &User) -> laravel::Result<bool> {
+    Ok(user.can(permission_to("tasks.assign"), ()).await.unwrap_or(false))
+}
+
+/// Users with a TaskMgr account, for the assign picker. Local mirror only.
+async fn assignable_employees() -> laravel::Result<Vec<EmployeeOption>> {
+    let users = User::query()
+        .filter(User::taskmgr_user_id.is_not_null())
+        .order_by(User::name)
+        .order_by(User::id)
+        .get()
+        .await?;
+
+    Ok(users
+        .into_iter()
+        .filter_map(|user| {
+            let taskmgr_user_id = user.taskmgr_user_id?;
+            Some(EmployeeOption {
+                id: user.id,
+                name: user.name,
+                taskmgr_user_id,
+            })
+        })
+        .collect())
+}
+
 pub struct TaskPolicy;
 
 #[policy]
@@ -583,6 +629,55 @@ pub async fn take(user: Authenticated<User>, Valid(input): Valid<TaskActionInput
 
     match queue_task_action(&user, &task, TaskAction::Take).await {
         Ok(_) => Ok(Redirect::back().with("success", "Permintaan ambil task dikirim ke TaskMgr")),
+        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
+    }
+}
+
+pub async fn take_over(user: Authenticated<User>, Valid(input): Valid<TaskActionInput>) -> laravel::Result<Redirect> {
+    user.authorize(permission_to("tasks.takeover"), ()).await?;
+
+    let task = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(&input.external_id))
+        .first()
+        .await?;
+
+    let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
+
+    match queue_task_action(&user, &task, TaskAction::TakeOver).await {
+        Ok(_) => Ok(Redirect::back().with("success", "Permintaan ambil alih task dikirim ke TaskMgr")),
+        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
+    }
+}
+
+#[laravel::input]
+#[validate(authorize(TaskPolicy::manage))]
+pub struct TaskAssignInput {
+    pub external_id: String,
+    pub target_employee_id: i64,
+}
+
+pub async fn assign(user: Authenticated<User>, Valid(input): Valid<TaskAssignInput>) -> laravel::Result<Redirect> {
+    user.authorize(permission_to("tasks.assign"), ()).await?;
+
+    let task = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(&input.external_id))
+        .first()
+        .await?;
+
+    let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
+
+    match queue_task_action(
+        &user,
+        &task,
+        TaskAction::Assign {
+            target_employee_id: input.target_employee_id,
+        },
+    )
+    .await
+    {
+        Ok(_) => Ok(Redirect::back().with("success", "Permintaan tugaskan task dikirim ke TaskMgr")),
         Err(error) => Ok(Redirect::back().with("error", error.to_string())),
     }
 }
