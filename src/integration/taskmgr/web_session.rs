@@ -347,7 +347,13 @@ fn classify_assignment(response: &client::Response) -> AssignOutcome {
     if response.successful() {
         // Check response body for error flash messages (TaskMgr returns 200 with hx-trigger flash on error too)
         let text = response.text();
-        if text.contains(r#""type":"error""#) || text.contains("error") || text.contains("forbidden") || text.contains("unauthorized") || text.contains("tidak boleh") || text.contains("gagal") {
+        if text.contains(r#""type":"error""#)
+            || text.contains("error")
+            || text.contains("forbidden")
+            || text.contains("unauthorized")
+            || text.contains("tidak boleh")
+            || text.contains("gagal")
+        {
             return AssignOutcome::Rejected(format!("TaskMgr 200 but error in body: {}", excerpt(&text)));
         }
         return AssignOutcome::Assigned;
@@ -387,20 +393,20 @@ impl TakeoverGateway for TaskMgrWeb {
     ) -> AssignOutcome {
         let url = endpoint(base_url, &format!("/tasks/{external_id}/assignment"));
         // REPORTED -> preassign (preAssignedUserID), IN_DEV -> dev (targetUserID + assigneeType)
-        let (mode, form) = if task_status == "REPORTED" {
-            ("preassign", AssignmentForm {
+        let form = if task_status == "REPORTED" {
+            AssignmentForm {
                 mode: "preassign",
                 assignee_type: "", // not used for preassign
                 target_user_id: "",
                 pre_assigned_user_id: target_user_id,
-            })
+            }
         } else {
-            ("dev", AssignmentForm {
+            AssignmentForm {
                 mode: "dev",
                 assignee_type: "staff",
                 target_user_id,
                 pre_assigned_user_id: "",
-            })
+            }
         };
 
         let response = match client::post(&url)

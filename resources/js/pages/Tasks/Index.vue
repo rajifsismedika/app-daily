@@ -10,6 +10,9 @@ import {
     queryFromEcho,
     stateFromEcho,
     statusBadgeClass,
+    taskActionClass,
+    taskPillBase,
+    taskPillClass,
     type TaskFilterOptions,
     type TaskFiltersEcho,
 } from '@/components/tasks/filters';
@@ -67,6 +70,7 @@ const props = defineProps<{
     can_add_to_plan: boolean;
     can_take_over: boolean;
     can_assign: boolean;
+    can_sync_products: boolean;
     employees: EmployeeOption[];
     current_taskmgr_user_id: string | null;
 }>();
@@ -89,6 +93,10 @@ interface TimelineEntry {
 }
 
 interface TaskDetail {
+    taken_by_name?: string | null;
+    pre_assigned_name?: string | null;
+    qa_done_at?: string | null;
+    qc_done_at?: string | null;
     description: string | null;
     notes: string | null;
     priority_code: string | null;
@@ -144,6 +152,19 @@ const showAddToPlan = ref(false);
 const showAssign = ref(false);
 const assignTargetId = ref<number | null>(null);
 const assignSelect = ref<HTMLSelectElement | null>(null);
+const syncing = ref(false);
+
+async function syncFilteredProducts(): Promise<void> {
+    const productCodes = filterState.value.product;
+    if (productCodes.length === 0) return;
+
+    syncing.value = true;
+    try {
+        await router.post('/products/batch-sync', { product_codes: productCodes }, { preserveScroll: true });
+    } finally {
+        syncing.value = false;
+    }
+}
 
 // The server owns filtering, ordering and ancestor inclusion; the page only renders `props.tasks`
 // and the filter bar edits a projection of the echoed filters.
@@ -357,7 +378,11 @@ function rowAction(task: TaskRow, action: TaskActionKind) {
     void handleTaskAction(task, action);
 }
 
-const dateOnly = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+const dateOnly = new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+});
 const dateTime = new Intl.DateTimeFormat('id-ID', {
     day: '2-digit',
     month: 'short',
@@ -373,6 +398,44 @@ function formatDate(value: string | null): string {
 function formatDateTime(value: string | null): string {
     return value ? dateTime.format(new Date(value)) : '-';
 }
+
+const actionButtonBase = 'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium';
+
+/** Names come from the users mirror; the id is only a last resort so an owner is never shown as empty. */
+const takenByName = computed(
+    () =>
+        selectedTask.value?.taken_by_name ||
+        detail.value?.taken_by_name ||
+        selectedTask.value?.taken_by_user_id ||
+        null,
+);
+const preAssignedName = computed(
+    () =>
+        selectedTask.value?.pre_assigned_name ||
+        detail.value?.pre_assigned_name ||
+        selectedTask.value?.pre_assigned_user_id ||
+        null,
+);
+
+function initials(name: string | null): string {
+    const parts = (name ?? '').trim().split(/\s+/).filter(Boolean);
+
+    return ((parts[0]?.[0] ?? '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+const dateRows = computed(() => {
+    const task = selectedTask.value;
+    if (!task) return [];
+    const rows = [
+        { label: 'Terakhir diubah', value: task.updated_at },
+        { label: 'Dev Done', value: task.dev_done_at },
+        { label: 'QA Done', value: detail.value?.qa_done_at },
+        { label: 'QC Done', value: task.qc_done_at ?? detail.value?.qc_done_at },
+        { label: 'Synced At', value: task.synced_at },
+    ];
+
+    return rows.filter((row) => row.value).map((row) => ({ label: row.label, value: formatDateTime(row.value!) }));
+});
 
 function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') closeTask();
@@ -396,6 +459,16 @@ function handleKeydown(event: KeyboardEvent) {
                 >
                     Ekspor TSV
                 </a>
+                <button
+                    v-if="props.can_sync_products && filterState.product.length > 0"
+                    type="button"
+                    :disabled="syncing"
+                    class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    @click="syncFilteredProducts"
+                >
+                    <span v-if="syncing">Sinkronisasi...</span>
+                    <span v-else>Sinkronisasi Produk Terpilih</span>
+                </button>
             </div>
         </div>
 
@@ -472,21 +545,13 @@ function handleKeydown(event: KeyboardEvent) {
                                     {{ task.title }}
                                 </div>
                                 <div class="flex flex-wrap items-center gap-1 mt-0.5">
-                                    <span
-                                        class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                                    >
+                                    <span :class="[taskPillBase, taskPillClass.product]">
                                         {{ task.product_code }}
                                     </span>
-                                    <span
-                                        v-if="task.module_code"
-                                        class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300"
-                                    >
+                                    <span v-if="task.module_code" :class="[taskPillBase, taskPillClass.module]">
                                         {{ task.module_code }}
                                     </span>
-                                    <span
-                                        v-if="task.type_code"
-                                        class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300"
-                                    >
+                                    <span v-if="task.type_code" :class="[taskPillBase, taskPillClass.type]">
                                         {{ task.type_code }}
                                     </span>
                                 </div>
@@ -501,12 +566,18 @@ function handleKeydown(event: KeyboardEvent) {
                                     <span class="text-zinc-700 dark:text-zinc-300">{{ task.assignee_name }}</span>
                                 </div>
                             </td>
-                            <td class="px-2 py-1.5 text-zinc-700 dark:text-zinc-300">{{ task.reported_by_name }}</td>
+                            <td class="px-2 py-1.5 text-zinc-700 dark:text-zinc-300">
+                                {{ task.reported_by_name }}
+                            </td>
                             <td class="px-2 py-1.5 text-zinc-500">
                                 {{ formatDate(task.reported_at ?? task.created_at) }}
                             </td>
-                            <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.dev_done_at) }}</td>
-                            <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.qc_done_at) }}</td>
+                            <td class="px-2 py-1.5 text-zinc-500">
+                                {{ formatDate(task.dev_done_at) }}
+                            </td>
+                            <td class="px-2 py-1.5 text-zinc-500">
+                                {{ formatDate(task.qc_done_at) }}
+                            </td>
                             <td
                                 class="sticky right-0 z-10 whitespace-nowrap px-2 py-1.5 border-l border-zinc-200 dark:border-zinc-700"
                                 :class="
@@ -518,7 +589,8 @@ function handleKeydown(event: KeyboardEvent) {
                                 <div class="flex items-center gap-1">
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-300 dark:hover:bg-sky-900"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        :class="taskActionClass.take"
                                         aria-label="Ambil task"
                                         v-if="canTake(task)"
                                         @click.stop="rowAction(task, 'take')"
@@ -544,7 +616,8 @@ function handleKeydown(event: KeyboardEvent) {
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300 dark:hover:bg-rose-900"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        :class="taskActionClass.takeover"
                                         :aria-label="`Ambil alih dari ${takerLabel(task)}`"
                                         v-if="canTakeOver(task)"
                                         @click.stop="rowAction(task, 'takeover')"
@@ -571,7 +644,8 @@ function handleKeydown(event: KeyboardEvent) {
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 dark:hover:bg-indigo-900"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        :class="taskActionClass.assign"
                                         aria-label="Tugaskan ke..."
                                         v-if="canAssign(task)"
                                         @click.stop="rowAction(task, 'assign')"
@@ -597,7 +671,8 @@ function handleKeydown(event: KeyboardEvent) {
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 dark:hover:bg-emerald-900"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        :class="taskActionClass.devDone"
                                         aria-label="Dev Done"
                                         v-if="canDevDone(task)"
                                         @click.stop="rowAction(task, 'dev_done')"
@@ -621,7 +696,8 @@ function handleKeydown(event: KeyboardEvent) {
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300 dark:hover:bg-amber-900"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        :class="taskActionClass.worklog"
                                         aria-label="Worklog"
                                         @click.stop="rowAction(task, 'worklog')"
                                     >
@@ -645,7 +721,8 @@ function handleKeydown(event: KeyboardEvent) {
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-300 dark:hover:bg-violet-900"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        :class="taskActionClass.plan"
                                         aria-label="Tambah ke Plan"
                                         v-if="can_add_to_plan"
                                         @click.stop="rowAction(task, 'add_to_plan')"
@@ -685,7 +762,9 @@ function handleKeydown(event: KeyboardEvent) {
             <aside class="h-full w-full max-w-md overflow-y-auto bg-white p-5 shadow-xl dark:bg-zinc-900">
                 <div class="flex items-start justify-between gap-3">
                     <div>
-                        <p class="font-mono text-xs text-zinc-500">{{ selectedTask.external_id }}</p>
+                        <p class="font-mono text-xs text-zinc-500">
+                            {{ selectedTask.external_id }}
+                        </p>
                         <h2 class="mt-1 text-base font-semibold text-zinc-900 dark:text-zinc-100">
                             {{ selectedTask.title }}
                         </h2>
@@ -699,394 +778,206 @@ function handleKeydown(event: KeyboardEvent) {
                     </button>
                 </div>
 
-                <dl class="mt-4 grid grid-cols-2 gap-3 text-sm">
-                    <div>
-                        <dt class="text-xs text-zinc-500">Status</dt>
-                        <dd class="mt-0.5">
-                            <span
-                                class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
-                                :class="statusBadgeClass(selectedTask.status)"
-                            >
-                                {{ selectedTask.status }}
-                            </span>
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Severity</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ selectedTask.severity_code || '-' }}</dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Produk</dt>
-                        <dd class="mt-0.5 font-mono text-zinc-900 dark:text-zinc-100">
-                            {{ selectedTask.product_code }}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Modul</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ selectedTask.module_code || '-' }}</dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Tipe</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ selectedTask.type_code || '-' }}</dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Sistem</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ selectedTask.system }}</dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Parent</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            <button
-                                v-if="selectedTask.parent_external_id"
-                                type="button"
-                                class="font-mono text-xs text-indigo-600 hover:text-indigo-900 dark:text-indigo-400"
-                                @click="openParent(selectedTask.parent_external_id)"
-                            >
-                                ↳ {{ selectedTask.parent_external_id }}
-                            </button>
-                            <span v-else>—</span>
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Pre-assigned</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            {{ selectedTask.pre_assigned_user_id || '-' }}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Diambil oleh</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            {{ selectedTask.taken_by_user_id || '-' }}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Dilaporkan</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            {{ formatDateTime(selectedTask.reported_at ?? selectedTask.created_at) }}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Terakhir diubah</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            {{ formatDateTime(selectedTask.updated_at) }}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Dev Done</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            {{ formatDateTime(selectedTask.dev_done_at) }}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">QC Done</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            {{ formatDateTime(selectedTask.qc_done_at) }}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="text-xs text-zinc-500">Synced At</dt>
-                        <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                            {{ formatDateTime(selectedTask.synced_at) }}
-                        </dd>
-                    </div>
-                </dl>
-
-                <!-- Local assignment history -->
-                <section class="space-y-1 text-sm" aria-label="Riwayat assignee">
-                    <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Riwayat assignee</h5>
-                    <p v-if="assignmentEvents.length === 0" class="text-zinc-500">Belum ada perubahan terdeteksi.</p>
-                    <ol v-else class="space-y-1.5 border-l border-zinc-200 pl-3 dark:border-zinc-700">
-                        <li v-for="(event, index) in assignmentEvents" :key="`${event.detected_at}-${index}`">
-                            <p class="text-zinc-900 dark:text-zinc-100">{{ eventLabel(event) }}</p>
-                            <p class="text-xs text-zinc-500">terdeteksi {{ formatDateTime(event.detected_at) }}</p>
-                        </li>
-                    </ol>
-                    <p class="text-xs text-zinc-500">
-                        Waktu adalah saat perubahan terdeteksi aplikasi ini, bukan waktu pasti di TaskManager.
-                    </p>
-                </section>
-
-                <!-- Full detail from TaskMgr -->
-                <div class="mt-4 space-y-4 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
-                    <div v-if="detailLoading" class="flex items-center gap-2 text-zinc-500">
-                        <svg class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                            <path
-                                class="opacity-75"
-                                fill="currentColor"
-                                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                            />
-                        </svg>
-                        <span>Memuat detail dari TaskManager…</span>
-                    </div>
-                    <div
-                        v-else-if="detailStale"
-                        class="rounded-md bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                <div class="mt-3 flex flex-wrap items-center gap-1.5">
+                    <span
+                        class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                        :class="statusBadgeClass(selectedTask.status)"
                     >
-                        {{ detailStale }}
-                    </div>
-                    <div
-                        v-else-if="detailError"
-                        class="rounded-md bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                        {{ selectedTask.status }}
+                    </span>
+                    <span :class="[taskPillBase, taskPillClass.product]">{{ selectedTask.product_code }}</span>
+                    <span v-if="selectedTask.module_code" :class="[taskPillBase, taskPillClass.module]">{{
+                        selectedTask.module_code
+                    }}</span>
+                    <span v-if="selectedTask.type_code" :class="[taskPillBase, taskPillClass.type]">{{
+                        selectedTask.type_code
+                    }}</span>
+                    <span v-if="selectedTask.severity_code" :class="[taskPillBase, taskPillClass.product]">{{
+                        selectedTask.severity_code
+                    }}</span>
+                    <button
+                        v-if="selectedTask.parent_external_id"
+                        type="button"
+                        class="font-mono text-xs text-indigo-600 hover:text-indigo-900 dark:text-indigo-400"
+                        @click="openParent(selectedTask.parent_external_id)"
                     >
-                        {{ detailError }}
-                    </div>
-
-                    <template v-if="detail">
-                        <div v-if="detail.description" class="space-y-1">
-                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Deskripsi</h5>
-                            <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">{{ detail.description }}</p>
-                        </div>
-
-                        <div v-if="detail.notes" class="space-y-1">
-                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Catatan</h5>
-                            <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">{{ detail.notes }}</p>
-                        </div>
-
-                        <dl class="grid grid-cols-2 gap-3">
-                            <div>
-                                <dt class="text-xs text-zinc-500">Prioritas</dt>
-                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                                    {{ detail.priority_code || '-' }}
-                                </dd>
-                            </div>
-                            <div>
-                                <dt class="text-xs text-zinc-500">Kompleksitas</dt>
-                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
-                                    {{ detail.complexity_code || '-' }}
-                                </dd>
-                            </div>
-                            <div>
-                                <dt class="text-xs text-zinc-500">Iterasi</dt>
-                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ detail.iteration_count }}</dd>
-                            </div>
-                            <div>
-                                <dt class="text-xs text-zinc-500">Diskusi</dt>
-                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ detail.discussion_count }}</dd>
-                            </div>
-                            <div v-if="detail.release_status">
-                                <dt class="text-xs text-zinc-500">Status Rilis</dt>
-                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ detail.release_status }}</dd>
-                            </div>
-                            <div v-if="detail.on_hold_reason">
-                                <dt class="text-xs text-zinc-500">Alasan Hold</dt>
-                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">{{ detail.on_hold_reason }}</dd>
-                            </div>
-                        </dl>
-
-                        <div v-if="detail.tags?.length" class="space-y-1">
-                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Tags</h5>
-                            <div class="flex flex-wrap gap-1">
-                                <span
-                                    v-for="tag in detail.tags"
-                                    :key="tag"
-                                    class="inline-flex items-center rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                                >
-                                    {{ tag }}
-                                </span>
-                            </div>
-                        </div>
-
-                        <div v-if="detail.links?.length" class="space-y-1">
-                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Tautan</h5>
-                            <ul class="space-y-1">
-                                <li v-for="link in detail.links" :key="link.url">
-                                    <a
-                                        :href="link.url"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        class="text-sm text-indigo-600 underline hover:text-indigo-900 dark:text-indigo-400"
-                                        >{{ link.label }}</a
-                                    >
-                                </li>
-                            </ul>
-                        </div>
-
-                        <div v-if="detail.jam_links?.length" class="space-y-1">
-                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Jam.dev</h5>
-                            <ul class="space-y-1">
-                                <li v-for="link in detail.jam_links" :key="link.url">
-                                    <a
-                                        :href="link.url"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        class="text-sm text-indigo-600 underline hover:text-indigo-900 dark:text-indigo-400"
-                                        >🎥 {{ link.label }}</a
-                                    >
-                                </li>
-                            </ul>
-                        </div>
-
-                        <div v-if="detail.attachments?.length" class="space-y-1">
-                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Lampiran</h5>
-                            <ul class="space-y-1">
-                                <li v-for="att in detail.attachments" :key="att.name">
-                                    <span class="text-zinc-700 dark:text-zinc-300">{{ att.name }}</span>
-                                    <span v-if="att.meta" class="ml-2 text-xs text-zinc-500">{{ att.meta }}</span>
-                                </li>
-                            </ul>
-                        </div>
-
-                        <div v-if="detail.timeline?.length" class="space-y-1">
-                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Timeline</h5>
-                            <ol class="space-y-2 border-l border-zinc-200 pl-3 dark:border-zinc-700">
-                                <li
-                                    v-for="(entry, index) in detail.timeline"
-                                    :key="`${entry.kind}-${entry.iteration}-${index}`"
-                                >
-                                    <p class="text-zinc-900 dark:text-zinc-100">
-                                        {{ entry.kind }}
-                                        <span v-if="entry.iteration > 0" class="text-xs text-zinc-500"
-                                            >(iterasi {{ entry.iteration }})</span
-                                        >
-                                    </p>
-                                    <p class="text-xs text-zinc-500">
-                                        {{ formatDateTime(entry.at)
-                                        }}<template v-if="entry.by_name"> · {{ entry.by_name }}</template>
-                                    </p>
-                                </li>
-                            </ol>
-                        </div>
-
-                        <div class="space-y-2">
-                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Diskusi</h5>
-                            <p v-if="discussion.length === 0" class="text-zinc-500">
-                                <template v-if="detail.discussion_count > 0">
-                                    {{ detail.discussion_count }} pesan diskusi tidak dapat dimuat dari TaskManager.
-                                </template>
-                                <template v-else>Belum ada diskusi.</template>
-                            </p>
-                            <ul v-else class="space-y-3">
-                                <li
-                                    v-for="msg in discussion"
-                                    :key="msg.id"
-                                    class="border-b border-zinc-200 pb-3 dark:border-zinc-800"
-                                >
-                                    <div class="flex items-center gap-2">
-                                        <span class="font-medium text-zinc-900 dark:text-zinc-100">{{
-                                            msg.author
-                                        }}</span>
-                                        <span class="text-xs text-zinc-500">{{ formatDateTime(msg.created_at) }}</span>
-                                    </div>
-                                    <p class="mt-1 whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
-                                        {{ msg.text }}
-                                    </p>
-                                </li>
-                            </ul>
-                        </div>
-                    </template>
+                        ↳ {{ selectedTask.parent_external_id }}
+                    </button>
                 </div>
 
-                <!-- TaskMgr Web Link & Actions -->
-                <div class="mt-4 pt-4 border-t border-zinc-200 dark:border-zinc-800">
-                    <div class="flex flex-wrap items-center gap-2 mb-3">
-                        <a
-                            :href="`https://taskmanager.apps.sismedika.com/tasks/${encodeURIComponent(selectedTask.external_id)}`"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    <div class="flex items-center gap-1.5" title="Diambil">
+                        <span class="text-[11px] text-zinc-500">Diambil</span>
+                        <span
+                            v-if="takenByName"
+                            class="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 py-0.5 pl-0.5 pr-2 text-xs font-medium text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200"
                         >
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                                />
-                            </svg>
-                            Buka di TaskManager
-                        </a>
+                            <span
+                                class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 text-[10px] font-semibold"
+                                >{{ initials(takenByName) }}</span
+                            >
+                            {{ takenByName }}
+                        </span>
+                        <span v-else class="text-xs text-zinc-400 dark:text-zinc-500">Belum ada</span>
                     </div>
+                    <div class="flex items-center gap-1.5" title="Pre-assigned">
+                        <span class="text-[11px] text-zinc-500">Pre-assigned</span>
+                        <span
+                            v-if="preAssignedName"
+                            class="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 py-0.5 pl-0.5 pr-2 text-xs font-medium text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200"
+                        >
+                            <span
+                                class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 text-[10px] font-semibold"
+                                >{{ initials(preAssignedName) }}</span
+                            >
+                            {{ preAssignedName }}
+                        </span>
+                        <span v-else class="text-xs text-zinc-400 dark:text-zinc-500">Belum ada</span>
+                    </div>
+                </div>
 
-                    <div class="flex flex-wrap items-center gap-2">
+                <!-- Actions -->
+                <div class="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                    <div class="flex flex-wrap items-center gap-1.5">
                         <button
                             type="button"
-                            class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                            :class="[actionButtonBase, taskActionClass.take]"
                             v-if="canTake(selectedTask)"
                             @click="handleTaskAction(selectedTask, 'take')"
                         >
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"
-                                />
+                            <svg
+                                class="h-3.5 w-3.5"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                            >
+                                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                                <circle cx="9" cy="7" r="4" />
+                                <path d="M19 8v6M22 11h-6" />
                             </svg>
                             Ambil
                         </button>
-
                         <button
                             type="button"
-                            class="inline-flex items-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300 dark:hover:bg-rose-900"
+                            :class="[actionButtonBase, taskActionClass.takeover]"
                             v-if="canTakeOver(selectedTask)"
                             @click="handleTaskAction(selectedTask, 'takeover')"
                         >
                             <svg
-                                class="h-4 w-4"
+                                class="h-3.5 w-3.5"
+                                viewBox="0 0 24 24"
                                 fill="none"
                                 stroke="currentColor"
-                                viewBox="0 0 24 24"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
                                 aria-hidden="true"
                             >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M8 7h12m0 0-4-4m4 4-4 4M16 17H4m0 0 4-4m-4 4 4 4"
-                                />
+                                <path d="m17 2 4 4-4 4" />
+                                <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+                                <path d="m7 22-4-4 4-4" />
+                                <path d="M21 13v1a4 4 0 0 1-4 4H3" />
                             </svg>
                             Ambil alih dari {{ takerLabel(selectedTask) }}
                         </button>
-
                         <button
                             type="button"
-                            class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                            :class="[actionButtonBase, taskActionClass.assign]"
+                            v-if="canAssign(selectedTask)"
+                            @click="rowAction(selectedTask, 'assign')"
+                        >
+                            <svg
+                                class="h-3.5 w-3.5"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                            >
+                                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                                <circle cx="9" cy="7" r="4" />
+                                <path d="M19 8v6M22 11h-6" />
+                            </svg>
+                            Tugaskan
+                        </button>
+                        <button
+                            type="button"
+                            :class="[actionButtonBase, taskActionClass.devDone]"
+                            v-if="canDevDone(selectedTask)"
                             @click="handleTaskAction(selectedTask, 'dev_done')"
                         >
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M5 13l4 4L19 7"
-                                />
+                            <svg
+                                class="h-3.5 w-3.5"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                            >
+                                <path d="M20 6 9 17l-5-5" />
                             </svg>
                             Dev Done
                         </button>
-
                         <button
                             type="button"
-                            class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                            :class="[actionButtonBase, taskActionClass.worklog]"
                             @click="handleTaskAction(selectedTask, 'worklog')"
                         >
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M12 8v13m0-13V6a2 2 0 112 2h-2m0 0v13m0-13a2 2 0 10-2 2h2"
-                                />
+                            <svg
+                                class="h-3.5 w-3.5"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                            >
+                                <circle cx="12" cy="12" r="9" />
+                                <path d="M12 7v5l3 2" />
                             </svg>
                             Worklog
                         </button>
-
                         <button
                             type="button"
-                            class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                            :class="[actionButtonBase, taskActionClass.plan]"
                             v-if="can_add_to_plan"
                             @click="handleTaskAction(selectedTask, 'add_to_plan')"
                         >
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M12 6v6m0 0v6m0-6h6m-6 0H6"
-                                />
+                            <svg
+                                class="h-3.5 w-3.5"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                            >
+                                <rect x="3" y="4" width="18" height="18" rx="2" />
+                                <path d="M16 2v4M8 2v4M3 10h18M12 14v4M10 16h4" />
                             </svg>
                             Tambah ke Plan
                         </button>
+                        <a
+                            :href="`https://taskmanager.apps.sismedika.com/tasks/${encodeURIComponent(selectedTask.external_id)}`"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            :class="[
+                                actionButtonBase,
+                                'border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800',
+                            ]"
+                        >
+                            Buka di TaskManager
+                        </a>
                     </div>
 
                     <div
@@ -1157,6 +1048,219 @@ function handleKeydown(event: KeyboardEvent) {
                         @update:model-value="showAddToPlan = $event"
                         @close="showAddToPlan = false"
                     />
+                </div>
+
+                <div class="mt-4 space-y-4 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
+                    <div v-if="detailLoading" class="flex items-center gap-2 text-zinc-500">
+                        <svg class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                            <path
+                                class="opacity-75"
+                                fill="currentColor"
+                                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                            />
+                        </svg>
+                        <span>Memuat detail dari TaskManager…</span>
+                    </div>
+                    <div
+                        v-else-if="detailStale"
+                        class="rounded-md bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                    >
+                        {{ detailStale }}
+                    </div>
+                    <div
+                        v-else-if="detailError"
+                        class="rounded-md bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                    >
+                        {{ detailError }}
+                    </div>
+
+                    <template v-if="detail">
+                        <div v-if="detail.description" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Deskripsi</h5>
+                            <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
+                                {{ detail.description }}
+                            </p>
+                        </div>
+
+                        <div v-if="detail.notes" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Catatan</h5>
+                            <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
+                                {{ detail.notes }}
+                            </p>
+                        </div>
+
+                        <dl class="grid grid-cols-2 gap-3">
+                            <div>
+                                <dt class="text-xs text-zinc-500">Prioritas</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                    {{ detail.priority_code || '-' }}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt class="text-xs text-zinc-500">Kompleksitas</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                    {{ detail.complexity_code || '-' }}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt class="text-xs text-zinc-500">Iterasi</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                    {{ detail.iteration_count }}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt class="text-xs text-zinc-500">Diskusi</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                    {{ detail.discussion_count }}
+                                </dd>
+                            </div>
+                            <div v-if="detail.release_status">
+                                <dt class="text-xs text-zinc-500">Status Rilis</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                    {{ detail.release_status }}
+                                </dd>
+                            </div>
+                            <div v-if="detail.on_hold_reason">
+                                <dt class="text-xs text-zinc-500">Alasan Hold</dt>
+                                <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                    {{ detail.on_hold_reason }}
+                                </dd>
+                            </div>
+                        </dl>
+
+                        <div v-if="detail.tags?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Tags</h5>
+                            <div class="flex flex-wrap gap-1">
+                                <span
+                                    v-for="tag in detail.tags"
+                                    :key="tag"
+                                    class="inline-flex items-center rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                                >
+                                    {{ tag }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div v-if="detail.links?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Tautan</h5>
+                            <ul class="space-y-1">
+                                <li v-for="link in detail.links" :key="link.url">
+                                    <a
+                                        :href="link.url"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        class="text-sm text-indigo-600 underline hover:text-indigo-900 dark:text-indigo-400"
+                                        >{{ link.label }}</a
+                                    >
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div v-if="detail.jam_links?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Jam.dev</h5>
+                            <ul class="space-y-1">
+                                <li v-for="link in detail.jam_links" :key="link.url">
+                                    <a
+                                        :href="link.url"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        class="text-sm text-indigo-600 underline hover:text-indigo-900 dark:text-indigo-400"
+                                        >🎥 {{ link.label }}</a
+                                    >
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div v-if="detail.attachments?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Lampiran</h5>
+                            <ul class="space-y-1">
+                                <li v-for="att in detail.attachments" :key="att.name">
+                                    <span class="text-zinc-700 dark:text-zinc-300">{{ att.name }}</span>
+                                    <span v-if="att.meta" class="ml-2 text-xs text-zinc-500">{{ att.meta }}</span>
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div class="space-y-2">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Komentar</h5>
+                            <p v-if="discussion.length === 0" class="text-zinc-500">
+                                <template v-if="detail.discussion_count > 0">
+                                    {{ detail.discussion_count }} pesan diskusi tidak dapat dimuat dari TaskManager.
+                                </template>
+                                <template v-else>Belum ada diskusi.</template>
+                            </p>
+                            <ul v-else class="space-y-3">
+                                <li
+                                    v-for="msg in discussion"
+                                    :key="msg.id"
+                                    class="border-b border-zinc-200 pb-3 dark:border-zinc-800"
+                                >
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-medium text-zinc-900 dark:text-zinc-100">{{
+                                            msg.author
+                                        }}</span>
+                                        <span class="text-xs text-zinc-500">{{ formatDateTime(msg.created_at) }}</span>
+                                    </div>
+                                    <p class="mt-1 whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
+                                        {{ msg.text }}
+                                    </p>
+                                </li>
+                            </ul>
+                        </div>
+                    </template>
+
+                    <!-- Dates -->
+                    <dl v-if="dateRows.length" class="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                        <div v-for="row in dateRows" :key="row.label">
+                            <dt class="text-zinc-500">{{ row.label }}</dt>
+                            <dd class="mt-0.5 text-zinc-900 dark:text-zinc-100">
+                                {{ row.value }}
+                            </dd>
+                        </div>
+                    </dl>
+
+                    <template v-if="detail">
+                        <div v-if="detail.timeline?.length" class="space-y-1">
+                            <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Timeline</h5>
+                            <ol class="space-y-2 border-l border-zinc-200 pl-3 dark:border-zinc-700">
+                                <li
+                                    v-for="(entry, index) in detail.timeline"
+                                    :key="`${entry.kind}-${entry.iteration}-${index}`"
+                                >
+                                    <p class="text-zinc-900 dark:text-zinc-100">
+                                        {{ entry.kind }}
+                                        <span v-if="entry.iteration > 0" class="text-xs text-zinc-500"
+                                            >(iterasi {{ entry.iteration }})</span
+                                        >
+                                    </p>
+                                    <p class="text-xs text-zinc-500">
+                                        {{ formatDateTime(entry.at)
+                                        }}<template v-if="entry.by_name"> · {{ entry.by_name }}</template>
+                                    </p>
+                                </li>
+                            </ol>
+                        </div>
+                    </template>
+
+                    <!-- Local assignment history -->
+                    <section class="space-y-1 text-sm" aria-label="Riwayat assignee">
+                        <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Riwayat assignee</h5>
+                        <p v-if="assignmentEvents.length === 0" class="text-zinc-500">
+                            Belum ada perubahan terdeteksi.
+                        </p>
+                        <ol v-else class="space-y-1.5 border-l border-zinc-200 pl-3 dark:border-zinc-700">
+                            <li v-for="(event, index) in assignmentEvents" :key="`${event.detected_at}-${index}`">
+                                <p class="text-zinc-900 dark:text-zinc-100">
+                                    {{ eventLabel(event) }}
+                                </p>
+                                <p class="text-xs text-zinc-500">terdeteksi {{ formatDateTime(event.detected_at) }}</p>
+                            </li>
+                        </ol>
+                        <p class="text-xs text-zinc-500">
+                            Waktu adalah saat perubahan terdeteksi aplikasi ini, bukan waktu pasti di TaskManager.
+                        </p>
+                    </section>
                 </div>
             </aside>
         </div>

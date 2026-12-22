@@ -1,9 +1,20 @@
 @import 'tailwindcss';
 
+/* Theme is class-driven: the OS preference is only a fallback before the stored choice loads. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @source '../js';
 @source not '../../src';
 @source not '../../storage';
 @source not '../../target';
+
+:root {
+    color-scheme: light;
+}
+
+.dark {
+    color-scheme: dark;
+}
 
 @theme {
     --font-sans:
@@ -15,111 +26,106 @@
 /*
  * Dark-mode contrast layer. Unlayered rules beat Tailwind's @layer utilities,
  * so no !important is needed. Selectors match class patterns used in resources/js.
+ * Scoped to the `.dark` class on <html> so the toggle wins over the OS preference.
  */
-@media (prefers-color-scheme: dark) {
-    :root {
-        color-scheme: dark;
-    }
+.dark,
+.dark body {
+    background-color: #09090b; /* zinc-950 */
+    color: #f4f4f5; /* zinc-100 */
+}
 
-    html,
-    body {
-        background-color: #09090b; /* zinc-950 */
-        color: #f4f4f5; /* zinc-100 */
-    }
+/* Dim text utilities (often used without a dark: pair) */
+.dark .text-zinc-400,
+.dark .text-zinc-500,
+.dark .text-zinc-600,
+.dark .text-zinc-700 {
+    color: #d4d4d8; /* zinc-300 */
+}
 
-    /* Dim text utilities (often used without a dark: pair) */
-    .text-zinc-400,
-    .text-zinc-500,
-    .text-zinc-600,
-    .text-zinc-700 {
-        color: #d4d4d8; /* zinc-300 */
-    }
+.dark .text-zinc-900 {
+    color: #f4f4f5; /* zinc-100 */
+}
 
-    .text-zinc-900 {
-        color: #f4f4f5; /* zinc-100 */
-    }
+/* Unstyled links */
+.dark a:not([class]) {
+    color: #a5b4fc; /* indigo-300 */
+}
 
-    /* Unstyled links */
-    a:not([class]) {
-        color: #a5b4fc; /* indigo-300 */
-    }
+.dark a:not([class]):hover {
+    color: #c7d2fe; /* indigo-200 */
+}
 
-    a:not([class]):hover {
-        color: #c7d2fe; /* indigo-200 */
-    }
+/* Form controls */
+.dark input:not([type='checkbox']):not([type='radio']),
+.dark textarea,
+.dark select {
+    background-color: #18181b; /* zinc-900 */
+    color: #f4f4f5;
+    border-color: #52525b; /* zinc-600 */
+}
 
-    /* Form controls */
-    input:not([type='checkbox']):not([type='radio']),
-    textarea,
-    select {
-        background-color: #18181b; /* zinc-900 */
-        color: #f4f4f5;
-        border-color: #52525b; /* zinc-600 */
-    }
+.dark input::placeholder,
+.dark textarea::placeholder {
+    color: #a1a1aa; /* zinc-400 */
+    opacity: 1;
+}
 
-    input::placeholder,
-    textarea::placeholder {
-        color: #a1a1aa; /* zinc-400 */
-        opacity: 1;
-    }
+.dark input:focus,
+.dark textarea:focus,
+.dark select:focus {
+    border-color: #818cf8; /* indigo-400 */
+    box-shadow: 0 0 0 2px #818cf8;
+}
 
-    input:focus,
-    textarea:focus,
-    select:focus {
-        border-color: #818cf8; /* indigo-400 */
-        box-shadow: 0 0 0 2px #818cf8;
-    }
+.dark input:disabled,
+.dark textarea:disabled,
+.dark select:disabled {
+    opacity: 0.7;
+    cursor: not-allowed;
+}
 
-    input:disabled,
-    textarea:disabled,
-    select:disabled {
-        opacity: 0.7;
-        cursor: not-allowed;
-    }
+/* Secondary (bordered, formerly white) buttons and popover list items */
+.dark button[class*='border-zinc-300'],
+.dark button[class*='border-zinc-200'] {
+    background-color: #27272a; /* zinc-800 */
+    color: #f4f4f5;
+    border-color: #71717a; /* zinc-500 */
+}
 
-    /* Secondary (bordered, formerly white) buttons and popover list items */
-    button[class*='border-zinc-300'],
-    button[class*='border-zinc-200'] {
-        background-color: #27272a; /* zinc-800 */
-        color: #f4f4f5;
-        border-color: #71717a; /* zinc-500 */
-    }
+.dark button[class*='border-zinc-300']:hover:not(:disabled),
+.dark button[class*='border-zinc-200']:hover:not(:disabled) {
+    background-color: #3f3f46; /* zinc-700 */
+    border-color: #a1a1aa; /* zinc-400 */
+}
 
-    button[class*='border-zinc-300']:hover:not(:disabled),
-    button[class*='border-zinc-200']:hover:not(:disabled) {
-        background-color: #3f3f46; /* zinc-700 */
-        border-color: #a1a1aa; /* zinc-400 */
-    }
+/* Primary zinc buttons: light fill, dark text */
+.dark button[class*='bg-zinc-900'],
+.dark a[class*='bg-zinc-900'] {
+    background-color: #f4f4f5;
+    color: #18181b;
+}
 
-    /* Primary zinc buttons: light fill, dark text */
-    button[class*='bg-zinc-900'],
-    a[class*='bg-zinc-900'] {
-        background-color: #f4f4f5;
-        color: #18181b;
-    }
+.dark button[class*='bg-zinc-900']:hover:not(:disabled) {
+    background-color: #d4d4d8;
+}
 
-    button[class*='bg-zinc-900']:hover:not(:disabled) {
-        background-color: #d4d4d8;
-    }
+/* Icon/ghost buttons */
+.dark button[class*='bg-transparent'],
+.dark button[class*='hover:bg-zinc-100'] {
+    color: #d4d4d8;
+}
 
-    /* Icon/ghost buttons */
-    button[class*='bg-transparent'],
-    button[class*='hover:bg-zinc-100'] {
-        color: #d4d4d8;
-    }
+/* Disabled stays legible */
+.dark button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
 
-    /* Disabled stays legible */
-    button:disabled {
-        opacity: 0.6;
-        cursor: not-allowed;
-    }
+.dark :focus-visible {
+    outline: 2px solid #818cf8; /* indigo-400 */
+    outline-offset: 2px;
+}
 
-    :focus-visible {
-        outline: 2px solid #818cf8; /* indigo-400 */
-        outline-offset: 2px;
-    }
-
-    * {
-        scrollbar-color: #52525b #09090b;
-    }
+.dark * {
+    scrollbar-color: #52525b #09090b;
 }

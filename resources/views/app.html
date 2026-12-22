@@ -9,6 +9,13 @@
             href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600|instrument-serif:400,400i"
         />
 
+        <script>
+            (function () {
+                try {
+                    document.documentElement.classList.toggle('dark', localStorage.getItem('theme') === 'dark');
+                } catch (e) {}
+            })();
+        </script>
         {{ vite("resources/js/app.ts", "resources/js/pages/" ~ page.component ~ ".vue") }} {{ inertia_head }}
     </head>
     <body class="antialiased">

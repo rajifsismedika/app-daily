@@ -123,6 +123,7 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
     let can_add_to_plan = plans::can_create(&user).await?;
     let can_take_over = can_take_over(&user).await?;
     let can_assign = can_assign(&user).await?;
+    let can_sync_products = user.can(permission_to("products.sync"), ()).await.unwrap_or(false);
     let employees = assignable_employees().await?;
     let current_taskmgr_user_id = user.taskmgr_user_id.clone();
 
@@ -140,6 +141,7 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
             can_add_to_plan,
             can_take_over,
             can_assign,
+            can_sync_products,
             employees,
             current_taskmgr_user_id,
         },
@@ -760,7 +762,10 @@ pub struct TaskDetail {
     pub reported_at: Option<String>,
     pub reported_by_name: Option<String>,
     pub taken_at: Option<String>,
+    pub taken_by_user_id: Option<String>,
     pub taken_by_name: Option<String>,
+    pub pre_assigned_user_id: Option<String>,
+    pub pre_assigned_name: Option<String>,
     pub dev_done_at: Option<String>,
     pub qa_taken_at: Option<String>,
     pub qa_taken_by_name: Option<String>,
@@ -1019,7 +1024,10 @@ fn task_detail(task: &TaskMgrTask, names: &std::collections::HashMap<String, Str
             task.reported_by_display_name.as_deref(),
         ),
         taken_at: task.taken_at.clone(),
+        taken_by_user_id: task.taken_by_user_id.clone().filter(|id| !id.trim().is_empty()),
         taken_by_name: resolve_name(names, task.taken_by_user_id.as_deref(), None),
+        pre_assigned_user_id: task.pre_assigned_user_id.clone().filter(|id| !id.trim().is_empty()),
+        pre_assigned_name: resolve_name(names, task.pre_assigned_user_id.as_deref(), None),
         dev_done_at: task.dev_done_at.clone(),
         qa_taken_at: task.qa_taken_at.clone(),
         qa_taken_by_name: resolve_name(names, task.qa_taken_by_user_id.as_deref(), None),

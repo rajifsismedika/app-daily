@@ -334,6 +334,10 @@ fn validate(input: &CaptureInput) -> Result<()> {
     if input.product_code.trim().is_empty() {
         return Err(Error::msg("Produk tidak boleh kosong"));
     }
+    // TaskMgr requires a module on every create; the existing-ticket path never creates a task.
+    if input.existing_task_id.is_none() && input.module_code.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        return Err(Error::msg("Modul wajib diisi untuk support baru"));
+    }
     if !SOURCES.contains(&input.source.as_str()) {
         return Err(Error::msg(format!("Sumber tidak dikenal: {}", input.source)));
     }

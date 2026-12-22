@@ -369,7 +369,7 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                             </label>
 
                             <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Modul (opsional)
+                                Modul (wajib)
                                 <input
                                     v-model="form.module_code"
                                     type="text"

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Link, router, usePage } from '@inertiajs/vue3';
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import BaseDropdown from '@/components/ui/BaseDropdown.vue';
+import { applyTheme, persistTheme, storedTheme } from '@/theme';
 
 interface NavLink {
     label: string;
@@ -69,6 +70,20 @@ const linkClass = (href: string) =>
         ? 'font-medium text-zinc-900 dark:text-zinc-100'
         : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100';
 
+const isDark = ref(false);
+
+onMounted(() => {
+    isDark.value = storedTheme() === 'dark';
+});
+
+function toggleTheme(): void {
+    const next = isDark.value ? 'light' : 'dark';
+
+    isDark.value = next === 'dark';
+    applyTheme(next);
+    persistTheme(next);
+}
+
 const mobileOpen = ref(false);
 const stopNavigate = router.on('navigate', () => {
     mobileOpen.value = false;
@@ -115,6 +130,26 @@ onBeforeUnmount(stopNavigate);
                     <p v-if="auth" class="hidden text-xs whitespace-nowrap text-zinc-500 sm:block dark:text-zinc-400">
                         {{ auth.name }} · {{ auth.level }}
                     </p>
+
+                    <button
+                        type="button"
+                        class="rounded border border-zinc-300 p-1.5 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+                        :aria-label="isDark ? 'Ganti ke mode terang' : 'Ganti ke mode gelap'"
+                        :aria-pressed="isDark"
+                        :title="isDark ? 'Mode gelap aktif' : 'Mode terang aktif'"
+                        @click="toggleTheme"
+                    >
+                        <svg v-if="isDark" class="size-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                            <path
+                                d="M10 2a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1Zm4.22 2.78a1 1 0 0 1 1.42 1.42l-.71.71a1 1 0 1 1-1.42-1.42l.71-.71ZM17 9a1 1 0 1 1 0 2h-1a1 1 0 1 1 0-2h1ZM5.22 6.2a1 1 0 0 1 0 1.42l-.71.71A1 1 0 0 1 3.1 6.91l.71-.71a1 1 0 0 1 1.41 0ZM5.22 15.22l.71.71a1 1 0 1 1-1.42 1.42l-.71-.71a1 1 0 1 1 1.42-1.42ZM17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 0a5 5 0 1 0-10 0 5 5 0 0 0 10 0Z"
+                                clip-rule="evenodd"
+                                fill-rule="evenodd"
+                            />
+                        </svg>
+                        <svg v-else class="size-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                            <path d="M17.293 13.293A8 8 0 0 1 6.707 2.707a8.001 8.001 0 1 0 10.586 10.586Z" />
+                        </svg>
+                    </button>
 
                     <Link
                         href="/logout"

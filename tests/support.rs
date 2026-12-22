@@ -189,6 +189,22 @@ async fn capture_writes_the_note_the_plan_row_and_the_task_intent(_app: Applicat
 }
 
 #[laravel::test]
+async fn a_new_support_without_a_module_is_refused(_app: Application) {
+    let user = user_with_taskmgr_id("dev.support", "tm-dev-1").await;
+    let _queue = fake();
+
+    let mut note = input(user.id as i64, "Printer macet di loket 2");
+    note.module_code = None;
+
+    let error = capture(&taskmgr_config(), note)
+        .await
+        .expect_err("TaskMgr requires a module on create");
+
+    assert!(error.to_string().contains("Modul"), "unexpected message: {error}");
+    assert_eq!(SupportCapture::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
 async fn publish_creates_the_task_links_both_refs_and_queues_one_worklog(_app: Application) {
     let user = user_with_taskmgr_id("dev.support", "tm-dev-1").await;
 

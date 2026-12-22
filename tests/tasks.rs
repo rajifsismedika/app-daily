@@ -738,6 +738,49 @@ async fn task_detail_endpoint_returns_live_data_and_writes_cache(app: Applicatio
 }
 
 #[laravel::test]
+async fn task_detail_endpoint_resolves_taken_by_and_pre_assigned_names(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-1", "IN_DEV", "Test Task").await;
+    for (name, taskmgr_id) in [("dev.taker", "tm-taker"), ("dev.pre", "tm-pre")] {
+        let created = User::factory().taskmgr(name).create().await.expect("user created");
+        let mut created = created;
+        laravel::model::update!(created {
+            taskmgr_user_id: Some(taskmgr_id.to_string()),
+        })
+        .await
+        .expect("taskmgr id stored");
+    }
+    let taker = User::query()
+        .filter(User::taskmgr_user_id.eq("tm-taker"))
+        .first()
+        .await
+        .expect("query")
+        .expect("taker exists");
+    let pre = User::query()
+        .filter(User::taskmgr_user_id.eq("tm-pre"))
+        .first()
+        .await
+        .expect("query")
+        .expect("pre exists");
+
+    let mut payload = task_payload();
+    payload["takenByUserID"] = json!("tm-taker");
+    payload["preAssignedUserID"] = json!("tm-pre");
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-1", payload)
+        .with("*/api/v1/tasks/TSK-1/discussion*", discussion_payload());
+
+    let body: serde_json::Value = app.get("/tasks/TSK-1/detail").acting_as(&user).await.json();
+
+    assert_eq!(body["task"]["taken_by_user_id"], "tm-taker");
+    assert_eq!(body["task"]["taken_by_name"], taker.name);
+    assert_eq!(body["task"]["pre_assigned_user_id"], "tm-pre");
+    assert_eq!(body["task"]["pre_assigned_name"], pre.name);
+}
+
+#[laravel::test]
 async fn task_detail_endpoint_returns_cached_data_when_taskmgr_unreachable(app: Application) {
     let user = member().await;
     let alpha = synced_product("PRD-ALPHA", "Alpha").await;

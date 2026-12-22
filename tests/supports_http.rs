@@ -356,6 +356,7 @@ async fn duplicate_correlation_returns_existing_row_idempotent(app: Application)
         .from("/supports")
         .form(&[
             ("product_code", "PRD-1"),
+            ("module_code", "MOD-1"),
             ("problem", "Printer macet di loket 2"),
             ("source", "qa"),
             ("hours", "1.50"),
@@ -369,6 +370,7 @@ async fn duplicate_correlation_returns_existing_row_idempotent(app: Application)
         .from("/supports")
         .form(&[
             ("product_code", "PRD-1"),
+            ("module_code", "MOD-1"),
             ("problem", "Printer  macet  di loket 2"),
             ("source", "qa"),
             ("hours", "1.50"),

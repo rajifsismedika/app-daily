@@ -7,9 +7,11 @@ use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::authenticate::service_token;
 use crate::integration::taskmgr::tasks::TaskMgrTask;
 
-/// TaskMgr requires a type and a priority on every create, and has no support-specific value yet,
-/// so both stay fixed until the API behaviour is understood (execution plan §5.6).
-const TYPE_CODE: &str = "IMPROVEMENT";
+/// TaskMgr forces `typeCode=ANALYSIS` on every `isSupport=true` create (verified against the live API:
+/// sending IMPROVEMENT returned a task with `typeCode: ANALYSIS`). Support tasks also carry no severity,
+/// so `SEVERITY_CODE` is accepted but ignored. Both stay fixed until the API grows a support-specific value
+/// (execution plan §5.6).
+const TYPE_CODE: &str = "ANALYSIS";
 const PRIORITY_CODE: &str = "NORMAL";
 const SEVERITY_CODE: &str = "LOW";
 

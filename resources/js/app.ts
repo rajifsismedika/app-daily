@@ -2,6 +2,9 @@ import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/vue3';
 
 import AppLayout from '@/layouts/AppLayout.vue';
+import { applyTheme, storedTheme } from '@/theme';
+
+applyTheme(storedTheme());
 
 const pagesWithoutLayout = new Set(['Auth/Login', 'Error', 'Welcome']);
 

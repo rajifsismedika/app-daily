@@ -158,7 +158,14 @@ export function statusBadgeClass(status: string): string {
 }
 
 export function emptyFilterState(): TaskFilterState {
-    return { product: [], status: [], assignee: [], q: '', dates: {}, sort: DEFAULT_SORT };
+    return {
+        product: [],
+        status: [],
+        assignee: [],
+        q: '',
+        dates: {},
+        sort: DEFAULT_SORT,
+    };
 }
 
 export function stateFromEcho(echo: TaskFiltersEcho): TaskFilterState {
@@ -229,3 +236,24 @@ function statusQuery(selection: string[], statuses: string[]): string {
 
     return selection.join(',');
 }
+
+/** Pills for product / module / type, shared by the list's Judul cell and the detail drawer. */
+export const taskPillBase = 'inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium';
+export const taskPillClass = {
+    product: 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+    module: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300',
+    type: 'bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300',
+} as const;
+
+/** Colors of the action buttons, shared by the list's Aksi column and the detail drawer. */
+export const taskActionClass = {
+    take: 'border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-300 dark:hover:bg-sky-900',
+    takeover:
+        'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300 dark:hover:bg-rose-900',
+    assign: 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 dark:hover:bg-indigo-900',
+    devDone:
+        'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 dark:hover:bg-emerald-900',
+    worklog:
+        'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300 dark:hover:bg-amber-900',
+    plan: 'border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-300 dark:hover:bg-violet-900',
+} as const;
