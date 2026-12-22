@@ -91,6 +91,7 @@ pub trait TakeoverGateway {
         session: &WebSession,
         external_id: &str,
         target_user_id: &str,
+        task_status: &str,
     ) -> impl Future<Output = AssignOutcome> + Send;
 }
 
@@ -112,14 +113,18 @@ struct WorklogForm<'a> {
     hours: &'a str,
 }
 
-/// TaskMgr's web assign/reassign form: only the dev lane (`mode=dev`, staff assignee) is used.
+/// TaskMgr's web assign/reassign form.
+/// - preassign: uses preAssignedUserID (for REPORTED tasks)
+/// - dev: uses targetUserID + assigneeType=staff (for IN_DEV tasks)
 #[derive(Serialize)]
 struct AssignmentForm<'a> {
     mode: &'a str,
-    #[serde(rename = "assigneeType")]
+    #[serde(rename = "assigneeType", skip_serializing_if = "str::is_empty")]
     assignee_type: &'a str,
-    #[serde(rename = "targetUserID")]
+    #[serde(rename = "targetUserID", skip_serializing_if = "str::is_empty")]
     target_user_id: &'a str,
+    #[serde(rename = "preAssignedUserID", skip_serializing_if = "str::is_empty")]
+    pre_assigned_user_id: &'a str,
 }
 
 /// Disable redirect following so we can inspect Set-Cookie and Location headers.
@@ -378,12 +383,24 @@ impl TakeoverGateway for TaskMgrWeb {
         session: &WebSession,
         external_id: &str,
         target_user_id: &str,
+        task_status: &str,
     ) -> AssignOutcome {
         let url = endpoint(base_url, &format!("/tasks/{external_id}/assignment"));
-        let form = AssignmentForm {
-            mode: "dev",
-            assignee_type: "staff",
-            target_user_id,
+        // REPORTED -> preassign (preAssignedUserID), IN_DEV -> dev (targetUserID + assigneeType)
+        let (mode, form) = if task_status == "REPORTED" {
+            ("preassign", AssignmentForm {
+                mode: "preassign",
+                assignee_type: "", // not used for preassign
+                target_user_id: "",
+                pre_assigned_user_id: target_user_id,
+            })
+        } else {
+            ("dev", AssignmentForm {
+                mode: "dev",
+                assignee_type: "staff",
+                target_user_id,
+                pre_assigned_user_id: "",
+            })
         };
 
         let response = match client::post(&url)

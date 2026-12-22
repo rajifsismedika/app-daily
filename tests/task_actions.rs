@@ -130,6 +130,7 @@ impl TakeoverGateway for FakeTakeover {
         _session: &WebSession,
         _external_id: &str,
         _target_user_id: &str,
+        _task_status: &str,
     ) -> WebAssignOutcome {
         WebAssignOutcome::Unreachable("not faked".to_string())
     }
@@ -139,7 +140,7 @@ impl TakeoverGateway for FakeTakeover {
 #[derive(Clone)]
 struct FakeAssign {
     outcome: WebAssignOutcome,
-    calls: Arc<Mutex<Vec<(String, String, String)>>>,
+    calls: Arc<Mutex<Vec<(String, String, String, String)>>>,
 }
 
 impl FakeAssign {
@@ -150,7 +151,7 @@ impl FakeAssign {
         }
     }
 
-    fn calls(&self) -> Vec<(String, String, String)> {
+    fn calls(&self) -> Vec<(String, String, String, String)> {
         self.calls.lock().expect("calls lock").clone()
     }
 }
@@ -166,18 +167,20 @@ impl TakeoverGateway for FakeAssign {
         session: &WebSession,
         external_id: &str,
         target_user_id: &str,
+        task_status: &str,
     ) -> impl std::future::Future<Output = WebAssignOutcome> + Send {
         let outcome = self.outcome.clone();
         let calls = self.calls.clone();
         let cookie = session.cookie.clone();
         let external_id = external_id.to_string();
         let target_user_id = target_user_id.to_string();
+        let task_status = task_status.to_string();
 
         async move {
             calls
                 .lock()
                 .expect("calls lock")
-                .push((cookie, external_id, target_user_id));
+                .push((cookie, external_id, target_user_id, task_status));
             outcome
         }
     }

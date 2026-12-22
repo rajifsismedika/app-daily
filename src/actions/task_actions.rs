@@ -288,12 +288,21 @@ async fn deliver_assign<G: TakeoverGateway>(
         return fail_outbox(outbox, "Outbox tugaskan tanpa target_user_id", None).await;
     };
 
+    // Fetch task status to choose the right assignment mode (preassign for REPORTED, dev for IN_DEV).
+    let task_status = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(external_id))
+        .first()
+        .await?
+        .map(|t| t.status)
+        .unwrap_or_else(|| "REPORTED".to_string());
+
     let Some(session) = load_web_session(employee_id).await? else {
         return fail_outbox(outbox, SESSION_EXPIRED, None).await;
     };
 
     match gateway
-        .post_assignment(&taskmgr.base_url, &session, external_id, &target_user_id)
+        .post_assignment(&taskmgr.base_url, &session, external_id, &target_user_id, &task_status)
         .await
     {
         WebAssignOutcome::Assigned => {
