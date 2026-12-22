@@ -335,10 +335,16 @@ fn classify_assignment(response: &client::Response) -> AssignOutcome {
         if location.contains("/login") {
             return AssignOutcome::SessionExpired;
         }
+        // Redirect to non-login: assume TaskMgr accepted (htmx pattern)
         return AssignOutcome::Assigned;
     }
 
     if response.successful() {
+        // Check response body for error flash messages (TaskMgr returns 200 with hx-trigger flash on error too)
+        let text = response.text();
+        if text.contains(r#""type":"error""#) || text.contains("error") || text.contains("forbidden") || text.contains("unauthorized") || text.contains("tidak boleh") || text.contains("gagal") {
+            return AssignOutcome::Rejected(format!("TaskMgr 200 but error in body: {}", excerpt(&text)));
+        }
         return AssignOutcome::Assigned;
     }
 
