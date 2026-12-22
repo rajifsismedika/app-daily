@@ -1,8 +1,10 @@
+use laravel::http::client;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use serde_json::json;
 
 use app::actions::roles::sync_roles_and_permissions;
-use app::models::{Product, TaskCache, User};
+use app::models::{Product, TaskCache, TaskDetailCache, User};
 use spatie_permission::HasRoles;
 
 async fn member() -> User {
@@ -118,6 +120,49 @@ async fn task_taken_by(product_code: &str, external_id: &str, user_id: &str) -> 
         .expect("task created")
 }
 
+fn service_login_payload() -> serde_json::Value {
+    json!({
+        "accessToken": "service-token",
+        "tokenType": "Bearer",
+        "expiresAt": "2026-12-31T00:00:00Z",
+        "user": { "id": "svc-1", "username": "kpi-service" },
+        "permissions": {}
+    })
+}
+
+fn task_payload() -> serde_json::Value {
+    json!({
+        "taskID": "TSK-1", "title": "Printer rilis", "description": "Setup APM KIOSK ke AppStore",
+        "status": "IN_DEV", "productCode": "MelawaiProduct", "moduleCode": "MlwAnjunganMandiri",
+        "typeCode": "IMPROVEMENT", "severityCode": "LOW", "priorityCode": "NORMAL",
+        "complexityCode": "UNKNOWN", "iterationCount": 1, "discussionCount": 3,
+        "releaseStatus": "RELEASED",
+        "reportedAt": "2026-12-15T09:35:25Z", "takenAt": "2026-12-15T09:38:28Z",
+        "timeline": [
+            { "type": "REPORTED", "at": "2026-12-15T09:35:25Z", "iteration": 0, "byUserID": "u-1", "byName": "Ani Lestari" },
+            { "type": "TAKEN", "at": "2026-12-15T09:38:28Z", "iteration": 1 }
+        ]
+    })
+}
+
+fn discussion_payload() -> serde_json::Value {
+    json!({
+        "taskID": "TSK-1",
+        "total": 1,
+        "loaded": 1,
+        "limit": 100,
+        "items": [{
+            "id": "msg-1",
+            "taskID": "TSK-1",
+            "authorUserID": "u-1",
+            "authorUsername": "ani",
+            "authorDisplayName": "Ani Lestari",
+            "text": "Sudah saya cek di AppStore Connect",
+            "createdAt": "2026-06-02T09:15:00Z"
+        }]
+    })
+}
+
 #[laravel::test]
 async fn guests_are_redirected_to_login(app: Application) {
     app.get("/tasks").await.assert_redirect_to("/login");
@@ -200,6 +245,7 @@ async fn the_product_filter_narrows_to_the_selected_products(app: Application) {
         .acting_as(&user)
         .await
         .assert_inertia()
+        .component("Tasks/Index")
         .has_count("tasks", 2);
 }
 
@@ -647,4 +693,178 @@ async fn the_task_page_offers_assignment_to_leads_with_employees_having_a_taskmg
         .has_count("employees", 1)
         .equals("employees.0.name", target.name)
         .equals("employees.0.taskmgr_user_id", "tm-target-1");
+}
+
+/// Task detail endpoint tests
+
+#[laravel::test]
+async fn task_detail_endpoint_returns_live_data_and_writes_cache(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-1", "OPEN", "Test Task").await;
+
+    let http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-1", task_payload())
+        .with("*/api/v1/tasks/TSK-1/discussion*", discussion_payload());
+
+    let response = app.get("/tasks/TSK-1/detail").acting_as(&user).await;
+
+    response.assert_ok();
+    let body: serde_json::Value = response.json();
+
+    assert_eq!(body["available"], true);
+    assert_eq!(body["stale"], false);
+    assert!(body["cached_at"].is_null());
+    assert_eq!(body["task"]["external_id"], "TSK-1");
+    assert_eq!(body["task"]["title"], "Printer rilis");
+    assert_eq!(body["discussion"].as_array().unwrap().len(), 1);
+
+    // Verify cache was written
+    let cache = TaskDetailCache::query()
+        .filter(TaskDetailCache::system.eq("taskmgr"))
+        .filter(TaskDetailCache::external_id.eq("TSK-1"))
+        .first()
+        .await
+        .expect("query cache");
+    assert!(cache.is_some(), "cache row should exist after live fetch");
+    let cache = cache.unwrap();
+    assert_eq!(cache.system, "taskmgr");
+    assert_eq!(cache.external_id, "TSK-1");
+    assert!(cache.task.get("external_id").unwrap().as_str().unwrap() == "TSK-1");
+    assert_eq!(cache.discussion.as_array().unwrap().len(), 1);
+
+    http.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-1"));
+}
+
+#[laravel::test]
+async fn task_detail_endpoint_returns_cached_data_when_taskmgr_unreachable(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-2", "OPEN", "Cached Task").await;
+
+    // First call: live success to populate cache
+    let _http1 = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-2", task_payload())
+        .with("*/api/v1/tasks/TSK-2/discussion*", discussion_payload());
+
+    let response1 = app.get("/tasks/TSK-2/detail").acting_as(&user).await;
+
+    response1.assert_ok();
+    let body1: serde_json::Value = response1.json();
+    assert_eq!(body1["stale"], false);
+
+    // Second call: TaskMgr returns error, should fall back to cache
+    let http2 = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-2", 500u16);
+
+    let response2 = app.get("/tasks/TSK-2/detail").acting_as(&user).await;
+
+    response2.assert_ok();
+    let body2: serde_json::Value = response2.json();
+
+    assert_eq!(body2["available"], true);
+    assert_eq!(body2["stale"], true);
+    assert!(body2["cached_at"].is_string());
+    assert!(
+        body2["message"]
+            .as_str()
+            .unwrap()
+            .contains("TaskManager tidak dapat dihubungi")
+    );
+    assert_eq!(body2["task"]["external_id"], "TSK-1"); // cached task_id from payload
+    assert_eq!(body2["discussion"].as_array().unwrap().len(), 1);
+
+    http2.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-2"));
+}
+
+#[laravel::test]
+async fn task_detail_endpoint_does_not_fallback_when_taskmgr_returns_404(app: Application) {
+    let user = member().await;
+    let _alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    // Create cache entry first
+    let now = laravel::now();
+    TaskDetailCache::create()
+        .system("taskmgr".to_string())
+        .external_id("TSK-404".to_string())
+        .task(json!({"external_id": "TSK-404", "title": "Cached"}))
+        .discussion(json!([]))
+        .fetched_at(now)
+        .await
+        .expect("cache created");
+
+    let http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-404", 404u16);
+
+    let response = app.get("/tasks/TSK-404/detail").acting_as(&user).await;
+
+    response.assert_ok();
+    let body: serde_json::Value = response.json();
+
+    assert_eq!(body["available"], false);
+    assert_eq!(body["message"], "Task tidak ditemukan di TaskManager");
+    assert!(body["task"].is_null());
+
+    http.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-404"));
+}
+
+#[laravel::test]
+async fn task_detail_endpoint_returns_unavailable_when_no_cache_and_taskmgr_down(app: Application) {
+    let user = member().await;
+
+    let http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-NOCACHE", 503u16);
+
+    let response = app.get("/tasks/TSK-NOCACHE/detail").acting_as(&user).await;
+
+    response.assert_ok();
+    let body: serde_json::Value = response.json();
+
+    assert_eq!(body["available"], false);
+    assert_eq!(body["message"], "Detail TaskManager tidak dapat dimuat");
+    assert!(body["task"].is_null());
+    assert_eq!(body["stale"], false);
+    assert!(body["cached_at"].is_null());
+
+    http.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-NOCACHE"));
+}
+
+#[laravel::test]
+async fn task_detail_endpoint_stores_cache_even_when_discussion_fails(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    task_row(&alpha.product_code, "TSK-3", "OPEN", "Discussion Fail Task").await;
+
+    // Task detail succeeds, discussion fails
+    let http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-3", task_payload())
+        .with("*/api/v1/tasks/TSK-3/discussion*", 500u16);
+
+    let response = app.get("/tasks/TSK-3/detail").acting_as(&user).await;
+
+    response.assert_ok();
+    let body: serde_json::Value = response.json();
+
+    assert_eq!(body["available"], true);
+    assert_eq!(body["stale"], false);
+    assert_eq!(body["task"]["external_id"], "TSK-1");
+    assert_eq!(body["discussion"].as_array().unwrap().len(), 0); // discussion failed, empty array
+
+    // Cache should still be written with empty discussion
+    let cache = TaskDetailCache::query()
+        .filter(TaskDetailCache::system.eq("taskmgr"))
+        .filter(TaskDetailCache::external_id.eq("TSK-3"))
+        .first()
+        .await
+        .expect("query cache");
+    assert!(cache.is_some());
+    let cache = cache.unwrap();
+    assert_eq!(cache.discussion.as_array().unwrap().len(), 0);
+
+    http.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-3"));
 }

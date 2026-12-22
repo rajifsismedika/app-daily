@@ -5,7 +5,7 @@ use crate::http::handlers::{plans, worklogs};
 use crate::integration::taskmgr::{
     TaskMgrAttachment, TaskMgrMessage, TaskMgrTask, fetch_task_detail, fetch_task_discussion,
 };
-use crate::models::{Product, TaskCache, User};
+use crate::models::{Product, TaskCache, TaskDetailCache, User};
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::config::Section;
 use laravel::db::{self, Builder, Condition, col};
@@ -15,7 +15,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::Valid;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use spatie_permission::permission_to;
 
 const EXPORT_LIMIT: u64 = 10_000;
@@ -707,6 +707,11 @@ pub struct TaskDetailResponse {
     pub discussion: Vec<DiscussionMessage>,
     /// Local change-detection history; present even when TaskMgr is unreachable.
     pub assignment_events: Vec<AssignmentEventRow>,
+    /// True when the response comes from the local cache because TaskMgr was unreachable.
+    pub stale: bool,
+    /// Timestamp of the cached data when stale is true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_at: Option<String>,
 }
 
 impl TaskDetailResponse {
@@ -717,11 +722,13 @@ impl TaskDetailResponse {
             task: None,
             discussion: Vec::new(),
             assignment_events: Vec::new(),
+            stale: false,
+            cached_at: None,
         }
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, Default)]
 pub struct TaskDetail {
     pub external_id: String,
     pub title: String,
@@ -764,7 +771,7 @@ pub struct TaskDetail {
     pub updated_at: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct TimelineEntry {
     pub kind: String,
     pub at: Option<String>,
@@ -772,19 +779,19 @@ pub struct TimelineEntry {
     pub by_name: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct TaskLink {
     pub label: String,
     pub url: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct TaskAttachment {
     pub name: String,
     pub meta: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct DiscussionMessage {
     pub id: String,
     pub author: String,
@@ -799,49 +806,134 @@ pub async fn detail(
 ) -> laravel::Result<Response> {
     let assignment_events = recent_for_task("taskmgr", &external_id).await?;
 
-    let task = match fetch_task_detail(&taskmgr, &external_id).await {
-        Ok(Some(task)) => task,
+    // Try live fetch from TaskMgr
+    let fetch_result = fetch_task_detail(&taskmgr, &external_id).await;
+
+    match fetch_result {
+        Ok(Some(task)) => {
+            // Live fetch succeeded - fetch discussion and upsert cache
+            let messages = match fetch_task_discussion(&taskmgr, &external_id).await {
+                Ok(messages) => messages,
+                Err(error) => {
+                    tracing::warn!(%error, %external_id, "TaskMgr discussion could not be loaded");
+                    Vec::new()
+                }
+            };
+
+            let names = employee_names(&task_people(&task, &messages)).await?;
+            let task_detail = task_detail(&task, &names);
+            let discussion: Vec<DiscussionMessage> = messages
+                .iter()
+                .map(|message| discussion_message(message, &names))
+                .collect();
+
+            // Upsert cache (best effort - don't fail the response on cache errors)
+            let now: laravel::time::Timestamp = laravel::now().into();
+            if let Err(e) = upsert_task_detail_cache("taskmgr", &external_id, &task_detail, &discussion, now).await {
+                tracing::warn!(%e, %external_id, "Failed to upsert task detail cache");
+            }
+
+            Ok(Response::new(Json(TaskDetailResponse {
+                available: true,
+                message: None,
+                task: Some(task_detail),
+                discussion,
+                assignment_events,
+                stale: false,
+                cached_at: None,
+            })))
+        }
         Ok(None) => {
+            // TaskMgr says task doesn't exist - don't fall back to cache
             return Ok(unavailable_response(
                 "Task tidak ditemukan di TaskManager",
                 assignment_events,
             ));
         }
         Err(error) => {
-            tracing::warn!(%error, %external_id, "TaskMgr task detail could not be loaded");
-            return Ok(unavailable_response(
-                "Detail TaskManager tidak dapat dimuat",
-                assignment_events,
-            ));
+            // TaskMgr unreachable - try cache fallback
+            tracing::warn!(%error, %external_id, "TaskMgr task detail could not be loaded; attempting cache fallback");
+
+            if let Some(cache) = TaskDetailCache::query()
+                .filter(TaskDetailCache::system.eq("taskmgr"))
+                .filter(TaskDetailCache::external_id.eq(&external_id))
+                .first()
+                .await?
+            {
+                // Cache hit - return cached data with stale flag
+                let cached_task: TaskDetail =
+                    serde_json::from_value(cache.task).unwrap_or_else(|_| TaskDetail::default());
+                let cached_discussion: Vec<DiscussionMessage> =
+                    serde_json::from_value(cache.discussion).unwrap_or_else(|_| Vec::new());
+                let cached_at_str = cache.fetched_at.to_string();
+
+                Ok(Response::new(Json(TaskDetailResponse {
+                    available: true,
+                    message: Some("TaskManager tidak dapat dihubungi. Menampilkan data tersimpan.".to_string()),
+                    task: Some(cached_task),
+                    discussion: cached_discussion,
+                    assignment_events,
+                    stale: true,
+                    cached_at: Some(cached_at_str),
+                })))
+            } else {
+                // No cache - return unavailable
+                Ok(unavailable_response(
+                    "Detail TaskManager tidak dapat dimuat",
+                    assignment_events,
+                ))
+            }
         }
-    };
-
-    let messages = match fetch_task_discussion(&taskmgr, &external_id).await {
-        Ok(messages) => messages,
-        Err(error) => {
-            tracing::warn!(%error, %external_id, "TaskMgr discussion could not be loaded");
-            Vec::new()
-        }
-    };
-
-    let names = employee_names(&task_people(&task, &messages)).await?;
-
-    Ok(Response::new(Json(TaskDetailResponse {
-        available: true,
-        message: None,
-        task: Some(task_detail(&task, &names)),
-        discussion: messages
-            .iter()
-            .map(|message| discussion_message(message, &names))
-            .collect(),
-        assignment_events,
-    })))
+    }
 }
 
 fn unavailable_response(message: &str, assignment_events: Vec<AssignmentEventRow>) -> Response {
     let mut body = TaskDetailResponse::unavailable(message);
     body.assignment_events = assignment_events;
     Response::new(Json(body))
+}
+
+/// Upsert task detail cache. Best-effort: logs warning on failure but doesn't propagate the error.
+async fn upsert_task_detail_cache(
+    system: &str,
+    external_id: &str,
+    task: &TaskDetail,
+    discussion: &[DiscussionMessage],
+    fetched_at: laravel::time::Timestamp,
+) -> laravel::Result<()> {
+    let task_json = serde_json::to_value(task)?;
+    let discussion_json = serde_json::to_value(discussion)?;
+
+    let existing = TaskDetailCache::query()
+        .filter(TaskDetailCache::system.eq(system))
+        .filter(TaskDetailCache::external_id.eq(external_id))
+        .first()
+        .await?;
+
+    match existing {
+        Some(mut cache) => {
+            use laravel::model::update;
+            update!(cache {
+                task: task_json,
+                discussion: discussion_json,
+                fetched_at,
+            })
+            .await?;
+        }
+        None => {
+            use laravel::model::create;
+            create!(TaskDetailCache {
+                system: system.to_string(),
+                external_id: external_id.to_string(),
+                task: task_json,
+                discussion: discussion_json,
+                fetched_at,
+            })
+            .await?;
+        }
+    }
+
+    Ok(())
 }
 
 fn task_people(task: &TaskMgrTask, messages: &[TaskMgrMessage]) -> Vec<String> {

@@ -121,12 +121,23 @@ interface AssignmentEvent {
     detected_at: string;
 }
 
+interface TaskDetailResponse {
+    available: boolean;
+    message: string | null;
+    task: TaskDetail | null;
+    discussion: DiscussionMessage[];
+    assignment_events: AssignmentEvent[];
+    stale: boolean;
+    cached_at: string | null;
+}
+
 const selectedTask = ref<TaskRow | null>(null);
 const assignmentEvents = ref<AssignmentEvent[]>([]);
 const detail = ref<TaskDetail | null>(null);
 const discussion = ref<DiscussionMessage[]>([]);
 const detailLoading = ref(false);
 const detailError = ref<string | null>(null);
+const detailStale = ref<string | null>(null);
 let detailRequest = 0;
 const showWorklog = ref(false);
 const showAddToPlan = ref(false);
@@ -178,12 +189,16 @@ async function openTask(task: TaskRow) {
             detailError.value = `Gagal memuat detail (server error ${response.status}). Menampilkan data tersimpan.`;
             return;
         }
-        const data = await response.json();
+        const data: TaskDetailResponse = await response.json();
         if (request !== detailRequest) return;
         assignmentEvents.value = data.assignment_events || [];
+        detailStale.value = null;
         if (data.available && data.task) {
             detail.value = data.task;
             discussion.value = data.discussion || [];
+            if (data.stale && data.cached_at) {
+                detailStale.value = `TaskManager tidak dapat dihubungi. Data terakhir dari TaskManager: ${formatDateTime(data.cached_at)}.`;
+            }
         } else {
             detailError.value = data.message || 'Detail dari TaskManager tidak tersedia. Menampilkan data tersimpan.';
         }
@@ -211,6 +226,7 @@ function closeTask() {
     discussion.value = [];
     assignmentEvents.value = [];
     detailError.value = null;
+    detailStale.value = null;
     detailLoading.value = false;
     showWorklog.value = false;
     showAddToPlan.value = false;
@@ -802,6 +818,12 @@ function handleKeydown(event: KeyboardEvent) {
                             />
                         </svg>
                         <span>Memuat detail dari TaskManager…</span>
+                    </div>
+                    <div
+                        v-else-if="detailStale"
+                        class="rounded-md bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                    >
+                        {{ detailStale }}
                     </div>
                     <div
                         v-else-if="detailError"
