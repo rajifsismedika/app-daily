@@ -132,6 +132,7 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<PlanScope>) ->
 }
 
 pub async fn store(user: Authenticated<User>, form: Valid<PlanItemInput>) -> laravel::Result<Redirect> {
+    ensure_can_create(&user).await?;
     let employee_id = planned_employee(&user, form.employee_id).await?;
     let week = scope_week(form.week);
     let fields = plan_fields(&form);
@@ -149,6 +150,8 @@ pub async fn store_from_task(
     Params(task_external_id): Params<String>,
     form: Valid<PlanFromTaskInput>,
 ) -> laravel::Result<Response> {
+    ensure_can_create(&user).await?;
+
     // Find the task in the local mirror
     let task = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
@@ -272,6 +275,19 @@ pub async fn export(user: Authenticated<User>, Query(scope): Query<PlanScope>) -
         ("content-type", "text/tab-separated-values; charset=utf-8".to_string()),
         ("content-disposition", format!("attachment; filename=\"{filename}\"")),
     ]))
+}
+
+/// Whether the user may add plan lines at all; acting for another employee also needs `plans.manage`.
+pub(crate) async fn can_create(user: &User) -> laravel::Result<bool> {
+    Ok(user.can(permission_to("plans.create"), ()).await.unwrap_or(false))
+}
+
+async fn ensure_can_create(user: &User) -> laravel::Result<()> {
+    if can_create(user).await? {
+        Ok(())
+    } else {
+        Err(laravel::abort(403))
+    }
 }
 
 async fn can_manage(user: &User) -> laravel::Result<bool> {

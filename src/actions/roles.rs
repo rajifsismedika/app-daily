@@ -20,9 +20,10 @@ impl AppRole {
 
     pub fn permissions(&self) -> &'static [&'static str] {
         match self {
-            AppRole::Anggota => &[],
+            AppRole::Anggota => &["plans.create"],
             AppRole::Lead => &[
                 "team.view",
+                "plans.create",
                 "plans.manage",
                 "evidence.verify",
                 "reviews.manage",

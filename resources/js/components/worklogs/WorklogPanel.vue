@@ -111,7 +111,7 @@ function submit() {
                     <input
                         v-model="form.hours"
                         type="number"
-                        min="0.01"
+                        min="0.25"
                         max="24"
                         step="0.25"
                         class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"

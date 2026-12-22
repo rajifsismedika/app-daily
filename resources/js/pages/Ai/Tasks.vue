@@ -217,6 +217,11 @@ async function handleGenerate() {
             proposals.value = normalizeProposals(data.proposals);
             // Select all by default
             selectedIndices.value = new Set(data.proposals.map((_, i) => i));
+            // Fresh batch: drop the previous generation's status so its items
+            // cannot grey out the new rows by index.
+            stopPolling();
+            generationId.value = null;
+            status.value = null;
             approveResults.value = {};
         } else if (!response.ok) {
             const err = await response.json();

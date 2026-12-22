@@ -1,6 +1,8 @@
+use crate::actions::task_assignment_events::{Assignees, ChangeOrigin, record_changes};
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::actions::{dev_done_task, take_task};
 use crate::integration::taskmgr::tasks::{TaskMgrTask, parse_timestamp};
+use crate::models::task_assignment_event::SOURCE_APP_ACTION;
 use crate::models::{IntegrationOutbox, TaskAssignmentHistory, TaskCache, User};
 use laravel::config::Section;
 use laravel::time::ToSpan;
@@ -60,6 +62,7 @@ pub async fn deliver_task_action(outbox_id: i64, taskmgr: &TaskMgr) -> Result<()
                 task_cache_id,
                 &actor_user_id,
                 &outbox.event_type,
+                Some(outbox.id),
             )
             .await?;
 
@@ -102,6 +105,7 @@ pub async fn apply_task_update(
     task_cache_id: i64,
     actor_user_id: &str,
     event_type: &str,
+    outbox_id: Option<i64>,
 ) -> Result<()> {
     let Some(mut cache) = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
@@ -123,6 +127,21 @@ pub async fn apply_task_update(
         }
         return Ok(());
     };
+
+    let previous = Assignees {
+        taken_by: cache.taken_by_user_id.clone(),
+        pre_assigned: cache.pre_assigned_user_id.clone(),
+    };
+    let incoming = Assignees {
+        taken_by: updated.taken_by_user_id.clone(),
+        pre_assigned: previous.pre_assigned.clone(),
+    };
+    let origin = ChangeOrigin {
+        source: SOURCE_APP_ACTION,
+        actor_user_id: Some(actor_user_id),
+        outbox_id,
+    };
+    record_changes("taskmgr", external_id, Some(&previous), &incoming, &origin).await?;
 
     laravel::model::update! {
         cache {

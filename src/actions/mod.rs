@@ -10,6 +10,7 @@ pub mod roles;
 pub mod support;
 pub mod sync;
 pub mod task_actions;
+pub mod task_assignment_events;
 pub mod taskmgr;
 pub mod team;
 pub mod worklog;

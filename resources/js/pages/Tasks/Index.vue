@@ -27,7 +27,8 @@ interface TaskRow {
     status: string;
     pre_assigned_user_id: string | null;
     taken_by_user_id: string | null;
-    assignee_name: string;
+    assignee_name: string | null;
+    reported_by_name: string | null;
     taken_by_name: string | null;
     pre_assigned_name: string | null;
     dev_done_at: string | null;
@@ -57,6 +58,8 @@ const props = defineProps<{
     task_actions: QueuedAction[];
     worklogs: WorklogEntryRow[];
     worklog_session: boolean;
+    can_add_to_plan: boolean;
+    current_taskmgr_user_id: string | null;
 }>();
 
 interface TaskLink {
@@ -99,7 +102,18 @@ interface DiscussionMessage {
     created_at: string | null;
 }
 
+interface AssignmentEvent {
+    field: string;
+    from_user_id: string | null;
+    from_name: string | null;
+    to_user_id: string | null;
+    to_name: string | null;
+    source: string;
+    detected_at: string;
+}
+
 const selectedTask = ref<TaskRow | null>(null);
+const assignmentEvents = ref<AssignmentEvent[]>([]);
 const detail = ref<TaskDetail | null>(null);
 const discussion = ref<DiscussionMessage[]>([]);
 const detailLoading = ref(false);
@@ -134,6 +148,7 @@ async function openTask(task: TaskRow) {
     showWorklog.value = false;
     detail.value = null;
     discussion.value = [];
+    assignmentEvents.value = [];
     detailError.value = null;
     detailLoading.value = true;
 
@@ -150,6 +165,7 @@ async function openTask(task: TaskRow) {
         }
         const data = await response.json();
         if (request !== detailRequest) return;
+        assignmentEvents.value = data.assignment_events || [];
         if (data.available && data.task) {
             detail.value = data.task;
             discussion.value = data.discussion || [];
@@ -178,6 +194,7 @@ function closeTask() {
     selectedTask.value = null;
     detail.value = null;
     discussion.value = [];
+    assignmentEvents.value = [];
     detailError.value = null;
     detailLoading.value = false;
     showWorklog.value = false;
@@ -192,6 +209,9 @@ function queuedActionFor(taskId: number): QueuedAction | undefined {
 async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'worklog' | 'add_to_plan') {
     try {
         if (action === 'take') {
+            if (canTakeOver(task) && !confirm(`Ambil alih task ${task.external_id} dari ${takerLabel(task)}?`)) {
+                return;
+            }
             await router.post(`/tasks/${encodeURIComponent(task.external_id)}/take`, {
                 external_id: task.external_id,
             });
@@ -210,8 +230,51 @@ async function handleTaskAction(task: TaskRow, action: 'take' | 'dev_done' | 'wo
         alert(`Gagal: ${message}`);
     }
 }
-function assigneeOf(task: TaskRow): string {
-    return task.assignee_name || 'Unassigned';
+
+function isSelected(task: TaskRow): boolean {
+    return selectedTask.value?.id === task.id;
+}
+
+function canTake(task: TaskRow): boolean {
+    return !task.taken_by_user_id && !queuedActionFor(task.id);
+}
+
+/** Taken by someone else and still open for TaskMgr's take endpoint (IN_DEV / HOLD). */
+function canTakeOver(task: TaskRow): boolean {
+    return (
+        !!task.taken_by_user_id &&
+        !!props.current_taskmgr_user_id &&
+        task.taken_by_user_id !== props.current_taskmgr_user_id &&
+        ['IN_DEV', 'HOLD'].includes(task.status) &&
+        !queuedActionFor(task.id)
+    );
+}
+
+function takerLabel(task: TaskRow): string {
+    return task.taken_by_name || task.taken_by_user_id || '-';
+}
+
+function eventLabel(event: AssignmentEvent): string {
+    const field = event.field === 'taken_by' ? 'Diambil' : 'Pre-assign';
+    const from = event.from_name ?? '—';
+    const to = event.to_name ?? '—';
+
+    return `${field}: ${from} → ${to}`;
+}
+
+function canDevDone(task: TaskRow): boolean {
+    return !!task.taken_by_user_id && !task.dev_done_at && !queuedActionFor(task.id);
+}
+
+/** Row buttons select the row first so the drawer hosts the worklog and plan panels. */
+function rowAction(task: TaskRow, action: 'take' | 'dev_done' | 'worklog' | 'add_to_plan') {
+    if (action === 'worklog' || action === 'add_to_plan') {
+        if (!isSelected(task)) void openTask(task);
+        showWorklog.value = action === 'worklog';
+        showAddToPlan.value = action === 'add_to_plan';
+        return;
+    }
+    void handleTaskAction(task, action);
 }
 
 const dateOnly = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -272,16 +335,23 @@ function handleKeydown(event: KeyboardEvent) {
                             <th class="px-2 py-1.5">Parent</th>
                             <th class="px-2 py-1.5">Judul</th>
                             <th class="px-2 py-1.5">Assignee</th>
+                            <th class="px-2 py-1.5">Pelapor</th>
                             <th class="px-2 py-1.5">Dilaporkan</th>
                             <th class="px-2 py-1.5">Dev Done</th>
                             <th class="px-2 py-1.5">QC Done</th>
+                            <th
+                                class="sticky right-0 z-10 bg-zinc-50 px-2 py-1.5 shadow-[-1px_0_0_0_theme(colors.zinc.200)] dark:bg-zinc-800 dark:shadow-[-1px_0_0_0_theme(colors.zinc.700)]"
+                            >
+                                Aksi
+                            </th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
                         <tr
                             v-for="task in flatTaskTree"
                             :key="task.id"
-                            class="cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                            class="group cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                            :class="isSelected(task) ? 'bg-indigo-50 dark:bg-indigo-950' : ''"
                             @click="openTask(task)"
                         >
                             <td class="px-2 py-1.5">
@@ -348,17 +418,155 @@ function handleKeydown(event: KeyboardEvent) {
                                         class="h-1.5 w-1.5 rounded-full"
                                         :class="task.taken_by_user_id ? 'bg-emerald-500' : 'bg-amber-500'"
                                     />
-                                    <span class="text-zinc-700 dark:text-zinc-300">{{ assigneeOf(task) }}</span>
+                                    <span class="text-zinc-700 dark:text-zinc-300">{{ task.assignee_name }}</span>
                                 </div>
                             </td>
+                            <td class="px-2 py-1.5 text-zinc-700 dark:text-zinc-300">{{ task.reported_by_name }}</td>
                             <td class="px-2 py-1.5 text-zinc-500">
                                 {{ formatDate(task.reported_at ?? task.created_at) }}
                             </td>
                             <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.dev_done_at) }}</td>
                             <td class="px-2 py-1.5 text-zinc-500">{{ formatDate(task.qc_done_at) }}</td>
+                            <td
+                                class="sticky right-0 z-10 whitespace-nowrap px-2 py-1.5 border-l border-zinc-200 dark:border-zinc-700"
+                                :class="
+                                    isSelected(task)
+                                        ? 'bg-indigo-50 dark:bg-indigo-950'
+                                        : 'bg-white group-hover:bg-zinc-50 dark:bg-zinc-900 dark:group-hover:bg-zinc-800'
+                                "
+                            >
+                                <div class="flex items-center gap-1">
+                                    <button
+                                        type="button"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-300 dark:hover:bg-sky-900"
+                                        aria-label="Ambil task"
+                                        v-if="canTake(task)"
+                                        @click.stop="rowAction(task, 'take')"
+                                    >
+                                        <svg
+                                            class="h-3.5 w-3.5"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            aria-hidden="true"
+                                        >
+                                            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                                            <circle cx="9" cy="7" r="4" />
+                                            <path d="M19 8v6M22 11h-6" />
+                                        </svg>
+                                        <span
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            >Ambil task</span
+                                        >
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300 dark:hover:bg-rose-900"
+                                        :aria-label="`Ambil alih dari ${takerLabel(task)}`"
+                                        v-if="canTakeOver(task)"
+                                        @click.stop="rowAction(task, 'take')"
+                                    >
+                                        <svg
+                                            class="h-3.5 w-3.5"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            aria-hidden="true"
+                                        >
+                                            <path d="m17 2 4 4-4 4" />
+                                            <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+                                            <path d="m7 22-4-4 4-4" />
+                                            <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+                                        </svg>
+                                        <span
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            >{{ `Ambil alih dari ${takerLabel(task)}` }}</span
+                                        >
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 dark:hover:bg-emerald-900"
+                                        aria-label="Dev Done"
+                                        v-if="canDevDone(task)"
+                                        @click.stop="rowAction(task, 'dev_done')"
+                                    >
+                                        <svg
+                                            class="h-3.5 w-3.5"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            aria-hidden="true"
+                                        >
+                                            <path d="M20 6 9 17l-5-5" />
+                                        </svg>
+                                        <span
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            >Dev Done</span
+                                        >
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300 dark:hover:bg-amber-900"
+                                        aria-label="Worklog"
+                                        @click.stop="rowAction(task, 'worklog')"
+                                    >
+                                        <svg
+                                            class="h-3.5 w-3.5"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            aria-hidden="true"
+                                        >
+                                            <circle cx="12" cy="12" r="9" />
+                                            <path d="M12 7v5l3 2" />
+                                        </svg>
+                                        <span
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            >Worklog</span
+                                        >
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-300 dark:hover:bg-violet-900"
+                                        aria-label="Tambah ke Plan"
+                                        v-if="can_add_to_plan"
+                                        @click.stop="rowAction(task, 'add_to_plan')"
+                                    >
+                                        <svg
+                                            class="h-3.5 w-3.5"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            aria-hidden="true"
+                                        >
+                                            <rect x="3" y="4" width="18" height="18" rx="2" />
+                                            <path d="M16 2v4M8 2v4M3 10h18M12 14v4M10 16h4" />
+                                        </svg>
+                                        <span
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            >Tambah ke Plan</span
+                                        >
+                                    </button>
+                                </div>
+                            </td>
                         </tr>
                         <tr v-if="flatTaskTree.length === 0">
-                            <td colspan="8" class="px-2 py-8 text-center text-sm text-zinc-500">
+                            <td colspan="10" class="px-2 py-8 text-center text-sm text-zinc-500">
                                 Tidak ada task yang cocok dengan filter.
                             </td>
                         </tr>
@@ -476,6 +684,21 @@ function handleKeydown(event: KeyboardEvent) {
                         </dd>
                     </div>
                 </dl>
+
+                <!-- Local assignment history -->
+                <section class="space-y-1 text-sm" aria-label="Riwayat assignee">
+                    <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Riwayat assignee</h5>
+                    <p v-if="assignmentEvents.length === 0" class="text-zinc-500">Belum ada perubahan terdeteksi.</p>
+                    <ol v-else class="space-y-1.5 border-l border-zinc-200 pl-3 dark:border-zinc-700">
+                        <li v-for="(event, index) in assignmentEvents" :key="`${event.detected_at}-${index}`">
+                            <p class="text-zinc-900 dark:text-zinc-100">{{ eventLabel(event) }}</p>
+                            <p class="text-xs text-zinc-500">terdeteksi {{ formatDateTime(event.detected_at) }}</p>
+                        </li>
+                    </ol>
+                    <p class="text-xs text-zinc-500">
+                        Waktu adalah saat perubahan terdeteksi aplikasi ini, bukan waktu pasti di TaskManager.
+                    </p>
+                </section>
 
                 <!-- Full detail from TaskMgr -->
                 <div class="mt-4 space-y-4 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
@@ -667,6 +890,7 @@ function handleKeydown(event: KeyboardEvent) {
                         <button
                             type="button"
                             class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                            v-if="canTake(selectedTask)"
                             @click="handleTaskAction(selectedTask, 'take')"
                         >
                             <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -678,6 +902,29 @@ function handleKeydown(event: KeyboardEvent) {
                                 />
                             </svg>
                             Ambil
+                        </button>
+
+                        <button
+                            type="button"
+                            class="inline-flex items-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-300 dark:hover:bg-rose-900"
+                            v-if="canTakeOver(selectedTask)"
+                            @click="handleTaskAction(selectedTask, 'take')"
+                        >
+                            <svg
+                                class="h-4 w-4"
+                                fill="none"
+                                stroke="currentColor"
+                                viewBox="0 0 24 24"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    stroke-width="2"
+                                    d="M8 7h12m0 0-4-4m4 4-4 4M16 17H4m0 0 4-4m-4 4 4 4"
+                                />
+                            </svg>
+                            Ambil alih dari {{ takerLabel(selectedTask) }}
                         </button>
 
                         <button
@@ -715,6 +962,7 @@ function handleKeydown(event: KeyboardEvent) {
                         <button
                             type="button"
                             class="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                            v-if="can_add_to_plan"
                             @click="handleTaskAction(selectedTask, 'add_to_plan')"
                         >
                             <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

@@ -80,6 +80,8 @@ fn tasks_payload() -> serde_json::Value {
             "devDoneAt": "2026-05-29T22:52:03Z",
             "reportedAt": "2026-05-20T08:15:00Z",
             "preAssignedUserID": "u-1",
+            "reportedByUserID": "u-9",
+            "reportedByDisplayName": "Ani Lestari",
             "isOnHold": false,
             "isDeleted": false,
             "updatedAt": "2026-05-29T22:52:03Z",
@@ -171,6 +173,8 @@ async fn upserting_the_same_task_twice_updates_one_row(_app: Application) -> lar
     let reported: laravel::time::Timestamp = "2026-05-20T08:15:00Z".parse()?;
     let tasks = TaskCache::query().filter(TaskCache::system.eq("taskmgr")).get().await?;
     assert_eq!(tasks[0].reported_at, Some(reported), "reportedAt is mirrored on create");
+    assert_eq!(tasks[0].reported_by_user_id.as_deref(), Some("u-9"));
+    assert_eq!(tasks[0].reported_by_name.as_deref(), Some("Ani Lestari"));
 
     let mut revised: TasksPage = serde_json::from_value(tasks_payload())?;
     revised.items[0].title = Some("Fix login (revised)".to_string());

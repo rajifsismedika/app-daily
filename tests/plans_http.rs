@@ -508,3 +508,27 @@ async fn invalid_priority_or_week_is_rejected(app: Application) {
         .await
         .assert_redirect_back_with_errors(&["week", "priority"]);
 }
+
+#[laravel::test]
+async fn a_user_without_plans_create_cannot_plan_from_a_task(app: Application) {
+    sync_roles_and_permissions().await.expect("roles synced");
+    let outsider = User::factory().taskmgr("no.role").create().await.expect("user created");
+    product().await;
+    task_cache(&app, PRODUCT, "TASK-321", "Tanpa izin").await;
+
+    app.post("/plans/from-task/TASK-321")
+        .acting_as(&outsider)
+        .from("/plans")
+        .json(serde_json::json!({ "week": "2026-12-14", "priority": "medium" }))
+        .await
+        .assert_status(403);
+
+    app.post("/plans")
+        .acting_as(&outsider)
+        .from("/plans")
+        .form(form(&[("week", WEEK)]))
+        .await
+        .assert_status(403);
+
+    assert!(week_rows(outsider.id as i64, WEEK).await.is_empty());
+}

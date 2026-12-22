@@ -3,6 +3,7 @@ use laravel::time::Timestamp;
 use laravel::{Result, http::client};
 use serde::{Deserialize, Serialize};
 
+use crate::actions::task_assignment_events::{Assignees, ChangeOrigin, record_changes};
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::authenticate::service_token;
 use crate::models::{TaskCache, link};
@@ -190,9 +191,22 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
         let dev_done_at = parse_timestamp(task.dev_done_at.as_deref());
         let qc_done_at = parse_timestamp(task.qc_done_at.as_deref());
         let reported_at = parse_timestamp(task.reported_at.as_deref());
+        let reported_by_user_id = task
+            .reported_by_user_id
+            .clone()
+            .filter(|value| !value.trim().is_empty());
+        let reported_by_name = task
+            .reported_by_display_name
+            .clone()
+            .filter(|value| !value.trim().is_empty());
         // TaskMgr sends an empty string for root tasks; keep only real parent references.
         let parent_external_id = task.parent_task_id.clone().filter(|value| !value.trim().is_empty());
         let is_subtask = task.is_subtask || parent_external_id.is_some();
+
+        let incoming = Assignees {
+            taken_by: task.taken_by_user_id.clone(),
+            pre_assigned: task.pre_assigned_user_id.clone(),
+        };
 
         let existing = TaskCache::query()
             .filter(TaskCache::system.eq(SYSTEM))
@@ -202,6 +216,18 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
 
         let cache_id = match existing {
             Some(mut cache) => {
+                let previous = Assignees {
+                    taken_by: cache.taken_by_user_id.clone(),
+                    pre_assigned: cache.pre_assigned_user_id.clone(),
+                };
+                record_changes(
+                    SYSTEM,
+                    &task.task_id,
+                    Some(&previous),
+                    &incoming,
+                    &ChangeOrigin::DETECTED,
+                )
+                .await?;
                 update!(cache {
                     product_code: task.product_code.clone().unwrap_or_default(),
                     module_code: task.module_code,
@@ -214,6 +240,8 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
                     dev_done_at: dev_done_at,
                     qc_done_at: qc_done_at,
                     reported_at: reported_at,
+                    reported_by_user_id: reported_by_user_id,
+                    reported_by_name: reported_by_name,
                     parent_external_id: parent_external_id.clone(),
                     is_subtask: is_subtask,
                     synced_at: Some(laravel::now()),
@@ -222,6 +250,7 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
                 cache.id
             }
             None => {
+                record_changes(SYSTEM, &task.task_id, None, &incoming, &ChangeOrigin::DETECTED).await?;
                 create!(TaskCache {
                     system: SYSTEM.to_string(),
                     external_id: task.task_id.clone(),
@@ -236,6 +265,8 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
                     dev_done_at,
                     qc_done_at,
                     reported_at,
+                    reported_by_user_id,
+                    reported_by_name,
                     parent_external_id,
                     is_subtask,
                     synced_at: Some(laravel::now()),

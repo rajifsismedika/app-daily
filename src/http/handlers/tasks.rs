@@ -1,6 +1,7 @@
 use crate::actions::task_actions::{TaskAction, queue_task_action, queued_actions};
+use crate::actions::task_assignment_events::{AssignmentEventRow, recent_for_task};
 use crate::config::services::TaskMgr;
-use crate::http::handlers::worklogs;
+use crate::http::handlers::{plans, worklogs};
 use crate::integration::taskmgr::{
     TaskMgrAttachment, TaskMgrMessage, TaskMgrTask, fetch_task_detail, fetch_task_discussion,
 };
@@ -111,6 +112,8 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
     let task_actions = queued_actions(&tasks_with_parents).await?;
     let worklog_entries = worklogs::recent_entries(&user).await?;
     let worklog_session = worklogs::session_ready(&user).await?;
+    let can_add_to_plan = plans::can_create(&user).await?;
+    let current_taskmgr_user_id = user.taskmgr_user_id.clone();
 
     head::merge(Head::new().title("Task"));
 
@@ -123,6 +126,8 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
             task_actions,
             worklogs => worklog_entries,
             worklog_session,
+            can_add_to_plan,
+            current_taskmgr_user_id,
         },
     ))
 }
@@ -467,6 +472,9 @@ async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serd
         if let Some(id) = &task.pre_assigned_user_id {
             user_ids.insert(id.clone());
         }
+        if let Some(id) = &task.reported_by_user_id {
+            user_ids.insert(id.clone());
+        }
     }
 
     // Batch fetch names from users table
@@ -492,10 +500,12 @@ async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serd
             .as_ref()
             .and_then(|id| name_map.get(id).cloned());
 
-        let assignee_name = taken_name
-            .clone()
-            .or_else(|| pre_name.clone())
-            .unwrap_or_else(|| "Unassigned".to_string());
+        let assignee_name = taken_name.clone().or_else(|| pre_name.clone());
+        let reported_by_name = task
+            .reported_by_user_id
+            .as_ref()
+            .and_then(|id| name_map.get(id).cloned())
+            .or_else(|| task.reported_by_name.clone());
 
         enriched.push(serde_json::json!({
             "id": task.id,
@@ -509,6 +519,7 @@ async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serd
             "pre_assigned_user_id": task.pre_assigned_user_id,
             "taken_by_user_id": task.taken_by_user_id,
             "assignee_name": assignee_name,
+            "reported_by_name": reported_by_name,
             "taken_by_name": taken_name,
             "pre_assigned_name": pre_name,
             "dev_done_at": task.dev_done_at,
@@ -599,6 +610,8 @@ pub struct TaskDetailResponse {
     pub message: Option<String>,
     pub task: Option<TaskDetail>,
     pub discussion: Vec<DiscussionMessage>,
+    /// Local change-detection history; present even when TaskMgr is unreachable.
+    pub assignment_events: Vec<AssignmentEventRow>,
 }
 
 impl TaskDetailResponse {
@@ -608,6 +621,7 @@ impl TaskDetailResponse {
             message: Some(message.to_string()),
             task: None,
             discussion: Vec::new(),
+            assignment_events: Vec::new(),
         }
     }
 }
@@ -688,18 +702,22 @@ pub async fn detail(
     taskmgr: Section<TaskMgr>,
     Params(external_id): Params<String>,
 ) -> laravel::Result<Response> {
+    let assignment_events = recent_for_task("taskmgr", &external_id).await?;
+
     let task = match fetch_task_detail(&taskmgr, &external_id).await {
         Ok(Some(task)) => task,
         Ok(None) => {
-            return Ok(Response::new(Json(TaskDetailResponse::unavailable(
+            return Ok(unavailable_response(
                 "Task tidak ditemukan di TaskManager",
-            ))));
+                assignment_events,
+            ));
         }
         Err(error) => {
             tracing::warn!(%error, %external_id, "TaskMgr task detail could not be loaded");
-            return Ok(Response::new(Json(TaskDetailResponse::unavailable(
+            return Ok(unavailable_response(
                 "Detail TaskManager tidak dapat dimuat",
-            ))));
+                assignment_events,
+            ));
         }
     };
 
@@ -721,7 +739,14 @@ pub async fn detail(
             .iter()
             .map(|message| discussion_message(message, &names))
             .collect(),
+        assignment_events,
     })))
+}
+
+fn unavailable_response(message: &str, assignment_events: Vec<AssignmentEventRow>) -> Response {
+    let mut body = TaskDetailResponse::unavailable(message);
+    body.assignment_events = assignment_events;
+    Response::new(Json(body))
 }
 
 fn task_people(task: &TaskMgrTask, messages: &[TaskMgrMessage]) -> Vec<String> {

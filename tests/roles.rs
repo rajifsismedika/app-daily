@@ -52,3 +52,19 @@ async fn users_role_will_not_demote_the_last_lead(app: Application) {
     let unchanged = User::find_or_fail(user.id).await.expect("reloaded");
     assert!(unchanged.has_role("lead").await.expect("has_role"));
 }
+
+#[laravel::test]
+async fn both_roles_hold_plans_create_after_the_sync(app: Application) {
+    app.command_args(["roles:sync"]).await.assert_successful();
+
+    for (username, role) in [("member.user", "anggota"), ("lead.user", "lead")] {
+        let user = User::factory().taskmgr(username).create().await.expect("user created");
+        user.assign_role(role).await.expect("role assigned");
+
+        let allowed = user
+            .can(spatie_permission::permission_to("plans.create"), ())
+            .await
+            .expect("permission checked");
+        assert!(allowed, "{role} should hold plans.create");
+    }
+}

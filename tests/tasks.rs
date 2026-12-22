@@ -1,7 +1,9 @@
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 
+use app::actions::roles::sync_roles_and_permissions;
 use app::models::{Product, TaskCache, User};
+use spatie_permission::HasRoles;
 
 async fn member() -> User {
     User::factory()
@@ -519,4 +521,54 @@ async fn switching_status_filters_returns_only_matches_plus_their_ancestors(app:
         .await
         .assert_inertia()
         .has_count("tasks", 4);
+}
+
+#[laravel::test]
+async fn the_task_page_exposes_the_reporter_and_leaves_unassigned_tasks_blank(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let now: Timestamp = laravel::now().into();
+    TaskCache::create()
+        .system("taskmgr".to_string())
+        .external_id("TSK-1".to_string())
+        .product_code(alpha.product_code.clone())
+        .title("Login gagal".to_string())
+        .status("OPEN".to_string())
+        .reported_by_name("Ani Lestari".to_string())
+        .synced_at(now)
+        .created_at(now)
+        .updated_at(now)
+        .reported_at(now)
+        .blocked(false)
+        .is_subtask(false)
+        .await
+        .expect("task created");
+
+    app.get("/tasks")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("tasks.0.reported_by_name", "Ani Lestari")
+        .equals("tasks.0.assignee_name", serde_json::Value::Null);
+}
+
+#[laravel::test]
+async fn can_add_to_plan_prop_follows_the_plans_create_permission(app: Application) {
+    let outsider = member().await;
+    app.get("/tasks")
+        .acting_as(&outsider)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .equals("can_add_to_plan", false);
+
+    sync_roles_and_permissions().await.expect("roles synced");
+    let planner = User::factory().taskmgr("planner").create().await.expect("user created");
+    planner.assign_role("anggota").await.expect("role assigned");
+    app.get("/tasks")
+        .acting_as(&planner)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
+        .equals("can_add_to_plan", true);
 }

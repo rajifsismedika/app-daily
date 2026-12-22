@@ -3,6 +3,15 @@ use crate::models::User;
 use laravel::console::{Console, command};
 use spatie_permission::HasRoles;
 
+/// Create missing roles and permissions and re-sync each role's permission set. Idempotent; run it
+/// after deploys that add permissions, since existing databases only get them through this sync.
+#[command("roles:sync")]
+pub async fn roles_sync(console: &mut Console) -> laravel::Result<u8> {
+    sync_roles_and_permissions().await?;
+    console.info("Peran dan izin disinkronkan.");
+    Ok(0)
+}
+
 #[command("users:role")]
 pub async fn users_role(
     /// The TaskMgr username.
