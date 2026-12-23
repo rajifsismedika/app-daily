@@ -23,6 +23,19 @@ async fn user_with_role(username: &str, role: &str) -> User {
     user
 }
 
+async fn member_with_plan_create(username: &str) -> User {
+    let user = user_with_role(username, "anggota").await;
+    let registrar = laravel::resolve::<spatie_permission::PermissionRegistrar>()
+        .await
+        .expect("registrar");
+    let perm = registrar
+        .find_permission("plans.create", "web")
+        .await
+        .expect("permission found");
+    user.give_permission_to(&perm).await.expect("permission given");
+    user
+}
+
 async fn product() -> Product {
     let mut product = Product::factory()
         .is_synced(true)
@@ -157,7 +170,7 @@ async fn a_member_cannot_edit_or_delete_another_employees_row(app: Application) 
 
 #[laravel::test]
 async fn a_member_creates_and_edits_their_own_row(app: Application) {
-    let member = user_with_role("dev.user", "anggota").await;
+    let member = member_with_plan_create("dev.user").await;
     let employee_id = member.id as i64;
     product().await;
 
@@ -244,7 +257,7 @@ async fn a_lead_creates_a_plan_for_another_employee(app: Application) {
 
 #[laravel::test]
 async fn an_unknown_priority_or_status_is_rejected_without_writing(app: Application) {
-    let member = user_with_role("dev.user", "anggota").await;
+    let member = member_with_plan_create("dev.user").await;
     let employee_id = member.id as i64;
     product().await;
     let row = plan_row(employee_id, WEEK, "Baris awal", "not_started").await;
@@ -364,7 +377,7 @@ async fn task_cache(_app: &Application, product_code: &str, external_id: &str, t
 
 #[laravel::test]
 async fn a_member_creates_plan_from_task(app: Application) {
-    let member = user_with_role("dev.user", "anggota").await;
+    let member = member_with_plan_create("dev.user").await;
     let employee_id = member.id as i64;
     product().await;
     task_cache(&app, PRODUCT, "TASK-123", "Rapikan login").await;
@@ -408,7 +421,7 @@ async fn a_member_creates_plan_from_task(app: Application) {
 
 #[laravel::test]
 async fn duplicate_plan_from_task_returns_409(app: Application) {
-    let member = user_with_role("dev.user", "anggota").await;
+    let member = member_with_plan_create("dev.user").await;
     let employee_id = member.id as i64;
     product().await;
     task_cache(&app, PRODUCT, "TASK-123", "Rapikan login").await;
@@ -449,7 +462,7 @@ async fn duplicate_plan_from_task_returns_409(app: Application) {
 
 #[laravel::test]
 async fn a_member_cannot_create_plan_from_task_for_another_employee(app: Application) {
-    let member = user_with_role("dev.user", "anggota").await;
+    let member = member_with_plan_create("dev.user").await;
     let other = user_with_role("other.user", "anggota").await;
     product().await;
     task_cache(&app, PRODUCT, "TASK-456", "Task lain").await;

@@ -616,6 +616,15 @@ async fn can_add_to_plan_prop_follows_the_plans_create_permission(app: Applicati
         .await
         .assert_inertia()
         .component("Tasks/Index")
+        .equals("can_add_to_plan", false);
+
+    let lead = User::factory().taskmgr("lead.user").create().await.expect("user created");
+    lead.assign_role("lead").await.expect("role assigned");
+    app.get("/tasks")
+        .acting_as(&lead)
+        .await
+        .assert_inertia()
+        .component("Tasks/Index")
         .equals("can_add_to_plan", true);
 }
 

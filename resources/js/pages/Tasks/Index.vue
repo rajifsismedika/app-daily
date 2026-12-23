@@ -356,7 +356,9 @@ function eventLabel(event: AssignmentEvent): string {
 }
 
 function canDevDone(task: TaskRow): boolean {
-    return (task.status === 'IN_DEV' || task.status === 'DEV_DONE') && !task.dev_done_at && !hasPendingAction(task);
+    // IN_DEV: selalu tampilkan tombol Dev Done (termasuk setelah QA reject, dev_done_at sudah terisi tapi status kembali IN_DEV)
+    // DEV_DONE: sudah done, jangan tampilkan
+    return task.status === 'IN_DEV' && !hasPendingAction(task);
 }
 
 /** Row buttons select the row first so the drawer hosts the worklog, plan and assign panels. */
@@ -1195,29 +1197,31 @@ function handleKeydown(event: KeyboardEvent) {
 
                         <div class="space-y-2">
                             <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Komentar</h5>
-                            <p v-if="discussion.length === 0" class="text-zinc-500">
+                            <p v-if="discussion.length === 0" class="text-zinc-500 text-sm">
                                 <template v-if="detail.discussion_count > 0">
                                     {{ detail.discussion_count }} pesan diskusi tidak dapat dimuat dari TaskManager.
                                 </template>
                                 <template v-else>Belum ada diskusi.</template>
                             </p>
-                            <ul v-else class="space-y-3">
-                                <li
+                            <div v-else class="space-y-2">
+                                <div
                                     v-for="msg in discussion"
                                     :key="msg.id"
-                                    class="border-b border-zinc-200 pb-3 dark:border-zinc-800"
+                                    class="p-2 rounded bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700"
                                 >
-                                    <div class="flex items-center gap-2">
-                                        <span class="font-medium text-zinc-900 dark:text-zinc-100">{{
+                                    <div class="flex items-center justify-between gap-2 mb-1">
+                                        <span class="font-medium text-sm text-zinc-900 dark:text-zinc-100">{{
                                             msg.author
                                         }}</span>
-                                        <span class="text-xs text-zinc-500">{{ formatDateTime(msg.created_at) }}</span>
+                                        <span class="text-xs text-zinc-500 whitespace-nowrap">{{
+                                            formatDateTime(msg.created_at)
+                                        }}</span>
                                     </div>
-                                    <p class="mt-1 whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
+                                    <p class="whitespace-pre-wrap text-sm text-zinc-700 dark:text-zinc-300">
                                         {{ msg.text }}
                                     </p>
-                                </li>
-                            </ul>
+                                </div>
+                            </div>
                         </div>
                     </template>
 

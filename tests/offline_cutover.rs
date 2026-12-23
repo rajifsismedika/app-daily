@@ -94,14 +94,14 @@ async fn outbox_of(entry: &WorklogEntry) -> IntegrationOutbox {
 
 #[laravel::test]
 async fn a_plan_and_a_worklog_are_written_while_no_external_call_is_made(app: Application) {
-    let member = member().await;
+    let lead = lead_user().await;
     product().await;
     mirrored_task().await;
     let _queue = fake();
     let offline = client::fake();
 
     app.post("/plans")
-        .acting_as(&member)
+        .acting_as(&lead)
         .from("/plans")
         .form(plan_form("Plan saat TaskMgr mati", "not_started"))
         .await
@@ -109,7 +109,7 @@ async fn a_plan_and_a_worklog_are_written_while_no_external_call_is_made(app: Ap
         .assert_session_has("success", "Rencana ditambahkan.");
 
     let plan = PlanItem::query()
-        .filter(PlanItem::employee_id.eq(member.id as i64))
+        .filter(PlanItem::employee_id.eq(lead.id as i64))
         .first()
         .await
         .expect("plan query")
@@ -117,7 +117,7 @@ async fn a_plan_and_a_worklog_are_written_while_no_external_call_is_made(app: Ap
     assert_eq!(plan.title, "Plan saat TaskMgr mati");
 
     app.put(format!("/plans/{}", plan.id))
-        .acting_as(&member)
+        .acting_as(&lead)
         .from("/plans")
         .form(plan_form("Plan saat TaskMgr mati", "in_progress"))
         .await
@@ -130,7 +130,7 @@ async fn a_plan_and_a_worklog_are_written_while_no_external_call_is_made(app: Ap
     );
 
     app.post(format!("/tasks/{TASK}/worklogs"))
-        .acting_as(&member)
+        .acting_as(&lead)
         .from("/tasks")
         .form(worklog_form())
         .await
@@ -153,13 +153,13 @@ async fn a_plan_and_a_worklog_are_written_while_no_external_call_is_made(app: Ap
 
 #[laravel::test]
 async fn a_worklog_queued_while_taskmgr_is_down_is_sent_once_it_recovers(app: Application) {
-    let member = member().await;
+    let lead = lead_user().await;
     mirrored_task().await;
     let _queue = fake();
     let offline = client::fake();
 
     app.post(format!("/tasks/{TASK}/worklogs"))
-        .acting_as(&member)
+        .acting_as(&lead)
         .from("/tasks")
         .form(worklog_form())
         .await
@@ -174,7 +174,7 @@ async fn a_worklog_queued_while_taskmgr_is_down_is_sent_once_it_recovers(app: Ap
     offline.assert_sent_count(0);
 
     store_web_session(
-        member.id as i64,
+        lead.id as i64,
         &WebSession {
             cookie: "taskmgn_session=abc; taskmgn_csrf=def".to_string(),
             csrf_token: "def".to_string(),
@@ -208,4 +208,17 @@ async fn a_worklog_queued_while_taskmgr_is_down_is_sent_once_it_recovers(app: Ap
     assert_eq!(sent.status, "sent");
     assert!(sent.sent_at.is_some());
     up.assert_sent_count(1);
+}
+
+async fn lead_user() -> User {
+    sync_roles_and_permissions().await.expect("roles synced");
+
+    let user = User::factory()
+        .taskmgr("lead.user")
+        .state(|user, _| user.level("lead"))
+        .create()
+        .await
+        .expect("user created");
+    user.assign_role("lead").await.expect("role assigned");
+    user
 }

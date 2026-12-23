@@ -416,6 +416,18 @@ fn locked_message(period: &str) -> String {
 async fn a_locked_month_rejects_every_write_while_another_month_still_works(app: Application) {
     let lead = user_with_role("Lead", "lead").await;
     let member = user_with_role("Member", "anggota").await;
+    // Grant plans.create to member so we test period locking, not permissions
+    let registrar = laravel::resolve::<spatie_permission::PermissionRegistrar>()
+        .await
+        .expect("registrar");
+    let perm = registrar
+        .find_permission("plans.create", "web")
+        .await
+        .expect("permission found");
+    member
+        .give_permission_to(&perm)
+        .await
+        .expect("permission given");
     let _queue = fake();
     let mut product = Product::factory().is_synced(true).create().await.expect("product");
     update!(product {
