@@ -18,6 +18,7 @@ const form = reactive({
 
 const errors = reactive<Record<string, string[]>>({});
 const processing = ref(false);
+const lastSubmitted = ref<{ work_date: string; hours: string } | null>(null);
 
 const taskEntries = computed(() => props.entries.filter((entry) => entry.task_external_id === props.externalId));
 const latest = computed<WorklogEntryRow | null>(() => taskEntries.value[0] ?? null);
@@ -27,7 +28,17 @@ function clearErrors() {
     for (const key of Object.keys(errors)) delete errors[key];
 }
 
-function submit() {
+function prefillFromLatest() {
+    if (latest.value) {
+        form.work_date = latest.value.work_date;
+        form.hours = latest.value.hours;
+    } else if (lastSubmitted.value) {
+        form.work_date = lastSubmitted.value.work_date;
+        form.hours = lastSubmitted.value.hours;
+    }
+}
+
+function submit(keepOpen = false) {
     if (!props.sessionReady || processing.value) return;
 
     router.post(
@@ -43,8 +54,12 @@ function submit() {
             },
             onSuccess: () => {
                 clearErrors();
+                lastSubmitted.value = { work_date: form.work_date, hours: form.hours };
                 form.description = '';
-                form.hours = '1';
+                if (!keepOpen) {
+                    form.hours = '1';
+                }
+                prefillFromLatest();
             },
             onError: (bag) => {
                 clearErrors();
@@ -52,6 +67,13 @@ function submit() {
             },
         },
     );
+}
+
+function handleKeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        submit(true);
+    }
 }
 </script>
 
@@ -77,7 +99,7 @@ function submit() {
             <Link href="/logout" method="post" as="button" class="ml-1 font-semibold underline">Masuk ulang</Link>
         </p>
 
-        <form class="mt-2 flex flex-col gap-2" @submit.prevent="submit">
+        <form class="mt-2 flex flex-col gap-2" @submit.prevent="() => submit(false)" @keydown="handleKeydown">
             <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
                 Deskripsi
                 <textarea
@@ -121,13 +143,26 @@ function submit() {
                 </label>
             </div>
 
-            <button
-                type="submit"
-                class="self-start rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
-                :disabled="!sessionReady || processing"
-            >
-                {{ processing ? 'Mengirim…' : 'Kirim worklog' }}
-            </button>
+            <div class="flex gap-2">
+                <button
+                    type="submit"
+                    class="self-start rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                    :disabled="!sessionReady || processing"
+                >
+                    {{ processing ? 'Mengirim…' : 'Kirim worklog' }}
+                </button>
+                <button
+                    type="button"
+                    class="self-start rounded-md bg-zinc-100 px-3 py-1.5 text-sm font-medium text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-800 dark:text-zinc-100"
+                    :disabled="!sessionReady || processing"
+                    @click="submit(true)"
+                    title="Ctrl+Enter"
+                >
+                    Kirim & tambah lagi
+                </button>
+            </div>
+
+            <p class="text-[10px] text-zinc-400 dark:text-zinc-500">Tip: Ctrl+Enter = kirim & siap entry berikutnya</p>
         </form>
 
         <div v-if="recent.length" class="mt-3">
