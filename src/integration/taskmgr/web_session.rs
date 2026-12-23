@@ -57,6 +57,15 @@ pub enum AssignOutcome {
     Unreachable(String),
 }
 
+/// Outcome of a dev-done post to the TaskMgr web form.
+#[derive(Debug, Clone)]
+pub enum DevDoneOutcome {
+    Done,
+    SessionExpired,
+    Rejected(String),
+    Unreachable(String),
+}
+
 /// One worklog form submission payload.
 pub struct WorklogSubmission {
     pub task_external_id: String,
@@ -93,6 +102,16 @@ pub trait TakeoverGateway {
         target_user_id: &str,
         task_status: &str,
     ) -> impl Future<Output = AssignOutcome> + Send;
+}
+
+/// Web form gateway for dev-done (IN_DEV lane).
+pub trait DevDoneGateway {
+    fn post_dev_done(
+        &self,
+        base_url: &str,
+        session: &WebSession,
+        external_id: &str,
+    ) -> impl Future<Output = DevDoneOutcome> + Send;
 }
 
 /// The real gateway: the shared Laravel HTTP client with redirects left for us to inspect.
@@ -425,4 +444,67 @@ impl TakeoverGateway for TaskMgrWeb {
 
         classify_assignment(&response)
     }
+}
+
+impl DevDoneGateway for TaskMgrWeb {
+    async fn post_dev_done(
+        &self,
+        base_url: &str,
+        session: &WebSession,
+        external_id: &str,
+    ) -> DevDoneOutcome {
+        let url = endpoint(base_url, &format!("/tasks/{external_id}/dev-done"));
+
+        let response = match client::post(&url)
+            .header("Cookie", &session.cookie)
+            .header("X-CSRF-Token", &session.csrf_token)
+            .header("HX-Request", "true")
+            .header("Accept", "*/*")
+            .header("X-Idempotency-Key", laravel::str::uuid().to_string())
+            .configure_transport(no_redirects)
+            .body("", "application/x-www-form-urlencoded")
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return DevDoneOutcome::Unreachable(format!("TaskMgr unreachable: {error}")),
+        };
+
+        classify_dev_done(&response)
+    }
+}
+
+/// Classify a dev-done POST response into our taxonomy.
+/// The web form answers htmx with a 2xx and an hx-trigger flash header; anything but a login
+/// redirect means TaskMgr accepted the dev-done.
+fn classify_dev_done(response: &client::Response) -> DevDoneOutcome {
+    let status = response.status();
+
+    if status == 401 || status == 419 {
+        return DevDoneOutcome::SessionExpired;
+    }
+
+    if response.redirect() {
+        let location = response.header("location").unwrap_or_default();
+        if location.contains("/login") {
+            return DevDoneOutcome::SessionExpired;
+        }
+        return DevDoneOutcome::Done;
+    }
+
+    if response.successful() {
+        // Check response body for error flash messages (TaskMgr returns 200 with hx-trigger flash on error too)
+        let text = response.text();
+        if text.contains("\"type\":\"error\"")
+            || text.contains("error")
+            || text.contains("forbidden")
+            || text.contains("unauthorized")
+            || text.contains("tidak boleh")
+            || text.contains("gagal")
+        {
+            return DevDoneOutcome::Rejected(format!("TaskMgr 200 but error in body: {}", excerpt(&text)));
+        }
+        return DevDoneOutcome::Done;
+    }
+
+    DevDoneOutcome::Rejected(format!("TaskMgr {} {}", status, excerpt(&response.text())))
 }

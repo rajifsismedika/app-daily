@@ -3,7 +3,7 @@ use crate::actions::worklog::{forget_web_session, load_web_session};
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::actions::{dev_done_task, take_task};
 use crate::integration::taskmgr::tasks::{TaskMgrTask, fetch_task_detail, parse_timestamp};
-use crate::integration::taskmgr::{TakeoverGateway, TakeoverOutcome, TaskMgrWeb, TaskWriteOutcome, WebAssignOutcome};
+use crate::integration::taskmgr::{DevDoneGateway, DevDoneOutcome, TakeoverGateway, TakeoverOutcome, TaskMgrWeb, TaskWriteOutcome, WebAssignOutcome};
 use crate::models::task_assignment_event::SOURCE_APP_ACTION;
 use crate::models::{IntegrationOutbox, TaskAssignmentHistory, TaskCache, User};
 use laravel::auth::Authorizable;
@@ -15,6 +15,7 @@ use spatie_permission::{HasRoles, permission_to};
 
 pub const TAKEOVER_EVENT: &str = "task.takeover";
 pub const ASSIGN_EVENT: &str = "task.assigned";
+pub const DEV_DONE_EVENT: &str = "task.dev_done";
 
 /// TaskMgr's web session is per user: without it the worker cannot post the takeover until that user logs in again.
 const SESSION_EXPIRED: &str = "Sesi TaskMgr kedaluwarsa — logout lalu login ulang";
@@ -45,7 +46,7 @@ impl SendTaskActionJob {
 /// Send one queued action to TaskMgr and record the outcome on the outbox row.
 ///
 /// Public so the delivery half can be exercised directly, without a running worker.
-pub async fn deliver_task_action<G: TakeoverGateway>(
+pub async fn deliver_task_action<G: TakeoverGateway + DevDoneGateway>(
     outbox_id: i64,
     taskmgr: &TaskMgr,
     gateway: &G,
@@ -73,6 +74,10 @@ pub async fn deliver_task_action<G: TakeoverGateway>(
         return deliver_assign(outbox, taskmgr, gateway, &external_id, &actor_user_id).await;
     }
 
+    if outbox.event_type == DEV_DONE_EVENT {
+        return deliver_dev_done(outbox, taskmgr, gateway, &external_id, &actor_user_id).await;
+    }
+
     let outcome = match outbox.event_type.as_str() {
         "task.taken" => take_task(taskmgr, &external_id, &actor_user_id).await,
         "task.dev_done" => dev_done_task(taskmgr, &external_id, &actor_user_id).await,
@@ -98,9 +103,7 @@ pub async fn deliver_task_action<G: TakeoverGateway>(
                 Some(outbox.id),
             )
             .await?;
-
             mark_sent(outbox).await?;
-
             Ok(DeliveryOutcome::Sent)
         }
         TaskWriteOutcome::Rejected(message) => {
@@ -108,7 +111,7 @@ pub async fn deliver_task_action<G: TakeoverGateway>(
             Ok(DeliveryOutcome::Rejected(message))
         }
         TaskWriteOutcome::Unreachable(message) => {
-            let next_attempt_at = retry_at(attempts);
+            let next_attempt_at = retry_at(outbox.attempts);
             defer_outbox(outbox, &message, next_attempt_at).await?;
             Ok(DeliveryOutcome::Unreachable(message))
         }
@@ -328,6 +331,95 @@ async fn deliver_assign<G: TakeoverGateway>(
             Ok(DeliveryOutcome::Unreachable(format!("TaskMgr unreachable: {message}")))
         }
     }
+}
+
+/// Post the dev-done with the acting user's own TaskMgr web session and record what happened.
+async fn deliver_dev_done<G: DevDoneGateway>(
+    outbox: IntegrationOutbox,
+    taskmgr: &TaskMgr,
+    gateway: &G,
+    external_id: &str,
+    actor_user_id: &str,
+) -> Result<DeliveryOutcome> {
+    let outbox_id = outbox.id;
+    let Some(employee_id) = outbox.payload["actor_employee_id"].as_i64() else {
+        let message = "Outbox dev-done tanpa actor_employee_id";
+        fail_outbox(outbox, message, None).await?;
+        return Ok(DeliveryOutcome::Rejected(message.to_string()));
+    };
+
+    let Some(session) = load_web_session(employee_id).await? else {
+        fail_outbox(outbox, SESSION_EXPIRED, None).await?;
+        return Ok(DeliveryOutcome::Rejected(SESSION_EXPIRED.to_string()));
+    };
+
+    match gateway.post_dev_done(&taskmgr.base_url, &session, external_id).await {
+        DevDoneOutcome::Done => {
+            apply_dev_done(external_id, actor_user_id, outbox_id).await?;
+            mark_sent(outbox).await?;
+            Ok(DeliveryOutcome::Sent)
+        }
+        DevDoneOutcome::SessionExpired => {
+            forget_web_session(employee_id).await?;
+            fail_outbox(outbox, SESSION_EXPIRED, None).await?;
+            Ok(DeliveryOutcome::Rejected(SESSION_EXPIRED.to_string()))
+        }
+        DevDoneOutcome::Rejected(message) => {
+            fail_outbox(outbox, &message, None).await?;
+            Ok(DeliveryOutcome::Rejected(format!(
+                "TaskMgr menolak dev-done: {message}"
+            )))
+        }
+        DevDoneOutcome::Unreachable(message) => {
+            let next_attempt_at = retry_at(outbox.attempts);
+            defer_outbox(outbox, &message, next_attempt_at).await?;
+            Ok(DeliveryOutcome::Unreachable(format!("TaskMgr unreachable: {message}")))
+        }
+    }
+}
+
+/// The web dev-done answers with a flash, so refresh the mirror from TaskMgr when possible.
+async fn apply_dev_done(
+    external_id: &str,
+    actor_user_id: &str,
+    outbox_id: i64,
+) -> Result<()> {
+    let Some(mut cache) = TaskCache::query()
+        .filter(TaskCache::system.eq("taskmgr"))
+        .filter(TaskCache::external_id.eq(external_id))
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+
+    let now = laravel::now().timestamp();
+    laravel::model::update! {
+        cache {
+            status: "DEV_DONE".to_string(),
+            dev_done_at: Some(now.clone()),
+            taken_by_user_id: Some(actor_user_id.to_string()),
+            synced_at: Some(now),
+        }
+    }
+    .await?;
+
+    let previous = Assignees {
+        taken_by: cache.taken_by_user_id.clone(),
+        pre_assigned: cache.pre_assigned_user_id.clone(),
+    };
+    let incoming = Assignees {
+        taken_by: Some(actor_user_id.to_string()),
+        pre_assigned: cache.pre_assigned_user_id.clone(),
+    };
+    let origin = ChangeOrigin {
+        source: SOURCE_APP_ACTION,
+        actor_user_id: Some(actor_user_id),
+        outbox_id: Some(outbox_id),
+    };
+    record_changes("taskmgr", external_id, Some(&previous), &incoming, &origin).await?;
+
+    Ok(())
 }
 
 /// The web assignment answers with a flash, so refresh the mirror from TaskMgr when possible and

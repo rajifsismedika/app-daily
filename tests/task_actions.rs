@@ -12,7 +12,7 @@ use app::actions::task_actions::{
 };
 use app::actions::worklog::{load_web_session, store_web_session};
 use app::config::services::TaskMgr;
-use app::integration::taskmgr::{TakeoverGateway, TakeoverOutcome, TaskMgrWeb, WebAssignOutcome, WebSession};
+use app::integration::taskmgr::{DevDoneGateway, DevDoneOutcome, TakeoverGateway, TakeoverOutcome, TaskMgrWeb, WebAssignOutcome, WebSession};
 use app::models::{IntegrationOutbox, TaskAssignmentEvent, TaskCache, User};
 
 fn taskmgr_config() -> TaskMgr {
@@ -138,6 +138,12 @@ impl TakeoverGateway for FakeTakeover {
     }
 }
 
+impl DevDoneGateway for FakeTakeover {
+    async fn post_dev_done(&self, _base_url: &str, _session: &WebSession, _external_id: &str) -> DevDoneOutcome {
+        DevDoneOutcome::Unreachable("not faked".to_string())
+    }
+}
+
 /// Records the session, task id and target user each assignment post was made with.
 #[derive(Clone)]
 struct FakeAssign {
@@ -185,6 +191,12 @@ impl TakeoverGateway for FakeAssign {
                 .push((cookie, external_id, target_user_id, task_status));
             outcome
         }
+    }
+}
+
+impl DevDoneGateway for FakeAssign {
+    async fn post_dev_done(&self, _base_url: &str, _session: &WebSession, _external_id: &str) -> DevDoneOutcome {
+        DevDoneOutcome::Unreachable("not faked".to_string())
     }
 }
 

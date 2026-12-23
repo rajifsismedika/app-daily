@@ -22,6 +22,6 @@ pub use tasks::{
     fetch_task_discussion, fetch_tasks, sync_product_tasks, upsert_tasks,
 };
 pub use web_session::{
-    AssignOutcome as WebAssignOutcome, TakeoverGateway, TakeoverOutcome, TaskMgrWeb, WebLogin, WebLoginOutcome,
-    WebSession, WorklogGateway, WorklogOutcome, WorklogSubmission,
+    AssignOutcome as WebAssignOutcome, DevDoneGateway, DevDoneOutcome, TakeoverGateway, TakeoverOutcome,
+    TaskMgrWeb, WebLogin, WebLoginOutcome, WebSession, WorklogGateway, WorklogOutcome, WorklogSubmission,
 };
