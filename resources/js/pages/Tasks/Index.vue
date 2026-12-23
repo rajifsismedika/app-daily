@@ -356,7 +356,7 @@ function eventLabel(event: AssignmentEvent): string {
 }
 
 function canDevDone(task: TaskRow): boolean {
-    return !!task.taken_by_user_id && !task.dev_done_at && !hasPendingAction(task);
+    return (task.status === 'IN_DEV' || task.status === 'DEV_DONE') && !task.dev_done_at && !hasPendingAction(task);
 }
 
 /** Row buttons select the row first so the drawer hosts the worklog, plan and assign panels. */
