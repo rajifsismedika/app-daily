@@ -16,6 +16,7 @@ import BaseTable from '@/components/ui/BaseTable.vue';
 import WorklogPanel from '@/components/worklogs/WorklogPanel.vue';
 import AddToPlanModal from '@/components/tasks/AddToPlanModal.vue';
 import type { WorklogEntryRow } from '@/components/worklogs/worklog';
+import { linkify } from '@/components/tasks/linkify';
 
 // Type definitions
 interface Product {
@@ -1109,7 +1110,17 @@ function handleKeydown(e: KeyboardEvent) {
                             <div v-if="uiState.detail.description" class="space-y-1">
                                 <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Deskripsi</h5>
                                 <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
-                                    {{ uiState.detail.description }}
+                                    <template v-for="(seg, i) in linkify(uiState.detail.description)" :key="i">
+                                        <a
+                                            v-if="seg.type === 'link'"
+                                            :href="seg.href"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            class="text-indigo-600 underline hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
+                                            >{{ seg.text }}</a
+                                        >
+                                        <template v-else>{{ seg.text }}</template>
+                                    </template>
                                 </p>
                             </div>
 

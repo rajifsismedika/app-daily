@@ -17,6 +17,7 @@ import {
     type TaskFiltersEcho,
 } from '@/components/tasks/filters';
 import { flattenTaskTree } from '@/components/tasks/tree';
+import { linkify } from '@/components/tasks/linkify';
 
 interface TaskRow {
     id: number;
@@ -1079,7 +1080,17 @@ function handleKeydown(event: KeyboardEvent) {
                         <div v-if="detail.description" class="space-y-1">
                             <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Deskripsi</h5>
                             <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
-                                {{ detail.description }}
+                                <template v-for="(seg, i) in linkify(detail.description)" :key="i">
+                                    <a
+                                        v-if="seg.type === 'link'"
+                                        :href="seg.href"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        class="text-indigo-600 underline hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
+                                        >{{ seg.text }}</a
+                                    >
+                                    <template v-else>{{ seg.text }}</template>
+                                </template>
                             </p>
                         </div>
 
