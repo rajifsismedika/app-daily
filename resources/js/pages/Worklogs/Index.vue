@@ -215,6 +215,13 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
                                     >
                                         Kirim ulang
                                     </button>
+                                    <a
+                                        v-if="entry.status === 'queued'"
+                                        :href="`/worklogs/${entry.id}/edit`"
+                                        class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                                    >
+                                        Edit
+                                    </a>
                                 </div>
                             </td>
                         </tr>

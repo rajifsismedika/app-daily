@@ -223,6 +223,13 @@ function handleKeydown(e: KeyboardEvent) {
                     >
                         {{ worklogStatusLabel(entry.status) }}
                     </span>
+                    <a
+                        v-if="entry.status === 'queued'"
+                        :href="`/worklogs/${entry.id}/edit`"
+                        class="ml-2 text-xs text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200 underline"
+                    >
+                        Edit
+                    </a>
                 </li>
             </ul>
         </div>

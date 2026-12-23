@@ -51,6 +51,15 @@ impl WorklogEntryPolicy {
             Access::deny_as_not_found()
         }
     }
+
+    /// Members can edit only their own entries that are still queued (not yet sent to TaskMgr).
+    pub async fn update(user: &User, entry: &WorklogEntry) -> Access {
+        if entry.employee_id == user.id as i64 && entry.status == QUEUED {
+            Access::allow()
+        } else {
+            Access::deny_as_not_found()
+        }
+    }
 }
 
 #[factory(WorklogEntry)]

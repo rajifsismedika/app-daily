@@ -4,18 +4,22 @@ use crate::actions::team;
 use crate::actions::worklog::{SendWorklogJob, flush_queued, idempotency_key_for, load_web_session, queue_entry};
 use crate::config::services::TaskMgr;
 use crate::models::{
-    ALREADY_EXISTS, ExternalRef, NEEDS_CHECK, QUEUED, STATUSES, TaskCache, User, WorklogEntry, WorklogEntryPolicy,
+    ALREADY_EXISTS, ExternalRef, NEEDS_CHECK, QUEUED, STATUSES, TaskCache, User,
+    WorklogEntry, WorklogEntryPolicy,
 };
-use laravel::auth::Authenticated;
+use laravel::auth::{Access, Authenticated, policy};
 use laravel::config::Section;
+use laravel::db::{self, Builder, Condition, col};
 use laravel::head::{self, Head};
+use laravel::http::{Json, Response};
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::{Valid, invalid};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use spatie_permission::permission_to;
 
 /// Entries the task pages carry, so a worklog queued from the detail panel shows up straight away.
@@ -39,6 +43,13 @@ pub struct WorklogInput {
 pub struct ResolveInput {
     #[validate(required, one_of(["already_exists", "resend"]))]
     pub resolution: String,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct UpdateWorklogInput {
+    #[validate(required, min_length(3), max_length(1000))]
+    pub description: String,
 }
 
 #[laravel::query]
@@ -385,4 +396,54 @@ pub async fn flush_after_login(employee_id: i64) {
         Ok(count) => tracing::info!(employee_id, count, "Queued worklogs dispatched after login"),
         Err(error) => tracing::warn!(%error, employee_id, "Worklog flush after login failed"),
     }
+}
+
+/// Total hours logged today by the signed-in employee.
+pub async fn today_total(user: Authenticated<User>) -> laravel::Result<Json<serde_json::Value>> {
+    let today = laravel::time::today();
+    let total: f64 = WorklogEntry::query()
+        .filter(WorklogEntry::employee_id.eq(user.id as i64))
+        .filter(WorklogEntry::work_date.eq(today))
+        .filter(WorklogEntry::status.ne("cancelled"))
+        .sum(WorklogEntry::hours)
+        .await?
+        .unwrap_or(0.0);
+
+    Ok(Json(json!({
+        "total_hours": total,
+        "date": today.to_string(),
+    })))
+}
+
+/// Show the edit form for a queued worklog entry.
+pub async fn edit(user: Authenticated<User>, entry: WorklogEntry) -> laravel::Result<Page> {
+    user.authorize(WorklogEntryPolicy::update, &entry).await?;
+
+    head::merge(Head::new().title("Edit Worklog"));
+
+    Ok(inertia::render(
+        "Worklogs/Edit",
+        props! {
+            entry => json!({
+                "id": entry.id,
+                "work_date": entry.work_date.to_string(),
+                "hours": entry.hours.normalized().to_string(),
+                "description": entry.description,
+                "status": entry.status,
+            }),
+        },
+    ))
+}
+
+/// Update a queued worklog entry (only description for now).
+pub async fn update(
+    user: Authenticated<User>,
+    mut entry: WorklogEntry,
+    Valid(form): Valid<UpdateWorklogInput>,
+) -> laravel::Result<Redirect> {
+    user.authorize(WorklogEntryPolicy::update, &entry).await?;
+
+    update!(entry { description: form.description }).await?;
+
+    Ok(Redirect::to("/worklogs").with("success", "Worklog diperbarui."))
 }
