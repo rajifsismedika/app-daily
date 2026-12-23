@@ -6,7 +6,7 @@ disebut. Otoritas: [`kpi-app-overview.md`](design/kpi-app-overview.md) (keputusa
 [`kpi-app-execution-plan.md`](design/kpi-app-execution-plan.md) (skema, aturan, slice) → berkas ini
 (status).
 
-Terakhir diperbarui: 18 Des 2026.
+Terakhir diperbarui: 23 Des 2026.
 
 ## Status sekarang
 
@@ -16,8 +16,10 @@ Fase: **Day-1**, S0–S2c + **S3 (Plan POA + ekspor TSV)** + **S4 Worklog (backe
 Berikutnya: **AI Assistant Platform — Phase 0 (Background Job)** (satu-satunya slice READY; S10 sudah DONE).
 
 Posisi yang mengikat sekarang: TaskMgr tetap sistem pencatat task; aplikasi ini workspace harian + lapisan
-data KPI, bukan task manager kedua. Tidak ada task/nomor task lokal, layar tidak memanggil TaskMgr saat
-request, rujukan ke sistem lain lewat `external_refs` (detail: `integration-architecture.md`).
+data KPI, bukan task manager kedua. Tidak ada task/nomor task lokal, rujukan ke sistem lain lewat
+`external_refs` (detail: `integration-architecture.md`). Aturan lama "tidak boleh ada panggilan eksternal saat
+request" sudah dihapus: bacaan layar tetap dari salinan lokal, tetapi tulisan ke TaskMgr dicoba langsung saat
+request; bila TaskMgr tidak dapat dihubungi, baris `integration_outbox` tetap `pending` dan job mencoba ulang.
 
 | Slice | Isi | Status |
 | --- | --- | --- |
@@ -135,6 +137,23 @@ Berkas: `database/migrations/2026_12_14_143000_create_integration_outbox_table.r
   - `meta.status_after` menyimpan status TaskMgr pasca-aksi.
 - **Authorization** memakai `spatie-laravel-permission` (role `anggota`/`lead`).
 - Tes 7 skenario baru di `tests/task_actions.rs` (guest blocked, queueing, takeover, delivery success/fail).
+
+### Aksi tulis inline-first + detail refresh mirror (23 Des — rilis `1512c31`)
+
+- `src/actions/task_actions.rs`: `perform_task_action` mencatat baris outbox dulu lalu mencoba kirim ke TaskMgr
+  langsung di request. Sukses → outbox `sent` + mirror segar + flash sukses, tanpa job. TaskMgr tidak
+  terjangkau/timeout → outbox `pending` + `next_attempt_at`, dispatch `SendTaskActionJob`, flash error
+  "dicoba ulang otomatis". Ditolak (4xx / pesan tolak) atau sesi web kedaluwarsa → outbox `failed` tanpa retry,
+  tanpa job, pesan error langsung. `SendTaskActionJob` hanya `Err` untuk unreachable, jadi penolakan tidak
+  memutar ulang antrean. Handler `tasks.rs` + `products.rs` menyuntik `Section<TaskMgr>`;
+  `src/integration/taskmgr/actions.rs` memakai `TaskWriteOutcome` (10 dtk timeout untuk take/dev-done/assign).
+- `detail()` (`GET /tasks/{id}/detail`): saat fetch live berhasil, `upsert_tasks(vec![task])` best-effort
+  menyegarkan baris `tasks_cache` (status, assignee, timestamp tahap, `synced_at`) sekaligus mencatat perubahan
+  assignee; path cache fallback / 404 tidak menulis. Jadi status task segar tanpa menunggu sync produk penuh.
+- Aturan "tidak boleh ada panggilan eksternal saat request" dihapus dari AGENTS.md + docs desain + skill
+  `kpi-app-conventions`; diganti: bacaan layar tetap dari salinan lokal, tulisan dicoba langsung lalu jatuh ke
+  outbox + job bila tidak terjangkau.
+- Tes: `tests/task_actions.rs` (25), `tests/tasks.rs` (27). Suite penuh `cargo test -q` hijau.
 
 ## Selesai yang perlu diketahui
 
