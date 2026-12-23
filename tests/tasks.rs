@@ -4,7 +4,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use app::actions::roles::sync_roles_and_permissions;
-use app::models::{Product, TaskCache, TaskDetailCache, User};
+use app::models::{Product, TaskAssignmentEvent, TaskCache, TaskDetailCache, User};
 use spatie_permission::HasRoles;
 
 async fn member() -> User {
@@ -910,4 +910,81 @@ async fn task_detail_endpoint_stores_cache_even_when_discussion_fails(app: Appli
     assert_eq!(cache.discussion.as_array().unwrap().len(), 0);
 
     http.assert_sent(|request| request.url().ends_with("/api/v1/tasks/TSK-3"));
+}
+
+#[laravel::test]
+async fn task_detail_endpoint_refreshes_the_task_mirror_from_the_live_task(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let old = "2026-01-01T00:00:00Z".parse::<Timestamp>().expect("timestamp");
+    let mirror = task_row_at(&alpha.product_code, "TSK-1", "REPORTED", "Test Task", old).await;
+
+    let mut payload = task_payload();
+    payload["status"] = json!("IN_DEV");
+    payload["takenByUserID"] = json!("tm-taker");
+    payload["devDoneAt"] = json!("2026-12-16T10:00:00Z");
+
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-1", payload)
+        .with("*/api/v1/tasks/TSK-1/discussion*", discussion_payload());
+
+    app.get("/tasks/TSK-1/detail").acting_as(&user).await.assert_ok();
+
+    let refreshed = TaskCache::find(mirror.id)
+        .await
+        .expect("query mirror")
+        .expect("mirror exists");
+    assert_eq!(refreshed.status, "IN_DEV");
+    assert_eq!(refreshed.taken_by_user_id.as_deref(), Some("tm-taker"));
+    assert!(refreshed.dev_done_at.is_some(), "devDoneAt from the live task");
+    assert!(
+        refreshed.synced_at.expect("synced_at") > old,
+        "mirror marked freshly synced"
+    );
+
+    let events = TaskAssignmentEvent::query()
+        .filter(TaskAssignmentEvent::external_id.eq("TSK-1"))
+        .get()
+        .await
+        .expect("events queried");
+    assert_eq!(events.len(), 1, "assignee change recorded");
+    assert_eq!(events[0].source, "CHANGE_DETECTION");
+    assert_eq!(events[0].field, "taken_by");
+    assert_eq!(events[0].from_user_id, None);
+    assert_eq!(events[0].to_user_id.as_deref(), Some("tm-taker"));
+}
+
+#[laravel::test]
+async fn task_detail_endpoint_leaves_the_task_mirror_untouched_when_taskmgr_is_unreachable(app: Application) {
+    let user = member().await;
+    let alpha = synced_product("PRD-ALPHA", "Alpha").await;
+    let old = "2026-01-01T00:00:00Z".parse::<Timestamp>().expect("timestamp");
+    let mirror = task_row_at(&alpha.product_code, "TSK-5", "REPORTED", "Old Task", old).await;
+
+    TaskDetailCache::create()
+        .system("taskmgr".to_string())
+        .external_id("TSK-5".to_string())
+        .task(json!({"external_id": "TSK-5", "title": "Old Task"}))
+        .discussion(json!([]))
+        .fetched_at(laravel::now())
+        .await
+        .expect("cache created");
+
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/TSK-5", 500u16);
+
+    let response = app.get("/tasks/TSK-5/detail").acting_as(&user).await;
+    response.assert_ok();
+    let body: serde_json::Value = response.json();
+    assert_eq!(body["stale"], true, "cache fallback still answers");
+
+    let unchanged = TaskCache::find(mirror.id)
+        .await
+        .expect("query mirror")
+        .expect("mirror exists");
+    assert_eq!(unchanged.status, "REPORTED");
+    assert_eq!(unchanged.taken_by_user_id, None);
+    assert_eq!(unchanged.synced_at, mirror.synced_at);
 }

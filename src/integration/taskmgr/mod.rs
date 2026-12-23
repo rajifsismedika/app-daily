@@ -6,7 +6,7 @@ pub mod fallback;
 pub mod tasks;
 pub mod web_session;
 
-pub use actions::{assign_task, dev_done_task, take_task};
+pub use actions::{TaskWriteOutcome, assign_task, dev_done_task, take_task};
 pub use authenticate::{Outcome, TaskMgrSession, authenticate, service_token};
 pub use catalog::{
     TaskMgrModule, TaskMgrProduct, TaskMgrUser, fetch_modules, fetch_products, fetch_users, finish_sync_run,

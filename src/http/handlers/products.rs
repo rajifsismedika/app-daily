@@ -1,6 +1,7 @@
 use crate::actions::sync::SyncProductJob;
-use crate::actions::task_actions::{TaskAction, queue_task_action, queued_actions};
+use crate::actions::task_actions::{TaskAction, flash_message, perform_task_action, queued_actions};
 use crate::actions::taskmgr::{pull_master_modules, pull_master_products, start_sync_run};
+use crate::config::services::TaskMgr;
 use crate::models::{Product, SyncRun, TaskCache, User};
 use laravel::auth::{Access, policy};
 use laravel::config::Section;
@@ -315,6 +316,7 @@ pub struct TaskActionInput {
 
 pub async fn take(
     user: laravel::auth::Authenticated<crate::models::User>,
+    taskmgr: Section<TaskMgr>,
     Valid(input): Valid<TaskActionInput>,
 ) -> laravel::Result<Redirect> {
     let task = TaskCache::query()
@@ -325,14 +327,15 @@ pub async fn take(
 
     let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
 
-    match queue_task_action(&user, &task, TaskAction::Take).await {
-        Ok(_) => Ok(Redirect::back().with("success", "Permintaan ambil task dikirim ke TaskMgr")),
-        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
-    }
+    let action = TaskAction::Take;
+    let outcome = perform_task_action(&user, &task, action.clone(), &taskmgr).await?;
+    let (key, message) = flash_message(&action, &outcome);
+    Ok(Redirect::back().with(key, message))
 }
 
 pub async fn dev_done(
     user: laravel::auth::Authenticated<crate::models::User>,
+    taskmgr: Section<TaskMgr>,
     Valid(input): Valid<TaskActionInput>,
 ) -> laravel::Result<Redirect> {
     let task = TaskCache::query()
@@ -343,8 +346,8 @@ pub async fn dev_done(
 
     let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
 
-    match queue_task_action(&user, &task, TaskAction::DevDone).await {
-        Ok(_) => Ok(Redirect::back().with("success", "Permintaan Dev Done dikirim ke TaskMgr")),
-        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
-    }
+    let action = TaskAction::DevDone;
+    let outcome = perform_task_action(&user, &task, action.clone(), &taskmgr).await?;
+    let (key, message) = flash_message(&action, &outcome);
+    Ok(Redirect::back().with(key, message))
 }

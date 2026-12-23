@@ -7,7 +7,9 @@ use serde_json::json;
 use spatie_permission::HasRoles;
 
 use app::actions::roles::sync_roles_and_permissions;
-use app::actions::task_actions::{SendTaskActionJob, TaskAction, deliver_task_action, queue_task_action};
+use app::actions::task_actions::{
+    DeliveryOutcome, SendTaskActionJob, TaskAction, deliver_task_action, queue_task_action,
+};
 use app::actions::worklog::{load_web_session, store_web_session};
 use app::config::services::TaskMgr;
 use app::integration::taskmgr::{TakeoverGateway, TakeoverOutcome, TaskMgrWeb, WebAssignOutcome, WebSession};
@@ -256,29 +258,41 @@ async fn guests_cannot_queue_a_task_action(app: Application) {
 }
 
 #[laravel::test]
-async fn taking_a_reported_task_queues_one_outbox_row_and_dispatches_a_job(app: Application) {
+async fn taking_a_reported_task_writes_inline_and_marks_the_outbox_sent(app: Application) {
     let user = user_with_role("dev.user", "tm-dev-1", "anggota").await;
     task_row("T-1", "REPORTED", None).await;
 
     let queue = laravel::queue::fake();
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/T-1/take", task_summary("T-1", "IN_DEV", "tm-dev-1"));
 
     app.post("/tasks/T-1/take")
         .acting_as(&user)
         .json(json!({ "external_id": "T-1" }))
         .await
-        .assert_redirect();
+        .assert_redirect()
+        .assert_session_has("success", "Task berhasil diambil");
 
     let rows = outbox_rows().await;
-    assert_eq!(rows.len(), 1, "one action queued");
+    assert_eq!(rows.len(), 1, "one action recorded");
     assert_eq!(rows[0].system, "taskmgr");
     assert_eq!(rows[0].event_type, "task.taken");
-    assert_eq!(rows[0].status, "pending");
+    assert_eq!(rows[0].status, "sent");
+    assert!(rows[0].sent_at.is_some());
+    assert_eq!(rows[0].attempts, 1);
     assert_eq!(rows[0].payload["external_id"], "T-1");
     assert_eq!(rows[0].payload["actor_user_id"], "tm-dev-1");
 
-    let pushed = queue.pushed::<SendTaskActionJob>();
-    assert_eq!(pushed.len(), 1, "delivery job dispatched");
-    assert_eq!(pushed[0].job().outbox_id, rows[0].id);
+    assert_eq!(
+        queue.pushed::<SendTaskActionJob>().len(),
+        0,
+        "an inline success needs no retry job"
+    );
+
+    let mirrored = reload_task("T-1").await;
+    assert_eq!(mirrored.status, "IN_DEV");
+    assert_eq!(mirrored.taken_by_user_id.as_deref(), Some("tm-dev-1"));
 }
 
 #[laravel::test]
@@ -318,17 +332,25 @@ async fn dev_done_by_someone_else_is_rejected_and_a_lead_may_proceed(app: Applic
     );
 
     let queue = laravel::queue::fake();
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with(
+            "*/api/v1/tasks/T-3/dev-done",
+            task_summary("T-3", "DEV_DONE", "tm-other"),
+        );
 
     app.post("/tasks/T-3/dev-done")
         .acting_as(&lead)
         .json(json!({ "external_id": "T-3" }))
         .await
-        .assert_redirect();
+        .assert_redirect()
+        .assert_session_has("success", "Task ditandai Dev Done");
 
     let rows = outbox_rows().await;
-    assert_eq!(rows.len(), 1, "lead action queued");
+    assert_eq!(rows.len(), 1, "lead action recorded");
     assert_eq!(rows[0].event_type, "task.dev_done");
-    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 1);
+    assert_eq!(rows[0].status, "sent");
+    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 0);
 }
 
 #[laravel::test]
@@ -349,9 +371,10 @@ async fn delivery_marks_the_outbox_sent_and_refreshes_the_mirror(_app: Applicati
         .with("*/api/v1/auth/login", service_login_payload())
         .with("*/api/v1/tasks/T-4/take", task_summary("T-4", "IN_DEV", "tm-dev-1"));
 
-    deliver_task_action(outbox.id, &taskmgr_config(), &TaskMgrWeb)
+    let outcome = deliver_task_action(outbox.id, &taskmgr_config(), &TaskMgrWeb)
         .await
         .expect("delivery succeeded");
+    assert!(matches!(outcome, DeliveryOutcome::Sent));
 
     http.assert_sent(|request| request.url().contains("/api/v1/tasks/T-4/take"));
     http.assert_sent(|request| request.data()["actorUserID"] == "tm-dev-1");
@@ -376,7 +399,7 @@ async fn delivery_marks_the_outbox_sent_and_refreshes_the_mirror(_app: Applicati
 }
 
 #[laravel::test]
-async fn failed_delivery_keeps_the_mirror_and_records_the_error(_app: Application) {
+async fn a_rejected_write_keeps_the_mirror_and_records_a_terminal_failure(_app: Application) {
     let task = task_row("T-5", "IN_DEV", Some("tm-dev-1")).await;
     let outbox = IntegrationOutbox::create()
         .system("taskmgr".to_string())
@@ -393,9 +416,10 @@ async fn failed_delivery_keeps_the_mirror_and_records_the_error(_app: Applicatio
         .with("*/api/v1/auth/login", service_login_payload())
         .with("*/api/v1/tasks/T-5/dev-done", 409);
 
-    let _ = deliver_task_action(outbox.id, &taskmgr_config(), &TaskMgrWeb)
+    let outcome = deliver_task_action(outbox.id, &taskmgr_config(), &TaskMgrWeb)
         .await
-        .expect_err("delivery reports the TaskMgr failure");
+        .expect("a rejection is recorded without a queue retry");
+    assert!(matches!(outcome, DeliveryOutcome::Rejected(_)));
 
     let failed = IntegrationOutbox::find(outbox.id)
         .await
@@ -403,7 +427,10 @@ async fn failed_delivery_keeps_the_mirror_and_records_the_error(_app: Applicatio
         .expect("outbox exists");
     assert_eq!(failed.status, "failed");
     assert!(failed.last_error.is_some(), "error message recorded");
-    assert!(failed.next_attempt_at.is_some(), "retry scheduled");
+    assert!(
+        failed.next_attempt_at.is_none(),
+        "a 4xx rejection will not change on retry"
+    );
 
     let mirrored = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
@@ -448,25 +475,34 @@ async fn taking_over_without_the_permission_is_refused(app: Application) {
 }
 
 #[laravel::test]
-async fn a_lead_queues_a_web_takeover_for_an_in_dev_task_of_someone_else(app: Application) {
+async fn a_lead_takes_over_an_in_dev_task_inline_with_their_web_session(app: Application) {
     let lead = user_with_role("lead.user", "tm-lead-1", "lead").await;
     task_row("T-8", "IN_DEV", Some("tm-other")).await;
+    store_web_session(lead.id as i64, &web_session())
+        .await
+        .expect("session stored");
     let queue = laravel::queue::fake();
+    let http = client::fake();
 
     app.post("/tasks/T-8/takeover")
         .acting_as(&lead)
         .json(json!({ "external_id": "T-8" }))
         .await
-        .assert_redirect();
+        .assert_redirect()
+        .assert_session_has("success", "Task berhasil diambil alih");
+
+    http.assert_sent(|request| request.url().contains("/tasks/T-8/takeover-dev"));
 
     let rows = outbox_rows().await;
-    assert_eq!(rows.len(), 1, "one takeover queued");
+    assert_eq!(rows.len(), 1, "one takeover recorded");
     assert_eq!(rows[0].event_type, "task.takeover");
-    assert_eq!(rows[0].status, "pending");
+    assert_eq!(rows[0].status, "sent");
+    assert_eq!(rows[0].attempts, 1);
     assert_eq!(rows[0].payload["external_id"], "T-8");
     assert_eq!(rows[0].payload["actor_user_id"], "tm-lead-1");
     assert_eq!(rows[0].payload["actor_employee_id"], lead.id as i64);
-    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 1);
+    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 0);
+    assert_eq!(reload_task("T-8").await.taken_by_user_id.as_deref(), Some("tm-lead-1"));
 }
 
 #[laravel::test]
@@ -610,14 +646,15 @@ async fn a_rejected_takeover_keeps_the_mirror_and_schedules_a_retry(_app: Applic
     let outbox = takeover_outbox(&task, "tm-lead-1", lead.id as i64).await;
 
     let gateway = FakeTakeover::replying(TakeoverOutcome::Rejected("TaskMgr 409 wrong task status".to_string()));
-    let _ = deliver_task_action(outbox.id, &taskmgr_config(), &gateway)
+    let outcome = deliver_task_action(outbox.id, &taskmgr_config(), &gateway)
         .await
-        .expect_err("a rejected takeover is reported back to the queue");
+        .expect("a rejected takeover is recorded without a queue retry");
+    assert!(matches!(outcome, DeliveryOutcome::Rejected(_)));
 
     let failed = reload_outbox(outbox.id).await;
     assert_eq!(failed.status, "failed");
     assert!(failed.last_error.is_some());
-    assert!(failed.next_attempt_at.is_some(), "retry scheduled");
+    assert!(failed.next_attempt_at.is_none(), "rejection is terminal");
     assert_eq!(reload_task("T-16").await.taken_by_user_id.as_deref(), Some("tm-other"));
 }
 
@@ -639,28 +676,40 @@ async fn assigning_without_the_permission_is_refused(app: Application) {
 }
 
 #[laravel::test]
-async fn a_lead_queues_an_assignment_for_a_reported_task(app: Application) {
+async fn a_lead_assigns_a_reported_task_inline_with_their_web_session(app: Application) {
     let lead = user_with_role("lead.user", "tm-lead-1", "lead").await;
     let target = user_with_role("target.dev", "tm-target-1", "anggota").await;
     task_row("T-18", "REPORTED", None).await;
+    store_web_session(lead.id as i64, &web_session())
+        .await
+        .expect("session stored");
     let queue = laravel::queue::fake();
+    let http = client::fake();
 
     app.post("/tasks/T-18/assign")
         .acting_as(&lead)
         .json(json!({ "external_id": "T-18", "target_employee_id": target.id as i64 }))
         .await
-        .assert_redirect();
+        .assert_redirect()
+        .assert_session_has("success", "Task berhasil ditugaskan");
+
+    http.assert_sent(|request| request.url().contains("/tasks/T-18/assignment"));
 
     let rows = outbox_rows().await;
-    assert_eq!(rows.len(), 1, "one assignment queued");
+    assert_eq!(rows.len(), 1, "one assignment recorded");
     assert_eq!(rows[0].event_type, "task.assigned");
-    assert_eq!(rows[0].status, "pending");
+    assert_eq!(rows[0].status, "sent");
+    assert_eq!(rows[0].attempts, 1);
     assert_eq!(rows[0].payload["external_id"], "T-18");
     assert_eq!(rows[0].payload["target_user_id"], "tm-target-1");
     assert_eq!(rows[0].payload["target_employee_id"], target.id as i64);
     assert_eq!(rows[0].payload["actor_user_id"], "tm-lead-1");
     assert_eq!(rows[0].payload["actor_employee_id"], lead.id as i64);
-    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 1);
+    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 0);
+    assert_eq!(
+        reload_task("T-18").await.taken_by_user_id.as_deref(),
+        Some("tm-target-1")
+    );
 }
 
 #[laravel::test]
@@ -827,13 +876,162 @@ async fn a_rejected_assignment_keeps_the_mirror_and_schedules_a_retry(_app: Appl
     let outbox = assign_outbox(&task, "tm-lead-1", lead.id as i64, "tm-target-1").await;
 
     let gateway = FakeAssign::replying(WebAssignOutcome::Rejected("TaskMgr 409 wrong status".to_string()));
-    let _ = deliver_task_action(outbox.id, &taskmgr_config(), &gateway)
+    let outcome = deliver_task_action(outbox.id, &taskmgr_config(), &gateway)
         .await
-        .expect_err("a rejected assignment is reported back to the queue");
+        .expect("a rejected assignment is recorded without a queue retry");
+    assert!(matches!(outcome, DeliveryOutcome::Rejected(_)));
 
     let failed = reload_outbox(outbox.id).await;
     assert_eq!(failed.status, "failed");
     assert!(failed.last_error.is_some());
-    assert!(failed.next_attempt_at.is_some(), "retry scheduled");
+    assert!(failed.next_attempt_at.is_none(), "rejection is terminal");
     assert_eq!(reload_task("T-29").await.taken_by_user_id.as_deref(), Some("tm-other"));
+}
+
+#[laravel::test]
+async fn taking_a_task_while_taskmgr_is_unreachable_leaves_the_outbox_pending_for_a_retry(app: Application) {
+    let user = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    task_row("T-30", "REPORTED", None).await;
+    let queue = laravel::queue::fake();
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/T-30/take", client::failed_connection());
+
+    app.post("/tasks/T-30/take")
+        .acting_as(&user)
+        .json(json!({ "external_id": "T-30" }))
+        .await
+        .assert_redirect()
+        .assert_session_where::<String>("error", |message| {
+            message.contains("tidak dapat dihubungi") && message.contains("dicoba ulang")
+        });
+
+    let rows = outbox_rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "pending", "kept queued for the retry job");
+    assert!(rows[0].last_error.is_some());
+    assert!(rows[0].next_attempt_at.is_some(), "retry scheduled");
+    assert_eq!(rows[0].attempts, 1);
+
+    let pushed = queue.pushed::<SendTaskActionJob>();
+    assert_eq!(pushed.len(), 1, "retry job dispatched");
+    assert_eq!(pushed[0].job().outbox_id, rows[0].id);
+
+    assert_eq!(
+        reload_task("T-30").await.status,
+        "REPORTED",
+        "mirror untouched when TaskMgr never answered"
+    );
+}
+
+#[laravel::test]
+async fn a_taskmgr_rejection_fails_the_outbox_without_a_retry_job(app: Application) {
+    let user = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    task_row("T-31", "REPORTED", None).await;
+    let queue = laravel::queue::fake();
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/T-31/take", 409);
+
+    app.post("/tasks/T-31/take")
+        .acting_as(&user)
+        .json(json!({ "external_id": "T-31" }))
+        .await
+        .assert_redirect()
+        .assert_session_where::<String>("error", |message| message.contains("409"));
+
+    let rows = outbox_rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "failed");
+    assert!(rows[0].last_error.is_some());
+    assert!(
+        rows[0].next_attempt_at.is_none(),
+        "a rejection will not change on retry"
+    );
+    assert_eq!(
+        queue.pushed::<SendTaskActionJob>().len(),
+        0,
+        "terminal rejection never reaches the queue"
+    );
+    assert_eq!(reload_task("T-31").await.status, "REPORTED");
+}
+
+#[laravel::test]
+async fn an_unreachable_taskmgr_is_reported_as_a_retryable_delivery_outcome(_app: Application) {
+    let task = task_row("T-32", "REPORTED", None).await;
+    let outbox = IntegrationOutbox::create()
+        .system("taskmgr".to_string())
+        .event_type("task.taken".to_string())
+        .entity_type("task_cache".to_string())
+        .entity_id(task.id)
+        .payload(json!({ "external_id": "T-32", "actor_user_id": "tm-dev-1" }))
+        .status("pending".to_string())
+        .attempts(0)
+        .await
+        .expect("outbox created");
+
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/T-32/take", client::failed_connection());
+
+    let outcome = deliver_task_action(outbox.id, &taskmgr_config(), &TaskMgrWeb)
+        .await
+        .expect("an unreachable TaskMgr is classified, not a hard error");
+    assert!(matches!(outcome, DeliveryOutcome::Unreachable(_)));
+
+    let row = reload_outbox(outbox.id).await;
+    assert_eq!(row.status, "pending");
+    assert!(row.last_error.is_some());
+    assert!(row.next_attempt_at.is_some());
+    assert_eq!(row.attempts, 1);
+    assert_eq!(reload_task("T-32").await.status, "REPORTED");
+}
+
+#[laravel::test]
+async fn a_takeover_while_taskmgr_is_unreachable_leaves_the_outbox_pending(app: Application) {
+    let lead = user_with_role("lead.user", "tm-lead-1", "lead").await;
+    task_row("T-33", "IN_DEV", Some("tm-other")).await;
+    store_web_session(lead.id as i64, &web_session())
+        .await
+        .expect("session stored");
+    let queue = laravel::queue::fake();
+    let _http = client::fake().with("*/tasks/T-33/takeover-dev", client::failed_connection());
+
+    app.post("/tasks/T-33/takeover")
+        .acting_as(&lead)
+        .json(json!({ "external_id": "T-33" }))
+        .await
+        .assert_redirect()
+        .assert_session_where::<String>("error", |message| message.contains("tidak dapat dihubungi"));
+
+    let rows = outbox_rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "pending");
+    assert!(rows[0].last_error.is_some());
+    assert!(rows[0].next_attempt_at.is_some());
+    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 1);
+    assert_eq!(reload_task("T-33").await.taken_by_user_id.as_deref(), Some("tm-other"));
+}
+
+#[laravel::test]
+async fn the_product_tasks_route_also_writes_inline(app: Application) {
+    let lead = user_with_role("lead.user", "tm-lead-1", "lead").await;
+    task_row("T-34", "REPORTED", None).await;
+    let queue = laravel::queue::fake();
+    let _http = client::fake()
+        .with("*/api/v1/auth/login", service_login_payload())
+        .with("*/api/v1/tasks/T-34/take", task_summary("T-34", "IN_DEV", "tm-lead-1"));
+
+    app.post("/products/tasks/T-34/take")
+        .acting_as(&lead)
+        .json(json!({ "external_id": "T-34" }))
+        .await
+        .assert_redirect()
+        .assert_session_has("success", "Task berhasil diambil");
+
+    let rows = outbox_rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "sent");
+    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 0);
+    assert_eq!(reload_task("T-34").await.status, "IN_DEV");
 }

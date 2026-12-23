@@ -40,8 +40,9 @@ Melanggar salah satu butir di bawah berarti arsitekturnya sudah bergeser dan har
    Aplikasi tidak pernah membuat nomor task sendiri, termasuk nomor sementara yang ditampilkan sebagai task.
 2. **Layar tidak pernah memanggil sistem eksternal saat request.** Semua baca berasal dari salinan lokal
    (read model). Ini bukan mitigasi saat TaskMgr down, ini bentuk normalnya.
-3. **Semua tulisan ke sistem lain lewat antrean keluar.** Kegagalan kirim tidak pernah menjadi kegagalan
-   input pengguna.
+3. **Tulisan ke sistem lain dicoba langsung saat request.** Bila sistem tujuan tidak bisa dihubungi,
+   baris `integration_outbox` tetap `pending` dan job mengantre ulang. Kegagalan kirim tidak pernah
+   menjadi kegagalan input pengguna.
 4. **Aplikasi lain tidak boleh terhubung ke PostgreSQL aplikasi ini.** Integrasi hanya lewat API dan webhook.
 5. **Nama tidak pernah disimpan sebagai teks bebas** untuk hal yang punya master: produk, modul, karyawan,
    tipe, status. Yang disimpan adalah kode/ID; teks diresolusi saat render dan saat ekspor.

@@ -3,7 +3,7 @@ use crate::actions::worklog::{forget_web_session, load_web_session};
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::actions::{dev_done_task, take_task};
 use crate::integration::taskmgr::tasks::{TaskMgrTask, fetch_task_detail, parse_timestamp};
-use crate::integration::taskmgr::{TakeoverGateway, TakeoverOutcome, TaskMgrWeb, WebAssignOutcome};
+use crate::integration::taskmgr::{TakeoverGateway, TakeoverOutcome, TaskMgrWeb, TaskWriteOutcome, WebAssignOutcome};
 use crate::models::task_assignment_event::SOURCE_APP_ACTION;
 use crate::models::{IntegrationOutbox, TaskAssignmentHistory, TaskCache, User};
 use laravel::auth::Authorizable;
@@ -19,6 +19,14 @@ pub const ASSIGN_EVENT: &str = "task.assigned";
 /// TaskMgr's web session is per user: without it the worker cannot post the takeover until that user logs in again.
 const SESSION_EXPIRED: &str = "Sesi TaskMgr kedaluwarsa — logout lalu login ulang";
 
+/// How a TaskMgr write ended: sent, terminally refused, or not delivered yet.
+#[derive(Debug)]
+pub enum DeliveryOutcome {
+    Sent,
+    Rejected(String),
+    Unreachable(String),
+}
+
 #[derive(Debug, Serialize, Deserialize, laravel::queue::Queueable)]
 pub struct SendTaskActionJob {
     pub outbox_id: i64,
@@ -27,14 +35,21 @@ pub struct SendTaskActionJob {
 #[job(queue = "sync", tries = 3, backoff = [30.seconds(), 2.minutes(), 10.minutes()], timeout = 2.minutes())]
 impl SendTaskActionJob {
     async fn handle(self, taskmgr: Section<TaskMgr>) -> Result<()> {
-        deliver_task_action(self.outbox_id, &taskmgr, &TaskMgrWeb).await
+        match deliver_task_action(self.outbox_id, &taskmgr, &TaskMgrWeb).await? {
+            DeliveryOutcome::Unreachable(message) => Err(laravel::Error::msg(message)),
+            DeliveryOutcome::Sent | DeliveryOutcome::Rejected(_) => Ok(()),
+        }
     }
 }
 
 /// Send one queued action to TaskMgr and record the outcome on the outbox row.
 ///
 /// Public so the delivery half can be exercised directly, without a running worker.
-pub async fn deliver_task_action<G: TakeoverGateway>(outbox_id: i64, taskmgr: &TaskMgr, gateway: &G) -> Result<()> {
+pub async fn deliver_task_action<G: TakeoverGateway>(
+    outbox_id: i64,
+    taskmgr: &TaskMgr,
+    gateway: &G,
+) -> Result<DeliveryOutcome> {
     let mut outbox = IntegrationOutbox::find(outbox_id)
         .await?
         .ok_or_else(|| laravel::Error::msg("Outbox entry not found"))?;
@@ -44,6 +59,8 @@ pub async fn deliver_task_action<G: TakeoverGateway>(outbox_id: i64, taskmgr: &T
         outbox { status: "sending".to_string(), attempts }
     }
     .await?;
+    outbox.status = "sending".to_string();
+    outbox.attempts = attempts;
 
     let external_id = outbox.payload["external_id"].as_str().unwrap_or("").to_string();
     let actor_user_id = outbox.payload["actor_user_id"].as_str().unwrap_or("").to_string();
@@ -56,16 +73,14 @@ pub async fn deliver_task_action<G: TakeoverGateway>(outbox_id: i64, taskmgr: &T
         return deliver_assign(outbox, taskmgr, gateway, &external_id, &actor_user_id).await;
     }
 
-    let token = crate::integration::taskmgr::authenticate::service_token(taskmgr).await?;
-
-    let result = match outbox.event_type.as_str() {
-        "task.taken" => take_task(taskmgr, &token, &external_id, &actor_user_id).await,
-        "task.dev_done" => dev_done_task(taskmgr, &token, &external_id, &actor_user_id).await,
-        other => Err(laravel::Error::msg(format!("Unknown event type: {other}"))),
+    let outcome = match outbox.event_type.as_str() {
+        "task.taken" => take_task(taskmgr, &external_id, &actor_user_id).await,
+        "task.dev_done" => dev_done_task(taskmgr, &external_id, &actor_user_id).await,
+        other => TaskWriteOutcome::Rejected(format!("Unknown event type: {other}")),
     };
 
-    match result {
-        Ok(updated) => {
+    match outcome {
+        TaskWriteOutcome::Updated(updated) => {
             let task_cache_id = TaskCache::query()
                 .filter(TaskCache::system.eq("taskmgr"))
                 .filter(TaskCache::external_id.eq(&external_id))
@@ -84,34 +99,18 @@ pub async fn deliver_task_action<G: TakeoverGateway>(outbox_id: i64, taskmgr: &T
             )
             .await?;
 
-            laravel::model::update! {
-                outbox { status: "sent".to_string(), sent_at: Some(laravel::now().timestamp()) }
-            }
-            .await?;
+            mark_sent(outbox).await?;
 
-            Ok(())
+            Ok(DeliveryOutcome::Sent)
         }
-        Err(error) => {
-            let delay = match attempts {
-                1 => 30,
-                2 => 120,
-                _ => 600,
-            };
-            let next_attempt_at = laravel::now()
-                .checked_add(delay.seconds())
-                .ok()
-                .map(|next| next.timestamp());
-
-            laravel::model::update! {
-                outbox {
-                    status: "failed".to_string(),
-                    last_error: Some(error.to_string()),
-                    next_attempt_at,
-                }
-            }
-            .await?;
-
-            Err(error)
+        TaskWriteOutcome::Rejected(message) => {
+            fail_outbox(outbox, &message, None).await?;
+            Ok(DeliveryOutcome::Rejected(message))
+        }
+        TaskWriteOutcome::Unreachable(message) => {
+            let next_attempt_at = retry_at(attempts);
+            defer_outbox(outbox, &message, next_attempt_at).await?;
+            Ok(DeliveryOutcome::Unreachable(message))
         }
     }
 }
@@ -226,66 +225,67 @@ async fn record_assignment_history(
 
 /// Post the takeover with the acting user's own TaskMgr web session and record what happened.
 async fn deliver_takeover<G: TakeoverGateway>(
-    mut outbox: IntegrationOutbox,
+    outbox: IntegrationOutbox,
     taskmgr: &TaskMgr,
     gateway: &G,
     external_id: &str,
     actor_user_id: &str,
-) -> Result<()> {
+) -> Result<DeliveryOutcome> {
     let outbox_id = outbox.id;
     let Some(employee_id) = outbox.payload["actor_employee_id"].as_i64() else {
-        return fail_outbox(outbox, "Outbox ambil alih tanpa actor_employee_id", None).await;
+        let message = "Outbox ambil alih tanpa actor_employee_id";
+        fail_outbox(outbox, message, None).await?;
+        return Ok(DeliveryOutcome::Rejected(message.to_string()));
     };
 
     let Some(session) = load_web_session(employee_id).await? else {
-        return fail_outbox(outbox, SESSION_EXPIRED, None).await;
+        fail_outbox(outbox, SESSION_EXPIRED, None).await?;
+        return Ok(DeliveryOutcome::Rejected(SESSION_EXPIRED.to_string()));
     };
 
     match gateway.post_takeover(&taskmgr.base_url, &session, external_id).await {
         TakeoverOutcome::Taken => {
             apply_takeover(external_id, actor_user_id, outbox_id).await?;
-            laravel::model::update! {
-                outbox {
-                    status: "sent".to_string(),
-                    sent_at: Some(laravel::now().timestamp()),
-                    last_error: None::<String>,
-                    next_attempt_at: None::<laravel::time::Timestamp>,
-                }
-            }
-            .await?;
-            Ok(())
+            mark_sent(outbox).await?;
+            Ok(DeliveryOutcome::Sent)
         }
         TakeoverOutcome::SessionExpired => {
             forget_web_session(employee_id).await?;
-            fail_outbox(outbox, SESSION_EXPIRED, None).await
+            fail_outbox(outbox, SESSION_EXPIRED, None).await?;
+            Ok(DeliveryOutcome::Rejected(SESSION_EXPIRED.to_string()))
         }
         TakeoverOutcome::Rejected(message) => {
-            let next_attempt_at = retry_at(outbox.attempts);
-            fail_outbox(outbox, &message, next_attempt_at).await?;
-            Err(laravel::Error::msg(format!("TaskMgr menolak ambil alih: {message}")))
+            fail_outbox(outbox, &message, None).await?;
+            Ok(DeliveryOutcome::Rejected(format!(
+                "TaskMgr menolak ambil alih: {message}"
+            )))
         }
         TakeoverOutcome::Unreachable(message) => {
             let next_attempt_at = retry_at(outbox.attempts);
-            fail_outbox(outbox, &message, next_attempt_at).await?;
-            Err(laravel::Error::msg(format!("TaskMgr unreachable: {message}")))
+            defer_outbox(outbox, &message, next_attempt_at).await?;
+            Ok(DeliveryOutcome::Unreachable(format!("TaskMgr unreachable: {message}")))
         }
     }
 }
 
 /// Post the assignment with the acting user's own TaskMgr web session and record what happened.
 async fn deliver_assign<G: TakeoverGateway>(
-    mut outbox: IntegrationOutbox,
+    outbox: IntegrationOutbox,
     taskmgr: &TaskMgr,
     gateway: &G,
     external_id: &str,
     actor_user_id: &str,
-) -> Result<()> {
+) -> Result<DeliveryOutcome> {
     let outbox_id = outbox.id;
     let Some(employee_id) = outbox.payload["actor_employee_id"].as_i64() else {
-        return fail_outbox(outbox, "Outbox tugaskan tanpa actor_employee_id", None).await;
+        let message = "Outbox tugaskan tanpa actor_employee_id";
+        fail_outbox(outbox, message, None).await?;
+        return Ok(DeliveryOutcome::Rejected(message.to_string()));
     };
     let Some(target_user_id) = outbox.payload["target_user_id"].as_str().map(str::to_string) else {
-        return fail_outbox(outbox, "Outbox tugaskan tanpa target_user_id", None).await;
+        let message = "Outbox tugaskan tanpa target_user_id";
+        fail_outbox(outbox, message, None).await?;
+        return Ok(DeliveryOutcome::Rejected(message.to_string()));
     };
 
     // Fetch task status to choose the right assignment mode (preassign for REPORTED, dev for IN_DEV).
@@ -298,7 +298,8 @@ async fn deliver_assign<G: TakeoverGateway>(
         .unwrap_or_else(|| "REPORTED".to_string());
 
     let Some(session) = load_web_session(employee_id).await? else {
-        return fail_outbox(outbox, SESSION_EXPIRED, None).await;
+        fail_outbox(outbox, SESSION_EXPIRED, None).await?;
+        return Ok(DeliveryOutcome::Rejected(SESSION_EXPIRED.to_string()));
     };
 
     match gateway
@@ -307,30 +308,24 @@ async fn deliver_assign<G: TakeoverGateway>(
     {
         WebAssignOutcome::Assigned => {
             apply_assignment(external_id, &target_user_id, actor_user_id, outbox_id, taskmgr).await?;
-            laravel::model::update! {
-                outbox {
-                    status: "sent".to_string(),
-                    sent_at: Some(laravel::now().timestamp()),
-                    last_error: None::<String>,
-                    next_attempt_at: None::<laravel::time::Timestamp>,
-                }
-            }
-            .await?;
-            Ok(())
+            mark_sent(outbox).await?;
+            Ok(DeliveryOutcome::Sent)
         }
         WebAssignOutcome::SessionExpired => {
             forget_web_session(employee_id).await?;
-            fail_outbox(outbox, SESSION_EXPIRED, None).await
+            fail_outbox(outbox, SESSION_EXPIRED, None).await?;
+            Ok(DeliveryOutcome::Rejected(SESSION_EXPIRED.to_string()))
         }
         WebAssignOutcome::Rejected(message) => {
-            let next_attempt_at = retry_at(outbox.attempts);
-            fail_outbox(outbox, &message, next_attempt_at).await?;
-            Err(laravel::Error::msg(format!("TaskMgr menolak penugasan: {message}")))
+            fail_outbox(outbox, &message, None).await?;
+            Ok(DeliveryOutcome::Rejected(format!(
+                "TaskMgr menolak penugasan: {message}"
+            )))
         }
         WebAssignOutcome::Unreachable(message) => {
             let next_attempt_at = retry_at(outbox.attempts);
-            fail_outbox(outbox, &message, next_attempt_at).await?;
-            Err(laravel::Error::msg(format!("TaskMgr unreachable: {message}")))
+            defer_outbox(outbox, &message, next_attempt_at).await?;
+            Ok(DeliveryOutcome::Unreachable(format!("TaskMgr unreachable: {message}")))
         }
     }
 }
@@ -434,6 +429,36 @@ async fn fail_outbox(
             status: "failed".to_string(),
             last_error: Some(message.to_string()),
             next_attempt_at,
+        }
+    }
+    .await?;
+    Ok(())
+}
+
+/// Leave the outbox row pending for a queued retry and keep why it has not landed yet.
+async fn defer_outbox(
+    mut outbox: IntegrationOutbox,
+    message: &str,
+    next_attempt_at: Option<laravel::time::Timestamp>,
+) -> Result<()> {
+    laravel::model::update! {
+        outbox {
+            status: "pending".to_string(),
+            last_error: Some(message.to_string()),
+            next_attempt_at,
+        }
+    }
+    .await?;
+    Ok(())
+}
+
+async fn mark_sent(mut outbox: IntegrationOutbox) -> Result<()> {
+    laravel::model::update! {
+        outbox {
+            status: "sent".to_string(),
+            sent_at: Some(laravel::now().timestamp()),
+            last_error: None::<String>,
+            next_attempt_at: None::<laravel::time::Timestamp>,
         }
     }
     .await?;
@@ -629,9 +654,49 @@ pub async fn queue_task_action(user: &User, task: &TaskCache, action: TaskAction
     })
     .await?;
 
-    SendTaskActionJob { outbox_id: outbox.id }.dispatch().await?;
-
     Ok(outbox)
+}
+
+/// Record the action, then try TaskMgr inside the request. Only an unreachable TaskMgr leaves the
+/// outbox pending and hands the retry to the queue.
+pub async fn perform_task_action(
+    user: &User,
+    task: &TaskCache,
+    action: TaskAction,
+    taskmgr: &TaskMgr,
+) -> Result<DeliveryOutcome> {
+    let outbox = match queue_task_action(user, task, action).await {
+        Ok(outbox) => outbox,
+        Err(error) => return Ok(DeliveryOutcome::Rejected(error.to_string())),
+    };
+    let outcome = deliver_task_action(outbox.id, taskmgr, &TaskMgrWeb).await?;
+
+    if let DeliveryOutcome::Unreachable(_) = outcome {
+        SendTaskActionJob { outbox_id: outbox.id }.dispatch().await?;
+    }
+
+    Ok(outcome)
+}
+
+/// Flash key and text for the handlers that trigger a task action.
+pub fn flash_message(action: &TaskAction, outcome: &DeliveryOutcome) -> (&'static str, String) {
+    match outcome {
+        DeliveryOutcome::Sent => (
+            "success",
+            match action {
+                TaskAction::Take => "Task berhasil diambil",
+                TaskAction::DevDone => "Task ditandai Dev Done",
+                TaskAction::TakeOver => "Task berhasil diambil alih",
+                TaskAction::Assign { .. } => "Task berhasil ditugaskan",
+            }
+            .to_string(),
+        ),
+        DeliveryOutcome::Unreachable(_) => (
+            "error",
+            "TaskMgr tidak dapat dihubungi — permintaan akan dicoba ulang otomatis".to_string(),
+        ),
+        DeliveryOutcome::Rejected(message) => ("error", message.clone()),
+    }
 }
 
 /// Actions still waiting on TaskMgr for the given local task rows, keyed by `tasks_cache.id`.

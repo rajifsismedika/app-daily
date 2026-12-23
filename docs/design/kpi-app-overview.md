@@ -62,9 +62,9 @@ Dirinci dan mengikat di [`integration-architecture.md`](integration-architecture
 
 - TaskMgr tetap **sistem pencatat task** (identitas task, status, akun). Aplikasi ini **workspace harian +
   lapisan data KPI**, bukan task manager kedua. Tidak ada task yang hanya hidup di sini.
-- Layar tidak memanggil TaskMgr saat request; semua baca dari salinan lokal (read model). Semua tulis ke
-  sistem lain lewat antrean keluar. Aplikasi lain mengintegrasikan diri lewat API berversi + webhook, tidak
-  pernah lewat database.
+- Layar membaca dari salinan lokal (read model), bukan memanggil TaskMgr saat render. Tulisan ke sistem lain
+  dicoba langsung saat request; bila sistem tujuan tidak bisa dihubungi, baris outbox tetap `pending` dan job
+  mencoba ulang. Aplikasi lain mengintegrasikan diri lewat API berversi + webhook, tidak pernah lewat database.
 - Rujukan ke sistem lain disimpan di satu tabel `external_refs`; kolom `<sistem>_task_id` tidak ditambah lagi.
 - Nama produk/modul/karyawan disimpan sebagai kode, diresolusi dari salinan; yang boleh berupa teks bebas
   hanya isian naratif (judul plan, deskripsi worklog, masalah support, catatan penilaian).

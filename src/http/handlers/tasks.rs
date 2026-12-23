@@ -1,9 +1,9 @@
-use crate::actions::task_actions::{TaskAction, queue_task_action, queued_actions};
+use crate::actions::task_actions::{TaskAction, flash_message, perform_task_action, queued_actions};
 use crate::actions::task_assignment_events::{AssignmentEventRow, recent_for_task};
 use crate::config::services::TaskMgr;
 use crate::http::handlers::{plans, worklogs};
 use crate::integration::taskmgr::{
-    TaskMgrAttachment, TaskMgrMessage, TaskMgrTask, fetch_task_detail, fetch_task_discussion,
+    TaskMgrAttachment, TaskMgrMessage, TaskMgrTask, fetch_task_detail, fetch_task_discussion, upsert_tasks,
 };
 use crate::models::{Product, TaskCache, TaskDetailCache, User};
 use laravel::auth::{Access, Authenticated, policy};
@@ -620,7 +620,11 @@ pub struct TaskActionInput {
     pub external_id: String,
 }
 
-pub async fn take(user: Authenticated<User>, Valid(input): Valid<TaskActionInput>) -> laravel::Result<Redirect> {
+pub async fn take(
+    user: Authenticated<User>,
+    taskmgr: Section<TaskMgr>,
+    Valid(input): Valid<TaskActionInput>,
+) -> laravel::Result<Redirect> {
     let task = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
         .filter(TaskCache::external_id.eq(&input.external_id))
@@ -629,13 +633,14 @@ pub async fn take(user: Authenticated<User>, Valid(input): Valid<TaskActionInput
 
     let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
 
-    match queue_task_action(&user, &task, TaskAction::Take).await {
-        Ok(_) => Ok(Redirect::back().with("success", "Permintaan ambil task dikirim ke TaskMgr")),
-        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
-    }
+    act(&user, &task, TaskAction::Take, &taskmgr).await
 }
 
-pub async fn take_over(user: Authenticated<User>, Valid(input): Valid<TaskActionInput>) -> laravel::Result<Redirect> {
+pub async fn take_over(
+    user: Authenticated<User>,
+    taskmgr: Section<TaskMgr>,
+    Valid(input): Valid<TaskActionInput>,
+) -> laravel::Result<Redirect> {
     user.authorize(permission_to("tasks.takeover"), ()).await?;
 
     let task = TaskCache::query()
@@ -646,10 +651,7 @@ pub async fn take_over(user: Authenticated<User>, Valid(input): Valid<TaskAction
 
     let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
 
-    match queue_task_action(&user, &task, TaskAction::TakeOver).await {
-        Ok(_) => Ok(Redirect::back().with("success", "Permintaan ambil alih task dikirim ke TaskMgr")),
-        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
-    }
+    act(&user, &task, TaskAction::TakeOver, &taskmgr).await
 }
 
 #[laravel::input]
@@ -659,7 +661,11 @@ pub struct TaskAssignInput {
     pub target_employee_id: i64,
 }
 
-pub async fn assign(user: Authenticated<User>, Valid(input): Valid<TaskAssignInput>) -> laravel::Result<Redirect> {
+pub async fn assign(
+    user: Authenticated<User>,
+    taskmgr: Section<TaskMgr>,
+    Valid(input): Valid<TaskAssignInput>,
+) -> laravel::Result<Redirect> {
     user.authorize(permission_to("tasks.assign"), ()).await?;
 
     let task = TaskCache::query()
@@ -670,21 +676,17 @@ pub async fn assign(user: Authenticated<User>, Valid(input): Valid<TaskAssignInp
 
     let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
 
-    match queue_task_action(
-        &user,
-        &task,
-        TaskAction::Assign {
-            target_employee_id: input.target_employee_id,
-        },
-    )
-    .await
-    {
-        Ok(_) => Ok(Redirect::back().with("success", "Permintaan tugaskan task dikirim ke TaskMgr")),
-        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
-    }
+    let action = TaskAction::Assign {
+        target_employee_id: input.target_employee_id,
+    };
+    act(&user, &task, action, &taskmgr).await
 }
 
-pub async fn dev_done(user: Authenticated<User>, Valid(input): Valid<TaskActionInput>) -> laravel::Result<Redirect> {
+pub async fn dev_done(
+    user: Authenticated<User>,
+    taskmgr: Section<TaskMgr>,
+    Valid(input): Valid<TaskActionInput>,
+) -> laravel::Result<Redirect> {
     let task = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
         .filter(TaskCache::external_id.eq(&input.external_id))
@@ -693,10 +695,14 @@ pub async fn dev_done(user: Authenticated<User>, Valid(input): Valid<TaskActionI
 
     let task = task.ok_or_else(|| laravel::Error::msg("Task tidak ditemukan"))?;
 
-    match queue_task_action(&user, &task, TaskAction::DevDone).await {
-        Ok(_) => Ok(Redirect::back().with("success", "Permintaan Dev Done dikirim ke TaskMgr")),
-        Err(error) => Ok(Redirect::back().with("error", error.to_string())),
-    }
+    act(&user, &task, TaskAction::DevDone, &taskmgr).await
+}
+
+/// Run the action inline against TaskMgr and flash what happened.
+async fn act(user: &User, task: &TaskCache, action: TaskAction, taskmgr: &TaskMgr) -> laravel::Result<Redirect> {
+    let outcome = perform_task_action(user, task, action.clone(), taskmgr).await?;
+    let (key, message) = flash_message(&action, &outcome);
+    Ok(Redirect::back().with(key, message))
 }
 
 /// Live TaskMgr view of one task plus its discussion thread. The page merges this over the fields it
@@ -831,6 +837,11 @@ pub async fn detail(
                 .iter()
                 .map(|message| discussion_message(message, &names))
                 .collect();
+
+            // Live TaskMgr data also refreshes the list mirror so `/tasks` does not stay stale.
+            if let Err(e) = upsert_tasks(vec![task]).await {
+                tracing::warn!(%e, %external_id, "Failed to refresh task mirror from live detail");
+            }
 
             // Upsert cache (best effort - don't fail the response on cache errors)
             let now: laravel::time::Timestamp = laravel::now().into();

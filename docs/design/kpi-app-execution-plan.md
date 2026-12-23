@@ -161,8 +161,9 @@ Unique: (`system`, `external_id`).
 10. **Backfill** selalu mengisi `backfilled_at` + `backfilled_by_employee_id`, tidak pernah menimpa jejak asli.
 11. **Tidak ada task lokal.** Task selalu lahir di TaskMgr dan punya ID TaskMgr; aplikasi tidak membuat nomor
     task sendiri. Saat TaskMgr mati yang disimpan adalah niat (`support_captures` `queued` + `correlation_id`).
-12. **Layar tidak memanggil sistem eksternal saat request.** Semua baca dari salinan lokal; semua tulis keluar
-    lewat antrean (`integration_outbox` / job domain). Rujukan ke sistem lain hanya lewat `external_refs`.
+12. **Bacaan layar dari salinan lokal.** Tulisan ke sistem lain dicoba langsung saat request; bila sistem
+    tujuan tidak bisa dihubungi, baris `integration_outbox` tetap `pending` dan job mencoba ulang. Rujukan
+    ke sistem lain hanya lewat `external_refs`.
 13. **Nama master tidak disimpan sebagai teks bebas.** Produk/modul/karyawan/tipe/status disimpan sebagai kode
     atau ID dan diresolusi dari salinan saat render maupun ekspor.
 14. **Data KPI tidak pernah ditimpa hasil baca TaskMgr.** Arah salinan satu arah: TaskMgr → `tasks_cache`.

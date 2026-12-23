@@ -325,7 +325,7 @@ kpi-worklog generate --date today --repo . --api-url http://localhost:8000 --tok
 ## 8. Aturan Desain yang Mengikat
 
 1. **No local task numbers** — semua task rujukan ke TaskMgr via `external_refs`
-2. **No external calls during request** — semua panggilan LLM/TaskMgr lewat background job + outbox
+2. **Writes may be attempted inline** — LLM calls stay behind background jobs + outbox; TaskMgr writes attempt inline and fall back to outbox + queue when unreachable
 3. **Master data as codes** — product_code, module_code, type_code, severity_code, priority_code disimpan sebagai kode; resolve nama di render/export
 4. **Structured output enforcement** — semua LLM call pakai `json_schema` (strict=true) via `ResponseFormat::JsonSchema`
 5. **Idempotency** — setiap write external pakai idempotency key (hash input deterministik)

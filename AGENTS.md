@@ -31,7 +31,7 @@ This is a full-stack Laravel for Rust application with an Inertia + Vue 3 + Type
 These are binding; `docs/design/integration-architecture.md` is the authority.
 
 - TaskMgr remains the system of record for tasks, task status, and accounts. This app is the daily workspace plus the KPI data layer — never a second task manager. No task or task number exists only here.
-- Pages read from the local mirror only. No external call during a request; every write to another system goes through a queue/outbox, and failed sends never lose user input.
+- Pages read from the local mirror only. Writes to another system are attempted inline in the request; when the system is unreachable the outbox row stays pending and a queued job retries it, so a failed send never loses user input.
 - Point at objects in other systems through `external_refs` (`link`/`ref_of`). Never add `<system>_id` columns to domain tables.
 - Store master values (product, module, employee, type, status) as codes and resolve names from the mirror at render and export time. Free text is only for narrative fields.
 - Keep third-party DTOs inside `src/integration/<system>/`; they must not reach handlers, pages, or the public API.
