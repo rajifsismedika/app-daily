@@ -13,6 +13,7 @@ use laravel::head::{self, Head};
 use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use serde_json::json;
 use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::Valid;
 use serde::{Deserialize, Serialize};
@@ -144,6 +145,12 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<TaskFilters>
             can_sync_products,
             employees,
             current_taskmgr_user_id,
+            auth => json!({
+                "id": user.id,
+                "name": user.name,
+                "level": user.level,
+                "taskmgrUsername": user.taskmgr_user_id,
+            }),
         },
     ))
 }

@@ -6,6 +6,7 @@ import TaskFilterBar from '@/components/tasks/TaskFilterBar.vue';
 import WorklogPanel from '@/components/worklogs/WorklogPanel.vue';
 import AddToPlanModal from '@/components/tasks/AddToPlanModal.vue';
 import type { WorklogEntryRow } from '@/components/worklogs/worklog';
+import type { AuthUser } from '@/types/inertia';
 import {
     queryFromEcho,
     stateFromEcho,
@@ -74,6 +75,7 @@ const props = defineProps<{
     can_sync_products: boolean;
     employees: EmployeeOption[];
     current_taskmgr_user_id: string | null;
+    auth: AuthUser | null;
 }>();
 
 interface TaskLink {
@@ -1041,6 +1043,7 @@ function handleKeydown(event: KeyboardEvent) {
                         :external-id="selectedTask.external_id"
                         :session-ready="worklog_session"
                         :entries="worklogs"
+                        :current-employee-id="props.auth?.id ?? undefined"
                     />
 
                     <AddToPlanModal

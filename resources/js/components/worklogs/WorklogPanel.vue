@@ -8,6 +8,7 @@ const props = defineProps<{
     externalId: string;
     sessionReady: boolean;
     entries: WorklogEntryRow[];
+    currentEmployeeId?: number;
 }>();
 
 const form = reactive({
@@ -19,10 +20,15 @@ const form = reactive({
 const errors = reactive<Record<string, string[]>>({});
 const processing = ref(false);
 const lastSubmitted = ref<{ work_date: string; hours: string } | null>(null);
+const showAll = ref(false);
 
 const taskEntries = computed(() => props.entries.filter((entry) => entry.task_external_id === props.externalId));
 const latest = computed<WorklogEntryRow | null>(() => taskEntries.value[0] ?? null);
 const recent = computed(() => taskEntries.value.slice(0, 5));
+const myEntries = computed(() =>
+    taskEntries.value.filter((e) => props.currentEmployeeId && e.employee_id === props.currentEmployeeId),
+);
+const displayEntries = computed(() => (showAll.value ? taskEntries.value : recent.value));
 
 function clearErrors() {
     for (const key of Object.keys(errors)) delete errors[key];
@@ -165,16 +171,47 @@ function handleKeydown(e: KeyboardEvent) {
             <p class="text-[10px] text-zinc-400 dark:text-zinc-500">Tip: Ctrl+Enter = kirim & siap entry berikutnya</p>
         </form>
 
-        <div v-if="recent.length" class="mt-3">
-            <h4 class="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                Riwayat task ini
-            </h4>
+        <div v-if="taskEntries.length" class="mt-3">
+            <div class="flex items-center justify-between gap-2">
+                <h4 class="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                    Riwayat task ini
+                </h4>
+                <div class="flex items-center gap-2">
+                    <label class="flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+                        <input
+                            type="checkbox"
+                            v-model="showAll"
+                            class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-500"
+                        />
+                        Lihat semua ({{ taskEntries.length }})
+                    </label>
+                    <label
+                        v-if="props.currentEmployeeId && myEntries.length"
+                        class="flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400"
+                    >
+                        <input
+                            type="checkbox"
+                            :checked="showAll"
+                            @change="showAll = ($event.target as HTMLInputElement).checked"
+                            class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-500"
+                        />
+                        Hanya milik saya ({{ myEntries.length }})
+                    </label>
+                </div>
+            </div>
             <ul class="mt-1 divide-y divide-zinc-200 text-xs dark:divide-zinc-800">
-                <li v-for="entry in recent" :key="entry.id" class="flex items-start justify-between gap-2 py-1.5">
+                <li
+                    v-for="entry in displayEntries"
+                    :key="entry.id"
+                    class="flex items-start justify-between gap-2 py-1.5"
+                >
                     <div>
                         <p class="text-zinc-700 dark:text-zinc-300">{{ entry.description }}</p>
                         <p class="text-zinc-500 dark:text-zinc-400">
                             {{ entry.work_date }} · {{ hoursText(entry.hours) }}
+                            <span v-if="entry.employee_name" class="ml-2 text-zinc-400 dark:text-zinc-500"
+                                >— {{ entry.employee_name }}</span
+                            >
                             <span v-if="entry.last_error" class="text-red-600 dark:text-red-400"
                                 >· {{ entry.last_error }}</span
                             >

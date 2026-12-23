@@ -2,6 +2,7 @@
 export interface WorklogEntryRow {
     id: number;
     employee_id: number;
+    employee_name?: string;
     work_date: string;
     hours: string;
     description: string;

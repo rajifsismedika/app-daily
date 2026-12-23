@@ -52,6 +52,7 @@ pub struct WorklogScope {
 pub struct WorklogRow {
     pub id: i64,
     pub employee_id: i64,
+    pub employee_name: Option<String>,
     pub work_date: String,
     pub hours: String,
     pub description: String,
@@ -264,6 +265,11 @@ async fn rows_with_tasks(entries: Vec<WorklogEntry>) -> laravel::Result<Vec<Work
     let references = task_references(&ids).await?;
     let titles = task_titles(&references).await?;
 
+    // Collect unique employee IDs
+    let employee_ids: Vec<i64> = entries.iter().map(|e| e.employee_id).collect();
+    let unique_employee_ids: Vec<i64> = employee_ids.into_iter().collect::<std::collections::HashSet<_>>().into_iter().collect();
+    let employee_names = employee_names(&unique_employee_ids).await?;
+
     Ok(entries
         .into_iter()
         .map(|entry| {
@@ -275,6 +281,7 @@ async fn rows_with_tasks(entries: Vec<WorklogEntry>) -> laravel::Result<Vec<Work
             WorklogRow {
                 id: entry.id,
                 employee_id: entry.employee_id,
+                employee_name: employee_names.get(&entry.employee_id).cloned(),
                 work_date: entry.work_date.to_string(),
                 hours: entry.hours.normalized().to_string(),
                 description: entry.description,
@@ -352,6 +359,21 @@ async fn employee_options(visible: Option<&[i64]>) -> laravel::Result<Vec<Employ
             id: user.id as i64,
             name: user.name,
         })
+        .collect())
+}
+
+async fn employee_names(ids: &[i64]) -> laravel::Result<HashMap<i64, String>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let users = User::query()
+        .filter(User::id.is_in(ids.iter().map(|id| *id as u64).collect::<Vec<u64>>()))
+        .get()
+        .await?;
+
+    Ok(users
+        .into_iter()
+        .map(|user| (user.id as i64, user.name))
         .collect())
 }
 
