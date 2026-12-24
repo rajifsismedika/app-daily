@@ -11,13 +11,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::periods::ensure_date_open;
 use crate::config::services::TaskMgr;
-use crate::integration::taskmgr::{TaskMgrWeb, WorklogGateway, WorklogOutcome, WorklogSubmission};
-use crate::models::{
-    AuditEvent, IntegrationOutbox, NEEDS_CHECK, QUEUED, SENDING, SENT, TaskCache, User, WorklogEntry, link,
+use crate::integration::taskmgr::{
+    CardOutcome, RowMatch, TaskMgrWeb, WantedRow, WorklogCard, WorklogGateway, WorklogOutcome, WorklogSubmission,
 };
+use crate::models::{
+    AuditEvent, ExternalRef, IntegrationOutbox, NEEDS_CHECK, QUEUED, SENDING, SENT, TaskCache, User, WorklogEntry,
+    link, ref_of,
+};
+use std::collections::HashSet;
 
 const WEB_SESSION_KEY_PREFIX: &str = "taskmgr:web_session:";
 const WEB_SESSION_TTL_HOURS: i64 = 24;
+
+/// `external_refs.system` holding a worklog's TaskMgr (Odoo) transaction id, apart from the
+/// `taskmgr` row that points at its task.
+pub const TRX_SYSTEM: &str = "taskmgr_worklog";
+const EDIT_EVENT: &str = "worklog.updated";
+/// Shown when a sent worklog cannot be tied to exactly one TaskMgr row.
+pub const UNMATCHED: &str = "Worklog belum bisa dicocokkan dengan TaskMgr";
+const AMBIGUOUS: &str = "Beberapa baris TaskMgr cocok dengan worklog ini; cocokkan manual.";
 
 /// Cache key for a user's TaskMgr web session.
 fn web_session_key(user_id: i64) -> String {
@@ -94,17 +106,46 @@ pub fn idempotency_key_for(
     compute_idempotency_key(employee_id, task_external_id, work_date, hours, description)
 }
 
-/// Change the description of a queued entry. The idempotency key is re-derived from the new text
-/// (the same rule `queue_entry` uses), so an identical later submission still dedups; a clash with
-/// another entry is reported on `description`. The entry's pending outbox payload follows along, so
-/// the queued row and the payload TaskMgr receives tell the same story.
-pub async fn update_description(mut entry: WorklogEntry, description: &str) -> Result<WorklogEntry> {
-    let task_external_id = crate::models::external_ref::ref_of("worklog_entry", entry.id, "taskmgr")
+/// What an owner may change on a worklog.
+pub struct WorklogChanges {
+    pub work_date: Date,
+    pub hours: laravel::numeric::Decimal,
+    pub description: String,
+}
+
+/// Change date, hours and description of an entry the owner already wrote.
+///
+/// - queued / needs-check: only the local row and the pending outbox payload change; the later
+///   delivery sends the new values.
+/// - sent: the new values are saved with a pending `worklog.updated` outbox row and pushed inline.
+///   When TaskMgr cannot answer now, the change stays pending and the normal retry sends the EDIT,
+///   never a second create.
+///
+/// The idempotency key follows the new values, so an identical later submission still dedups; a
+/// clash with another entry is reported on `description`.
+pub async fn update_entry<G: WorklogGateway>(
+    entry: WorklogEntry,
+    taskmgr: &TaskMgr,
+    gateway: &G,
+    changes: WorklogChanges,
+) -> Result<WorklogEntry> {
+    let description = changes.description.trim().to_string();
+    if !matches!(entry.status.as_str(), QUEUED | NEEDS_CHECK | SENT) {
+        invalid!(description => format!("Worklog berstatus {} tidak bisa diedit.", entry.status));
+    }
+    ensure_date_open(changes.work_date).await?;
+
+    let task_external_id = task_ref_of(entry.id)
         .await?
-        .map(|reference| reference.external_id)
         .ok_or_else(|| Error::msg("Worklog tidak punya rujukan task TaskMgr"))?;
 
-    let key = idempotency_key_for(entry.employee_id, &task_external_id, entry.work_date, &entry.hours, description);
+    let key = idempotency_key_for(
+        entry.employee_id,
+        &task_external_id,
+        changes.work_date,
+        &changes.hours,
+        &description,
+    );
     let duplicate = WorklogEntry::query()
         .filter(WorklogEntry::idempotency_key.eq(&key))
         .filter(WorklogEntry::id.ne(entry.id))
@@ -114,26 +155,184 @@ pub async fn update_description(mut entry: WorklogEntry, description: &str) -> R
         invalid!(description => format!("Worklog dengan uraian yang sama sudah ada (status {}).", other.status));
     }
 
+    let entry_id = entry.id;
+    let was_sent = entry.status == SENT;
+    let before = snapshot(&entry);
+    let employee_id = entry.employee_id;
+
+    if was_sent {
+        confirm_legacy_match(&entry, &task_external_id, taskmgr, gateway).await?;
+    }
+
+    let mut entry = entry;
     update!(entry {
-        description: description.to_string(),
+        work_date: changes.work_date,
+        hours: changes.hours.clone(),
+        description: description.clone(),
         idempotency_key: key,
+        status: if was_sent {
+            QUEUED.to_string()
+        } else {
+            entry.status.clone()
+        },
+        last_error: None::<String>,
+    })
+    .await?;
+    let values = snapshot(&entry);
+
+    if !was_sent {
+        sync_pending_payload(entry_id, &values).await?;
+        return Ok(entry);
+    }
+
+    create!(IntegrationOutbox {
+        system: "taskmgr".to_string(),
+        event_type: EDIT_EVENT.to_string(),
+        entity_type: "worklog_entry".to_string(),
+        entity_id: entry_id,
+        payload: serde_json::json!({
+            "entry_id": entry_id,
+            "employee_id": employee_id,
+            "task_external_id": task_external_id,
+            "description": values["description"],
+            "work_date": values["work_date"],
+            "hours": values["hours"],
+            "before": before,
+        }),
+        status: "pending".to_string(),
+        attempts: 0,
+        last_error: None,
+        next_attempt_at: None,
+        sent_at: None,
     })
     .await?;
 
+    if let Err(error) = deliver_worklog(entry_id, taskmgr, gateway).await {
+        tracing::warn!(%error, entry_id, "Worklog edit not delivered yet, retry queued");
+        SendWorklogJob { entry_id }.dispatch().await?;
+    }
+
+    WorklogEntry::find(entry_id)
+        .await?
+        .ok_or_else(|| Error::msg("Worklog entry not found"))
+}
+
+/// A sent entry written before trx ids were stored is matched in TaskMgr's card before it is
+/// edited, so a worklog that cannot be matched is refused with nothing changed. A session that is
+/// missing or a card that cannot be read now is not a refusal: delivery matches it later.
+async fn confirm_legacy_match<G: WorklogGateway>(
+    entry: &WorklogEntry,
+    task_external_id: &str,
+    taskmgr: &TaskMgr,
+    gateway: &G,
+) -> Result<()> {
+    if trx_of(entry.id).await?.is_some() {
+        return Ok(());
+    }
+    let Some(session) = load_web_session(entry.employee_id).await? else {
+        return Ok(());
+    };
+    let CardOutcome::Card(card) = gateway.read_card(&taskmgr.base_url, &session, task_external_id).await else {
+        return Ok(());
+    };
+
+    let wanted = wanted_row(&snapshot(entry), entry.employee_id).await?;
+    match card.find_unclaimed(&wanted, &claimed_in(&card).await?) {
+        RowMatch::One(row) => {
+            link("worklog_entry", entry.id, TRX_SYSTEM, &row.trx_id, None, None).await?;
+            Ok(())
+        }
+        _ => {
+            invalid!(description => UNMATCHED);
+        }
+    }
+}
+
+fn snapshot(entry: &WorklogEntry) -> serde_json::Value {
+    serde_json::json!({
+        "work_date": entry.work_date.format("%Y-%m-%d"),
+        "hours": form_hours(&entry.hours),
+        "description": entry.description,
+    })
+}
+
+/// Keep the unsent outbox payload telling the same story as the local row.
+async fn sync_pending_payload(entry_id: i64, values: &serde_json::Value) -> Result<()> {
     let pending = IntegrationOutbox::query()
         .filter(IntegrationOutbox::entity_type.eq("worklog_entry"))
-        .filter(IntegrationOutbox::entity_id.eq(entry.id))
-        .filter(IntegrationOutbox::status.eq("pending"))
+        .filter(IntegrationOutbox::entity_id.eq(entry_id))
+        .filter(IntegrationOutbox::status.ne("sent"))
         .order_by(IntegrationOutbox::id.desc())
         .first()
         .await?;
+
     if let Some(mut outbox) = pending {
         let mut payload = outbox.payload.clone();
-        payload["description"] = serde_json::json!(description);
+        for field in ["description", "work_date", "hours"] {
+            payload[field] = values[field].clone();
+        }
         update!(outbox { payload }).await?;
     }
 
-    Ok(entry)
+    Ok(())
+}
+
+/// Hours the way the TaskMgr form takes them: a decimal with two places.
+fn form_hours(hours: &laravel::numeric::Decimal) -> String {
+    let normalized = hours.normalized().to_string();
+    match normalized.split_once('.') {
+        None => format!("{normalized}.00"),
+        Some((whole, fraction)) => format!("{whole}.{fraction:0<2}"),
+    }
+}
+
+async fn task_ref_of(entry_id: i64) -> Result<Option<String>> {
+    Ok(ref_of("worklog_entry", entry_id, "taskmgr")
+        .await?
+        .map(|reference| reference.external_id))
+}
+
+/// The TaskMgr (Odoo) transaction id of a delivered worklog, once known.
+pub async fn trx_of(entry_id: i64) -> Result<Option<String>> {
+    Ok(ref_of("worklog_entry", entry_id, TRX_SYSTEM)
+        .await?
+        .map(|reference| reference.external_id))
+}
+
+/// Trx ids in the card that already belong to some entry, so they are never matched twice.
+async fn claimed_in(card: &WorklogCard) -> Result<HashSet<String>> {
+    let ids: Vec<String> = card.rows.iter().map(|row| row.trx_id.clone()).collect();
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+
+    let claimed = ExternalRef::query()
+        .filter(ExternalRef::system.eq(TRX_SYSTEM))
+        .filter(ExternalRef::entity_type.eq("worklog_entry"))
+        .filter(ExternalRef::external_id.is_in(ids))
+        .get()
+        .await?;
+
+    Ok(claimed.into_iter().map(|reference| reference.external_id).collect())
+}
+
+/// What the card row of this worklog has to show. The author cell carries the TaskMgr display name,
+/// so the user's name and TaskMgr username are both accepted.
+async fn wanted_row(values: &serde_json::Value, employee_id: i64) -> Result<WantedRow> {
+    let user = User::find(employee_id as u64).await?;
+    let authors = user
+        .into_iter()
+        .flat_map(|user| [Some(user.name), user.taskmgr_username])
+        .flatten()
+        .collect();
+    let text = |field: &str| values[field].as_str().unwrap_or_default().to_string();
+
+    Ok(WantedRow {
+        date: text("work_date"),
+        hours: text("hours"),
+        description: text("description"),
+        authors,
+    })
 }
 
 /// Queue a worklog for delivery to TaskMgr.
@@ -388,6 +587,10 @@ pub async fn deliver_worklog<G: WorklogGateway>(entry_id: i64, taskmgr: &TaskMgr
         }
     };
 
+    let editing = outbox.event_type == EDIT_EVENT;
+    // A timeout may have landed: the card is read before the same worklog is ever posted again.
+    let recheck_first = !editing && outbox.status == "needs_check";
+
     // Mark sending and increment attempts.
     let attempts = entry.attempts + 1;
     update!(entry {
@@ -401,18 +604,29 @@ pub async fn deliver_worklog<G: WorklogGateway>(entry_id: i64, taskmgr: &TaskMgr
     })
     .await?;
 
-    // Submit the worklog.
     let submission = WorklogSubmission {
         task_external_id,
         description: entry.description.clone(),
         work_date: entry.work_date.format("%Y-%m-%d"),
-        hours: entry.hours.normalized().to_string(),
+        hours: form_hours(&entry.hours),
+    };
+    let delivery = Delivery {
+        entry: &entry,
+        outbox: &outbox,
+        submission: &submission,
+        session: &session,
+        taskmgr,
+        gateway,
+    };
+    let settled = if editing {
+        delivery.edit().await?
+    } else {
+        delivery.create(recheck_first).await?
     };
 
-    let outcome = gateway.post_worklog(&taskmgr.base_url, &session, &submission).await;
-
-    match outcome {
-        WorklogOutcome::Sent => {
+    match settled {
+        Settled::Sent { trx_id } => {
+            link("worklog_entry", entry.id, TRX_SYSTEM, &trx_id, None, None).await?;
             update!(entry {
                 status: SENT.to_string(),
                 sent_at: Some(laravel::now().timestamp()),
@@ -428,7 +642,7 @@ pub async fn deliver_worklog<G: WorklogGateway>(entry_id: i64, taskmgr: &TaskMgr
             .await?;
             Ok(())
         }
-        WorklogOutcome::SessionExpired => {
+        Settled::Failed(WorklogOutcome::SessionExpired) => {
             // Entry stays queued with attempts unchanged; outbox pending with error.
             let msg = "Sesi TaskMgr kedaluwarsa. Silakan login ulang.";
             update!(entry {
@@ -448,7 +662,7 @@ pub async fn deliver_worklog<G: WorklogGateway>(entry_id: i64, taskmgr: &TaskMgr
             forget_web_session(entry.employee_id).await?;
             Ok(())
         }
-        WorklogOutcome::Rejected(msg) => {
+        Settled::Failed(WorklogOutcome::Rejected(msg)) => {
             // Rejected is retryable per §4.3 (4xx yang jelas menolak).
             let next_attempt_at = laravel::now()
                 .checked_add(backoff_delay(attempts).seconds())
@@ -467,8 +681,8 @@ pub async fn deliver_worklog<G: WorklogGateway>(entry_id: i64, taskmgr: &TaskMgr
             .await?;
             Err(Error::msg("TaskMgr rejected worklog"))
         }
-        WorklogOutcome::NeedsCheck(msg) => {
-            // Timeout/5xx after data may have been sent — no auto-retry.
+        Settled::Failed(WorklogOutcome::NeedsCheck(msg)) => {
+            // Timeout/5xx or an unproven answer: no auto-retry, a human reconciles it.
             update!(entry {
                 status: NEEDS_CHECK.to_string(),
                 last_error: Some(msg.clone()),
@@ -482,7 +696,8 @@ pub async fn deliver_worklog<G: WorklogGateway>(entry_id: i64, taskmgr: &TaskMgr
             .await?;
             Ok(())
         }
-        WorklogOutcome::Unreachable(msg) => {
+        Settled::Failed(WorklogOutcome::Sent(_)) => Err(Error::msg("A proven delivery is never a failure")),
+        Settled::Failed(WorklogOutcome::Unreachable(msg)) => {
             // Connection failure before data sent — retry with backoff.
             let next_attempt_at = laravel::now()
                 .checked_add(backoff_delay(attempts).seconds())
@@ -502,6 +717,122 @@ pub async fn deliver_worklog<G: WorklogGateway>(entry_id: i64, taskmgr: &TaskMgr
             Err(Error::msg("TaskMgr unreachable"))
         }
     }
+}
+
+/// How one delivery attempt ended, after the card has been read as proof.
+enum Settled {
+    Sent { trx_id: String },
+    Failed(WorklogOutcome),
+}
+
+/// One delivery attempt: what to send, to whom, and through which gateway.
+struct Delivery<'a, G> {
+    entry: &'a WorklogEntry,
+    outbox: &'a IntegrationOutbox,
+    submission: &'a WorklogSubmission,
+    session: &'a crate::integration::taskmgr::WebSession,
+    taskmgr: &'a TaskMgr,
+    gateway: &'a G,
+}
+
+impl<G: WorklogGateway> Delivery<'_, G> {
+    async fn wanted(&self) -> Result<WantedRow> {
+        wanted_row(&snapshot(self.entry), self.entry.employee_id).await
+    }
+
+    async fn read_card(&self) -> CardOutcome {
+        self.gateway
+            .read_card(&self.taskmgr.base_url, self.session, &self.submission.task_external_id)
+            .await
+    }
+
+    /// Create: the worklog counts as sent only when a new, matching row shows up in the card.
+    async fn create(&self, recheck_first: bool) -> Result<Settled> {
+        let wanted = self.wanted().await?;
+
+        if recheck_first {
+            match self.read_card().await {
+                CardOutcome::Card(card) => match card.find_unclaimed(&wanted, &claimed_in(&card).await?) {
+                    RowMatch::One(row) => return Ok(Settled::Sent { trx_id: row.trx_id }),
+                    RowMatch::Several => return Ok(failed(WorklogOutcome::NeedsCheck(AMBIGUOUS.to_string()))),
+                    RowMatch::None => {}
+                },
+                CardOutcome::SessionExpired => return Ok(failed(WorklogOutcome::SessionExpired)),
+                CardOutcome::Unavailable(message) => {
+                    let message = format!("Belum bisa memastikan worklog sudah ada di TaskMgr: {message}");
+                    return Ok(failed(WorklogOutcome::NeedsCheck(message)));
+                }
+            }
+        }
+
+        let outcome = self
+            .gateway
+            .post_worklog(&self.taskmgr.base_url, self.session, self.submission)
+            .await;
+        let WorklogOutcome::Sent(card) = outcome else {
+            return Ok(failed(outcome));
+        };
+
+        Ok(match card.find_unclaimed(&wanted, &claimed_in(&card).await?) {
+            RowMatch::One(row) => Settled::Sent { trx_id: row.trx_id },
+            RowMatch::None => failed(WorklogOutcome::NeedsCheck(
+                "Kartu TaskMgr tidak memuat baris worklog baru.".to_string(),
+            )),
+            RowMatch::Several => failed(WorklogOutcome::NeedsCheck(AMBIGUOUS.to_string())),
+        })
+    }
+
+    /// Edit: the row of the stored trx id must show the submitted values afterwards.
+    async fn edit(&self) -> Result<Settled> {
+        let trx_id = match trx_of(self.entry.id).await? {
+            Some(trx_id) => trx_id,
+            None => match self.match_legacy().await? {
+                Ok(trx_id) => trx_id,
+                Err(settled) => return Ok(settled),
+            },
+        };
+
+        let outcome = self
+            .gateway
+            .update_worklog(&self.taskmgr.base_url, self.session, &trx_id, self.submission)
+            .await;
+        let WorklogOutcome::Sent(card) = outcome else {
+            return Ok(failed(outcome));
+        };
+
+        let wanted = self.wanted().await?;
+        Ok(match card.row(&trx_id) {
+            Some(row) if wanted.shows(row) => Settled::Sent { trx_id },
+            Some(row) => failed(WorklogOutcome::Rejected(format!(
+                "TaskMgr tidak menerapkan perubahan: baris #{trx_id} masih {} {} jam.",
+                row.date, row.hours
+            ))),
+            None => failed(WorklogOutcome::NeedsCheck(format!(
+                "Kartu TaskMgr tidak lagi memuat worklog #{trx_id}."
+            ))),
+        })
+    }
+
+    /// A sent entry with no stored trx id: find its row by the values it had before the edit.
+    async fn match_legacy(&self) -> Result<std::result::Result<String, Settled>> {
+        let before = &self.outbox.payload["before"];
+        let wanted = wanted_row(before, self.entry.employee_id).await?;
+
+        let card = match self.read_card().await {
+            CardOutcome::Card(card) => card,
+            CardOutcome::SessionExpired => return Ok(Err(failed(WorklogOutcome::SessionExpired))),
+            CardOutcome::Unavailable(message) => return Ok(Err(failed(WorklogOutcome::Unreachable(message)))),
+        };
+
+        Ok(match card.find_unclaimed(&wanted, &claimed_in(&card).await?) {
+            RowMatch::One(row) => Ok(row.trx_id),
+            _ => Err(failed(WorklogOutcome::NeedsCheck(UNMATCHED.to_string()))),
+        })
+    }
+}
+
+fn failed(outcome: WorklogOutcome) -> Settled {
+    Settled::Failed(outcome)
 }
 
 /// Backoff delays matching the job's backoff attribute: 30s, 2m, 10m.

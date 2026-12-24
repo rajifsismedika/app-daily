@@ -1,0 +1,39 @@
+<form hx-post="/tasks/MelawaiProduct-FEATURE-00136/worklogs"
+      hx-target="#odoo-card"
+      hx-swap="outerHTML"
+      hx-disabled-elt="find button[type=submit]"
+      style="border:1px dashed var(--border);border-radius:8px;padding:12px;margin-bottom:10px;background:rgba(255,255,255,0.02)">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:220px;font-size:0.78rem;color:var(--subtext)">
+            Task
+            <input type="text" class="filter-input" value="MelawaiProduct-FEATURE-00136 - DevOps - Melawai Development #ai #TaskMgr" readonly disabled
+                   style="background:rgba(255,255,255,0.04)">
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:220px;font-size:0.78rem;color:var(--subtext)">
+            Description
+            <textarea name="description" rows="2" class="filter-input"
+                      placeholder="Optional short note for this worklog"></textarea>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;width:120px;font-size:0.78rem;color:var(--subtext)">
+            Date
+            <input type="date" name="date" class="filter-input" value="2026-12-24" required>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;width:100px;font-size:0.78rem;color:var(--subtext)">
+            Hours
+            <input type="text" name="hours" class="filter-input" required
+                   placeholder="1.5 or 1h30m">
+        </label>
+    </div>
+    <p class="text-muted" style="margin:8px 0 0 0;font-size:0.72rem">
+        The app links this worklog to a matching Odoo task automatically.
+        If no matching task exists yet, it will create one first and then
+        store your note as the worklog description.
+    </p>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+        <button type="button" class="btn-ghost btn-sm"
+                hx-get="/components/empty"
+                hx-target="#odoo-new-worklog"
+                hx-swap="innerHTML">Cancel</button>
+        <button type="submit" class="btn-primary btn-sm">Create worklog</button>
+    </div>
+</form>

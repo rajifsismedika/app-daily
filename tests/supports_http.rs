@@ -1,3 +1,4 @@
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::queue::fake;
 use laravel::testing::prelude::*;
@@ -5,8 +6,14 @@ use spatie_permission::HasRoles;
 
 use app::actions::roles::sync_roles_and_permissions;
 use app::actions::support::PublishSupportJob;
+use app::actions::worklog::{deliver_worklog, store_web_session, trx_of};
+use app::config::services::TaskMgr;
+use app::integration::taskmgr::WebSession;
 use app::models::support_capture::{PUBLISHED, QUEUED};
 use app::models::{IntegrationOutbox, Module, PlanItem, Product, SupportCapture, User, WorklogEntry, ref_of};
+
+mod common;
+use common::{FakeGateway, card_html, row};
 
 async fn user_with_taskmgr_id(username: &str, taskmgr_user_id: &str, is_lead: bool) -> User {
     sync_roles_and_permissions().await.expect("roles synced");
@@ -580,4 +587,297 @@ async fn detail_page_shows_plan_worklog_task_links_when_published(app: Applicati
         .has("detail.plan_item")
         .has("detail.worklog")
         .has("detail.status_history");
+}
+
+fn yesterday() -> String {
+    laravel::time::today()
+        .yesterday()
+        .expect("a valid yesterday")
+        .to_string()
+}
+
+fn taskmgr() -> TaskMgr {
+    TaskMgr {
+        base_url: "https://taskmgr.test".to_string(),
+        api_token: None,
+        service_user: Some("kpi-service".to_string()),
+        service_password: Some("service-secret".to_string()),
+    }
+}
+
+fn edit_form(problem: &str, hours: &str, work_date: &str) -> Vec<(String, String)> {
+    vec![
+        ("problem".to_string(), problem.to_string()),
+        ("hours".to_string(), hours.to_string()),
+        ("work_date".to_string(), work_date.to_string()),
+        // Locked fields: submitting them must change nothing.
+        ("product_code".to_string(), "PRD-2".to_string()),
+        ("module_code".to_string(), "MOD-2".to_string()),
+        ("source".to_string(), "client".to_string()),
+    ]
+}
+
+/// A published capture on the existing ticket T-9, so it has a plan row and a queued worklog.
+async fn published_capture(app: &Application, user: &User) -> SupportCapture {
+    app.post("/supports")
+        .acting_as(user)
+        .from("/supports")
+        .form(&[
+            ("product_code", "PRD-1"),
+            ("module_code", "MOD-1"),
+            ("problem", "Printer macet di loket 2"),
+            ("source", "qa"),
+            ("hours", "1.50"),
+            ("work_date", &today()),
+            ("existing_task_id", "T-9"),
+        ])
+        .await
+        .assert_redirect_back();
+
+    SupportCapture::query()
+        .first()
+        .await
+        .expect("query")
+        .expect("capture exists")
+}
+
+async fn setup() -> (User, User) {
+    let owner = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
+    let lead = user_with_taskmgr_id("lead.support", "tm-lead-1", true).await;
+    product("PRD-1").await;
+    product("PRD-2").await;
+    module("MOD-1", "PRD-1", true).await;
+    module("MOD-2", "PRD-2", true).await;
+    (owner, lead)
+}
+
+#[laravel::test]
+async fn guests_cannot_edit_a_support_capture(app: Application) {
+    let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
+    let capture = capture_for(user.id as i64, "PRD-1").await;
+
+    app.get(format!("/supports/{}/edit", capture.id))
+        .await
+        .assert_redirect_to("/login");
+    app.put(format!("/supports/{}", capture.id))
+        .form(edit_form("Tanpa login", "1.00", &today()))
+        .await
+        .assert_redirect_to("/login");
+}
+
+#[laravel::test]
+async fn only_the_owner_edits_a_capture_not_another_member_and_not_a_lead(app: Application) {
+    let (owner, lead) = setup().await;
+    let member = user_with_taskmgr_id("other.support", "tm-dev-2", false).await;
+    let _queue = fake();
+    let capture = published_capture(&app, &owner).await;
+
+    for stranger in [&member, &lead] {
+        app.get(format!("/supports/{}/edit", capture.id))
+            .acting_as(stranger)
+            .await
+            .assert_not_found();
+        app.put(format!("/supports/{}", capture.id))
+            .acting_as(stranger)
+            .form(edit_form("Dibajak", "1.00", &today()))
+            .await
+            .assert_not_found();
+    }
+
+    let untouched = SupportCapture::find_or_fail(capture.id).await.expect("capture");
+    assert_eq!(untouched.problem, "Printer macet di loket 2");
+}
+
+#[laravel::test]
+async fn invalid_edit_input_writes_nothing(app: Application) {
+    let (owner, _lead) = setup().await;
+    let _queue = fake();
+    let capture = published_capture(&app, &owner).await;
+
+    for (problem, hours, date, field) in [
+        ("ab", "1.00", today(), "problem"),
+        ("Masalah valid", "0", today(), "hours"),
+        ("Masalah valid", "25", today(), "hours"),
+        ("Masalah valid", "1.234", today(), "hours"),
+        ("Masalah valid", "1.00", tomorrow(), "work_date"),
+    ] {
+        app.put(format!("/supports/{}", capture.id))
+            .acting_as(&owner)
+            .from(&format!("/supports/{}/edit", capture.id))
+            .form(edit_form(problem, hours, &date))
+            .await
+            .assert_redirect_back_with_errors(&[field]);
+    }
+
+    let untouched = SupportCapture::find_or_fail(capture.id).await.expect("capture");
+    assert_eq!(untouched.problem, capture.problem);
+    assert_eq!(untouched.hours.normalized().to_string(), "1.5");
+    assert_eq!(
+        WorklogEntry::query()
+            .first()
+            .await
+            .expect("q")
+            .expect("entry")
+            .description,
+        capture.problem
+    );
+}
+
+#[laravel::test]
+async fn the_owner_edits_note_hours_and_date_and_plan_and_queued_worklog_follow(app: Application) {
+    let (owner, _lead) = setup().await;
+    let _queue = fake();
+    let http = client::fake();
+    let capture = published_capture(&app, &owner).await;
+
+    app.get(format!("/supports/{}/edit", capture.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .component("Supports/Edit")
+        .equals("detail.capture.problem", "Printer macet di loket 2");
+
+    app.put(format!("/supports/{}", capture.id))
+        .acting_as(&owner)
+        .from("/supports")
+        .form(edit_form(
+            "Printer loket 2 diganti kabelnya\nDetail kedua",
+            "2.25",
+            &yesterday(),
+        ))
+        .await
+        .assert_redirect_to(format!("/supports/{}", capture.id));
+
+    let updated = SupportCapture::find_or_fail(capture.id).await.expect("capture");
+    assert_eq!(updated.problem, "Printer loket 2 diganti kabelnya\nDetail kedua");
+    assert_eq!(updated.hours.normalized().to_string(), "2.25");
+    assert_eq!(updated.work_date.to_string(), yesterday());
+    assert_ne!(updated.correlation_id, capture.correlation_id);
+    assert_eq!(updated.product_code, "PRD-1", "product stays locked");
+    assert_eq!(updated.module_code.as_deref(), Some("MOD-1"), "module stays locked");
+    assert_eq!(updated.source, "qa", "source stays locked");
+
+    let plan = PlanItem::find_or_fail(capture.plan_item_id.expect("plan"))
+        .await
+        .expect("plan");
+    assert_eq!(plan.title, "Printer loket 2 diganti kabelnya");
+    assert_eq!(plan.exec_date.map(|date| date.to_string()), Some(yesterday()));
+    assert_eq!(plan.product_code, "PRD-1");
+
+    let entry = WorklogEntry::query().first().await.expect("q").expect("entry");
+    assert_eq!(entry.description, "Printer loket 2 diganti kabelnya\nDetail kedua");
+    assert_eq!(entry.hours.normalized().to_string(), "2.25");
+    assert_eq!(entry.work_date.to_string(), yesterday());
+    http.assert_nothing_sent();
+
+    app.get(format!("/supports/{}", capture.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .component("Supports/Show")
+        .equals("detail.can_edit", true)
+        .equals("detail.worklog.hours", "2.25");
+}
+
+#[laravel::test]
+async fn a_lead_sees_no_edit_on_someone_elses_capture(app: Application) {
+    let (owner, lead) = setup().await;
+    let _queue = fake();
+    let capture = published_capture(&app, &owner).await;
+
+    app.get(format!("/supports/{}", capture.id))
+        .acting_as(&lead)
+        .await
+        .assert_inertia()
+        .component("Supports/Show")
+        .equals("detail.can_edit", false);
+}
+
+#[laravel::test]
+async fn editing_a_capture_whose_worklog_is_sent_pushes_the_edit_to_taskmgr(app: Application) {
+    let (owner, _lead) = setup().await;
+    let _queue = fake();
+    let capture = published_capture(&app, &owner).await;
+    let entry = WorklogEntry::query().first().await.expect("q").expect("entry");
+    store_web_session(
+        owner.id as i64,
+        &WebSession {
+            cookie: "taskmgn_session=abc; taskmgn_csrf=def".to_string(),
+            csrf_token: "def".to_string(),
+        },
+    )
+    .await
+    .expect("session");
+    let gateway = FakeGateway::new("dev.support");
+    deliver_worklog(entry.id, &taskmgr(), &gateway)
+        .await
+        .expect("delivered");
+    let trx = trx_of(entry.id).await.expect("trx").expect("stored");
+
+    let mut edited = row(&trx, &yesterday(), "2.25", "Printer sudah diganti", "dev.support");
+    edited.edited = true;
+    let http = client::fake().with(&format!("*/tasks/T-9/worklogs/{trx}"), card_html(&[edited]));
+
+    app.put(format!("/supports/{}", capture.id))
+        .acting_as(&owner)
+        .from("/supports")
+        .form(edit_form("Printer sudah diganti", "2.25", &yesterday()))
+        .await
+        .assert_redirect_to(format!("/supports/{}", capture.id));
+
+    http.assert_sent_count(1);
+    http.assert_sent(|request| request.data()["description"] == "Printer sudah diganti");
+    let entry = WorklogEntry::find_or_fail(entry.id).await.expect("entry");
+    assert_eq!(entry.status, "sent");
+    assert_eq!(entry.description, "Printer sudah diganti");
+    assert_eq!(
+        SupportCapture::find_or_fail(capture.id).await.expect("capture").problem,
+        "Printer sudah diganti"
+    );
+}
+
+#[laravel::test]
+async fn a_capture_still_waiting_for_its_task_is_edited_before_anything_is_created(app: Application) {
+    let (owner, _lead) = setup().await;
+    let _queue = fake();
+    let http = client::fake();
+    app.post("/supports")
+        .acting_as(&owner)
+        .from("/supports")
+        .form(&[
+            ("product_code", "PRD-1"),
+            ("module_code", "MOD-1"),
+            ("problem", "Printer macet di loket 2"),
+            ("source", "qa"),
+            ("hours", "1.50"),
+            ("work_date", &today()),
+        ])
+        .await
+        .assert_redirect_back();
+    let capture = SupportCapture::query().first().await.expect("q").expect("capture");
+    assert_eq!(capture.status, QUEUED);
+
+    app.put(format!("/supports/{}", capture.id))
+        .acting_as(&owner)
+        .from("/supports")
+        .form(edit_form("Printer macet, sudah dicek", "1.00", &today()))
+        .await
+        .assert_redirect_to(format!("/supports/{}", capture.id));
+
+    let updated = SupportCapture::find_or_fail(capture.id).await.expect("capture");
+    assert_eq!(updated.problem, "Printer macet, sudah dicek");
+    assert_eq!(updated.status, QUEUED);
+    let plan = PlanItem::find_or_fail(capture.plan_item_id.expect("plan"))
+        .await
+        .expect("plan");
+    assert_eq!(plan.title, "Printer macet, sudah dicek");
+    let intent = IntegrationOutbox::query()
+        .filter(IntegrationOutbox::event_type.eq("task.create"))
+        .first()
+        .await
+        .expect("q")
+        .expect("intent row");
+    assert_eq!(intent.payload["title"], "Printer macet, sudah dicek");
+    assert_eq!(WorklogEntry::query().count().await.expect("count"), 0);
+    http.assert_nothing_sent();
 }

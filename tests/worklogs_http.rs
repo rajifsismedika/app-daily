@@ -6,12 +6,21 @@ use spatie_permission::HasRoles;
 
 use app::actions::roles::sync_roles_and_permissions;
 use app::actions::worklog::{SendWorklogJob, idempotency_key_for};
-use app::models::{ALREADY_EXISTS, IntegrationOutbox, NEEDS_CHECK, QUEUED, SENT, TaskCache, User, WorklogEntry, ref_of};
+use app::models::{
+    ALREADY_EXISTS, IntegrationOutbox, NEEDS_CHECK, QUEUED, SENT, TaskCache, User, WorklogEntry, ref_of,
+};
 
 const TASK: &str = "T-1";
 
 fn today() -> String {
     laravel::time::today().to_string()
+}
+
+fn yesterday() -> String {
+    laravel::time::today()
+        .yesterday()
+        .expect("a valid yesterday")
+        .to_string()
 }
 
 fn tomorrow() -> String {
@@ -532,12 +541,18 @@ async fn the_owner_edits_a_queued_entry_and_its_key_and_outbox_follow(app: Appli
     app.put(format!("/worklogs/{}", entry.id))
         .acting_as(&member)
         .from("/worklogs")
-        .form(vec![("description", revised)])
+        .form(form(&[
+            ("description", revised),
+            ("hours", "3.25"),
+            ("work_date", &yesterday()),
+        ]))
         .await
         .assert_redirect_to("/worklogs");
 
     let updated = WorklogEntry::find_or_fail(entry.id).await.expect("reloaded");
     assert_eq!(updated.description, revised);
+    assert_eq!(updated.hours.normalized().to_string(), "3.25");
+    assert_eq!(updated.work_date.to_string(), yesterday());
     assert_eq!(updated.status, QUEUED, "editing does not send the entry");
     assert_eq!(
         updated.idempotency_key,
@@ -551,25 +566,30 @@ async fn the_owner_edits_a_queued_entry_and_its_key_and_outbox_follow(app: Appli
         .expect("outbox query")
         .expect("outbox row");
     assert_eq!(outbox.payload["description"], revised);
+    assert_eq!(outbox.payload["hours"], "3.25");
+    assert_eq!(outbox.payload["work_date"], yesterday());
     assert_eq!(outbox.status, "pending");
 
     // The revised text now dedups like any other submission.
     app.post(format!("/tasks/{TASK}/worklogs"))
         .acting_as(&member)
         .from("/tasks")
-        .form(form(&[("description", revised)]))
+        .form(form(&[
+            ("description", revised),
+            ("hours", "3.25"),
+            ("work_date", &yesterday()),
+        ]))
         .await
         .assert_redirect_back();
     assert_eq!(WorklogEntry::query().count().await.expect("count"), 1);
 }
 
 #[laravel::test]
-async fn editing_is_limited_to_the_owners_queued_entries_and_a_known_description(app: Application) {
+async fn editing_is_limited_to_the_owner_and_a_known_description(app: Application) {
     let member = user_with_role("dev.user", "tm-dev-1", "anggota").await;
     let other = user_with_role("other.user", "tm-other", "anggota").await;
     let _queue = fake();
     let entry = queued_entry(&app, &member).await;
-    let sent = entry_for(&member, SENT, "sudah terkirim").await;
 
     app.get(format!("/worklogs/{}/edit", entry.id))
         .await
@@ -580,25 +600,14 @@ async fn editing_is_limited_to_the_owners_queued_entries_and_a_known_description
         .assert_not_found();
     app.put(format!("/worklogs/{}", entry.id))
         .acting_as(&other)
-        .form(vec![("description", "Dibajak orang lain")])
-        .await
-        .assert_not_found();
-
-    app.get(format!("/worklogs/{}/edit", sent.id))
-        .acting_as(&member)
-        .await
-        .assert_not_found();
-    app.put(format!("/worklogs/{}", sent.id))
-        .acting_as(&member)
-        .from("/worklogs")
-        .form(vec![("description", "Ubah yang sudah terkirim")])
+        .form(form(&[("description", "Dibajak orang lain")]))
         .await
         .assert_not_found();
 
     app.put(format!("/worklogs/{}", entry.id))
         .acting_as(&member)
         .from(&format!("/worklogs/{}/edit", entry.id))
-        .form(vec![("description", "ab")])
+        .form(form(&[("description", "ab")]))
         .await
         .assert_redirect_back_with_errors(&["description"]);
 
@@ -618,7 +627,7 @@ async fn editing_is_limited_to_the_owners_queued_entries_and_a_known_description
     app.put(format!("/worklogs/{}", second.id))
         .acting_as(&member)
         .from(&format!("/worklogs/{}/edit", second.id))
-        .form(vec![("description", "Rapikan form worklog")])
+        .form(form(&[("description", "Rapikan form worklog")]))
         .await
         .assert_redirect_back_with_errors(&["description"]);
 

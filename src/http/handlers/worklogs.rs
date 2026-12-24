@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
 use crate::actions::team;
-use crate::actions::worklog::{SendWorklogJob, flush_queued, idempotency_key_for, load_web_session, queue_entry};
+use crate::actions::worklog::{
+    SendWorklogJob, WorklogChanges, flush_queued, idempotency_key_for, load_web_session, queue_entry, update_entry,
+};
 use crate::config::services::TaskMgr;
+use crate::integration::taskmgr::TaskMgrWeb;
 use crate::models::{
-    ALREADY_EXISTS, ExternalRef, NEEDS_CHECK, QUEUED, STATUSES, TaskCache, User,
-    WorklogEntry, WorklogEntryPolicy,
+    ALREADY_EXISTS, ExternalRef, NEEDS_CHECK, QUEUED, SENT, STATUSES, TaskCache, User, WorklogEntry, WorklogEntryPolicy,
 };
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::config::Section;
@@ -43,13 +45,6 @@ pub struct WorklogInput {
 pub struct ResolveInput {
     #[validate(required, one_of(["already_exists", "resend"]))]
     pub resolution: String,
-}
-
-#[laravel::input]
-#[validate(anyone)]
-pub struct UpdateWorklogInput {
-    #[validate(required, min_length(3), max_length(1000))]
-    pub description: String,
 }
 
 #[laravel::query]
@@ -278,7 +273,11 @@ async fn rows_with_tasks(entries: Vec<WorklogEntry>) -> laravel::Result<Vec<Work
 
     // Collect unique employee IDs
     let employee_ids: Vec<i64> = entries.iter().map(|e| e.employee_id).collect();
-    let unique_employee_ids: Vec<i64> = employee_ids.into_iter().collect::<std::collections::HashSet<_>>().into_iter().collect();
+    let unique_employee_ids: Vec<i64> = employee_ids
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .collect();
     let employee_names = employee_names(&unique_employee_ids).await?;
 
     Ok(entries
@@ -382,10 +381,7 @@ async fn employee_names(ids: &[i64]) -> laravel::Result<HashMap<i64, String>> {
         .get()
         .await?;
 
-    Ok(users
-        .into_iter()
-        .map(|user| (user.id as i64, user.name))
-        .collect())
+    Ok(users.into_iter().map(|user| (user.id as i64, user.name)).collect())
 }
 
 /// Re-dispatch an employee's queue right after a successful login, so entries written while TaskMgr
@@ -415,7 +411,7 @@ pub async fn today_total(user: Authenticated<User>) -> laravel::Result<Json<serd
     })))
 }
 
-/// Show the edit form for a queued worklog entry.
+/// Show the edit form for an entry the signed-in employee wrote.
 pub async fn edit(user: Authenticated<User>, entry: WorklogEntry) -> laravel::Result<Page> {
     user.authorize(WorklogEntryPolicy::update, &entry).await?;
 
@@ -430,20 +426,35 @@ pub async fn edit(user: Authenticated<User>, entry: WorklogEntry) -> laravel::Re
                 "hours": entry.hours.normalized().to_string(),
                 "description": entry.description,
                 "status": entry.status,
+                "attempts": entry.attempts,
+                "last_error": entry.last_error,
+                "sent_at": entry.sent_at.map(timestamp_text),
             }),
         },
     ))
 }
 
-/// Update a queued worklog entry (only description for now).
+/// Update date, hours and description; a sent entry is pushed to TaskMgr as an edit.
 pub async fn update(
     user: Authenticated<User>,
+    taskmgr: Section<TaskMgr>,
     entry: WorklogEntry,
-    Valid(form): Valid<UpdateWorklogInput>,
+    Valid(form): Valid<WorklogInput>,
 ) -> laravel::Result<Redirect> {
     user.authorize(WorklogEntryPolicy::update, &entry).await?;
 
-    crate::actions::worklog::update_description(entry, &form.description).await?;
+    let changes = WorklogChanges {
+        work_date: form.work_date,
+        hours: form.hours,
+        description: form.description.trim().to_string(),
+    };
+    let entry = update_entry(entry, &taskmgr, &TaskMgrWeb, changes).await?;
 
-    Ok(Redirect::to("/worklogs").with("success", "Worklog diperbarui."))
+    let message = match entry.status.as_str() {
+        SENT => "Worklog diperbarui di TaskMgr.",
+        NEEDS_CHECK => "Worklog diperbarui, tetapi TaskMgr belum bisa memastikannya; cek statusnya di halaman Worklog.",
+        _ => "Worklog diperbarui; perubahan dikirim ke TaskMgr saat sambungan tersedia.",
+    };
+
+    Ok(Redirect::to("/worklogs").with("success", message))
 }

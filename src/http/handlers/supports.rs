@@ -1,6 +1,7 @@
-use crate::actions::support::{CaptureInput, capture};
+use crate::actions::support::{CaptureChanges, CaptureInput, capture, update as update_capture, worklog_of};
 use crate::config::services::TaskMgr;
-use crate::models::{Module, PlanItem, SUPPORT_PUBLISHED, SupportCapture, User, WorklogEntry, ref_of};
+use crate::integration::taskmgr::TaskMgrWeb;
+use crate::models::{Module, PlanItem, SUPPORT_PUBLISHED, SupportCapture, User, ref_of};
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::config::Section;
 use laravel::head::{self, Head};
@@ -19,6 +20,15 @@ impl SupportCapturePolicy {
     /// Members only see their own captures. Leads see all.
     pub async fn view(user: &User, capture: &SupportCapture) -> Access {
         if capture.employee_id == user.id as i64 || can_view_team(user).await.unwrap_or(false) {
+            Access::allow()
+        } else {
+            Access::deny_as_not_found()
+        }
+    }
+
+    /// Only the employee who wrote a capture edits it; leads included. Anyone else gets `404`.
+    pub async fn update(user: &User, capture: &SupportCapture) -> Access {
+        if capture.employee_id == user.id as i64 {
             Access::allow()
         } else {
             Access::deny_as_not_found()
@@ -50,6 +60,7 @@ pub struct SupportRow {
 
 #[derive(Serialize)]
 pub struct SupportDetail {
+    pub can_edit: bool,
     pub capture: SupportRow,
     pub plan_item: Option<PlanItemRow>,
     pub worklog: Option<WorklogRow>,
@@ -128,6 +139,18 @@ pub struct SupportCaptureInput {
     pub reported_by: Option<String>,
     #[validate(max_length(100))]
     pub existing_task_id: Option<String>,
+}
+
+/// The editable part of a capture; product, module and source are locked once captured.
+#[laravel::input]
+#[validate(anyone)]
+pub struct SupportUpdateInput {
+    #[validate(required, min_length(3), max_length(5000))]
+    pub problem: String,
+    #[validate(required, decimal(0, 2), min_value(0.01), max_value(24))]
+    pub hours: Decimal,
+    #[validate(required, today_or_before)]
+    pub work_date: Date,
 }
 
 const PAGE_SIZE: u64 = 50;
@@ -248,14 +271,45 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<SupportScope>)
 pub async fn show(user: Authenticated<User>, capture: SupportCapture) -> laravel::Result<Page> {
     user.authorize(SupportCapturePolicy::view, &capture).await?;
 
-    let detail = build_detail(&capture).await?;
+    let detail = build_detail(&capture, user.id as i64).await?;
 
     head::merge(Head::new().title(format!("Support #{}", capture.id)));
 
     Ok(inertia::render("Supports/Show", props! { detail }))
 }
 
-async fn build_detail(capture: &SupportCapture) -> laravel::Result<SupportDetail> {
+/// Edit form for a capture the signed-in employee wrote.
+pub async fn edit(user: Authenticated<User>, capture: SupportCapture) -> laravel::Result<Page> {
+    user.authorize(SupportCapturePolicy::update, &capture).await?;
+
+    let detail = build_detail(&capture, user.id as i64).await?;
+
+    head::merge(Head::new().title(format!("Edit Support #{}", capture.id)));
+
+    Ok(inertia::render("Supports/Edit", props! { detail }))
+}
+
+/// Update note, hours and date; the plan row and the worklog follow.
+pub async fn update(
+    user: Authenticated<User>,
+    taskmgr: Section<TaskMgr>,
+    capture: SupportCapture,
+    Valid(form): Valid<SupportUpdateInput>,
+) -> laravel::Result<Redirect> {
+    user.authorize(SupportCapturePolicy::update, &capture).await?;
+
+    let id = capture.id;
+    let changes = CaptureChanges {
+        problem: form.problem,
+        hours: form.hours,
+        work_date: form.work_date,
+    };
+    update_capture(capture, &taskmgr, &TaskMgrWeb, changes).await?;
+
+    Ok(Redirect::to(format!("/supports/{id}")).with("success", "Catatan support diperbarui."))
+}
+
+async fn build_detail(capture: &SupportCapture, viewer_id: i64) -> laravel::Result<SupportDetail> {
     let employee = User::find(capture.employee_id as u64)
         .await?
         .ok_or_else(|| laravel::Error::msg("Employee not found"))?;
@@ -314,38 +368,16 @@ async fn build_detail(capture: &SupportCapture) -> laravel::Result<SupportDetail
         None
     };
 
-    let worklog = if let Some(_plan_item_id) = capture.plan_item_id {
-        let entries = WorklogEntry::query()
-            .filter(WorklogEntry::employee_id.eq(capture.employee_id))
-            .filter(WorklogEntry::work_date.eq(capture.work_date))
-            .order_by(WorklogEntry::id.desc())
-            .get()
-            .await?;
-
-        let mut found = None;
-        for entry in entries {
-            let ref_row = ref_of("worklog_entry", entry.id, "taskmgr").await?;
-            if ref_row.is_some()
-                && ref_row.as_ref().unwrap().external_id
-                    == task_ref.as_ref().map(|r| r.external_id.clone()).unwrap_or_default()
-            {
-                found = Some(WorklogRow {
-                    id: entry.id,
-                    work_date: entry.work_date.to_string(),
-                    hours: entry.hours.normalized().to_string(),
-                    description: entry.description,
-                    status: entry.status,
-                    attempts: entry.attempts,
-                    last_error: entry.last_error,
-                    sent_at: entry.sent_at.map(|ts| ts.format("%Y-%m-%d %H:%M")),
-                });
-                break;
-            }
-        }
-        found
-    } else {
-        None
-    };
+    let worklog = worklog_of(capture).await?.map(|entry| WorklogRow {
+        id: entry.id,
+        work_date: entry.work_date.to_string(),
+        hours: entry.hours.normalized().to_string(),
+        description: entry.description,
+        status: entry.status,
+        attempts: entry.attempts,
+        last_error: entry.last_error,
+        sent_at: entry.sent_at.map(|ts| ts.format("%Y-%m-%d %H:%M")),
+    });
 
     let outbox_rows = crate::models::IntegrationOutbox::query()
         .filter(crate::models::IntegrationOutbox::entity_type.eq("support_capture"))
@@ -369,6 +401,7 @@ async fn build_detail(capture: &SupportCapture) -> laravel::Result<SupportDetail
         .collect();
 
     Ok(SupportDetail {
+        can_edit: capture.employee_id == viewer_id,
         capture: capture_row,
         plan_item,
         worklog,

@@ -52,9 +52,10 @@ impl WorklogEntryPolicy {
         }
     }
 
-    /// Members can edit only their own entries that are still queued (not yet sent to TaskMgr).
+    /// Only the employee who wrote an entry edits it, whatever its status; leads included. Anyone
+    /// else gets `404`.
     pub async fn update(user: &User, entry: &WorklogEntry) -> Access {
-        if entry.employee_id == user.id as i64 && entry.status == QUEUED {
+        if entry.employee_id == user.id as i64 {
             Access::allow()
         } else {
             Access::deny_as_not_found()

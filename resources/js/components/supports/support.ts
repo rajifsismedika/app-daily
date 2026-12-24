@@ -21,6 +21,7 @@ export interface SupportRow {
 }
 
 export interface SupportDetail {
+    can_edit: boolean;
     capture: SupportRow;
     plan_item: PlanItemRow | null;
     worklog: WorklogRow | null;

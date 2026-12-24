@@ -4,6 +4,8 @@ use laravel::http::client::{self, reqwest};
 use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 
+use super::worklog_card::{WorklogCard, parse_card};
+
 /// Cookies the TaskMgr web app issues on a successful form login.
 const SESSION_COOKIE: &str = "taskmgn_session";
 const CSRF_COOKIE: &str = "taskmgn_csrf";
@@ -29,14 +31,25 @@ pub enum WebLoginOutcome {
     Failed(String),
 }
 
-/// Outcome of a worklog post to the TaskMgr web form.
+/// Outcome of a worklog create or edit post to the TaskMgr web form.
+///
+/// `Sent` carries the card TaskMgr answered with: a 2xx alone proves nothing, so the caller still
+/// has to find its row in the card before it treats the worklog as delivered.
 #[derive(Debug, Clone)]
 pub enum WorklogOutcome {
-    Sent,
+    Sent(WorklogCard),
     SessionExpired,
     Rejected(String),
     NeedsCheck(String),
     Unreachable(String),
+}
+
+/// Outcome of reading a task's worklog card without writing anything.
+#[derive(Debug, Clone)]
+pub enum CardOutcome {
+    Card(WorklogCard),
+    SessionExpired,
+    Unavailable(String),
 }
 
 /// Outcome of a takeover post to the TaskMgr web form.
@@ -83,6 +96,23 @@ pub trait WorklogGateway {
         session: &WebSession,
         worklog: &WorklogSubmission,
     ) -> impl Future<Output = WorklogOutcome> + Send;
+
+    /// Edit one existing worklog (`POST /tasks/{id}/worklogs/{trx}`); TaskMgr also updates Odoo.
+    fn update_worklog(
+        &self,
+        base_url: &str,
+        session: &WebSession,
+        trx_id: &str,
+        worklog: &WorklogSubmission,
+    ) -> impl Future<Output = WorklogOutcome> + Send;
+
+    /// Read the worklog card from the task page (`GET /tasks/{id}`); never writes.
+    fn read_card(
+        &self,
+        base_url: &str,
+        session: &WebSession,
+        task_external_id: &str,
+    ) -> impl Future<Output = CardOutcome> + Send;
 }
 
 /// TaskMgr has no IN_DEV takeover API either: the web form posts to `/tasks/{id}/takeover-dev`.
@@ -127,6 +157,13 @@ struct LoginForm<'a> {
 struct WorklogForm<'a> {
     #[serde(rename = "taskId")]
     task_id: &'a str,
+    description: &'a str,
+    date: &'a str,
+    hours: &'a str,
+}
+
+#[derive(Serialize)]
+struct WorklogEditForm<'a> {
     description: &'a str,
     date: &'a str,
     hours: &'a str,
@@ -220,28 +257,32 @@ fn excerpt(body: &str) -> String {
     body.chars().take(200).collect()
 }
 
-/// Classify a worklog POST response into our taxonomy.
+/// Classify a worklog create/edit response into our taxonomy.
+///
+/// A 2xx is only `Sent` when it carries the worklog card; a body without one is `NeedsCheck`
+/// because the post may or may not have landed.
 fn classify(response: &client::Response) -> WorklogOutcome {
     let status = response.status();
 
-    // 401 = definitely expired session.
-    if status == 401 {
+    // 401/419 = definitely expired session.
+    if status == 401 || status == 419 {
         return WorklogOutcome::SessionExpired;
     }
 
-    // 3xx redirect: check where it goes.
     if response.redirect() {
         let location = response.header("location").unwrap_or_default();
-        if location.contains("/auth/login") || location.contains("/login") {
+        if location.contains("/login") {
             return WorklogOutcome::SessionExpired;
         }
-        // Any other redirect (e.g. back to the task page) means success.
-        return WorklogOutcome::Sent;
+        return WorklogOutcome::NeedsCheck(format!("TaskMgr {status} redirect ke {location} tanpa kartu worklog"));
     }
 
-    // 2xx = success.
     if response.successful() {
-        return WorklogOutcome::Sent;
+        let text = response.text();
+        return match parse_card(&text) {
+            Some(card) => WorklogOutcome::Sent(card),
+            None => WorklogOutcome::NeedsCheck(format!("TaskMgr {status} tanpa kartu worklog: {}", excerpt(&text))),
+        };
     }
 
     // Server error: data may have been sent.
@@ -249,7 +290,7 @@ fn classify(response: &client::Response) -> WorklogOutcome {
         return WorklogOutcome::NeedsCheck(format!("TaskMgr {} {}", status, excerpt(&response.text())));
     }
 
-    // Client error (4xx except 401 handled above): refused.
+    // Client error: refused.
     WorklogOutcome::Rejected(format!("TaskMgr {} {}", status, excerpt(&response.text())))
 }
 
@@ -303,20 +344,97 @@ impl WorklogGateway for TaskMgrWeb {
         let response = match client::post(&url)
             .header("Cookie", &session.cookie)
             .header("X-CSRF-Token", &session.csrf_token)
+            .header("HX-Request", "true")
             .configure_transport(no_redirects)
             .form(form)
             .await
         {
             Ok(response) => response,
-            Err(client::Error::Connection(error)) if error.is_timeout() => {
-                return WorklogOutcome::NeedsCheck(format!("TaskMgr timeout: {error}"));
-            }
-            Err(error) => {
-                return WorklogOutcome::Unreachable(format!("TaskMgr unreachable: {error}"));
-            }
+            Err(error) => return post_failure(error),
         };
 
         classify(&response)
+    }
+
+    async fn update_worklog(
+        &self,
+        base_url: &str,
+        session: &WebSession,
+        trx_id: &str,
+        worklog: &WorklogSubmission,
+    ) -> WorklogOutcome {
+        let url = endpoint(
+            base_url,
+            &format!(
+                "/tasks/{}/worklogs/{}",
+                worklog.task_external_id,
+                trx_id.trim_start_matches('#')
+            ),
+        );
+        let form = WorklogEditForm {
+            description: &worklog.description,
+            date: &worklog.work_date,
+            hours: &worklog.hours,
+        };
+
+        let response = match client::post(&url)
+            .header("Cookie", &session.cookie)
+            .header("X-CSRF-Token", &session.csrf_token)
+            .header("HX-Request", "true")
+            .configure_transport(no_redirects)
+            .form(form)
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return post_failure(error),
+        };
+
+        classify(&response)
+    }
+
+    async fn read_card(&self, base_url: &str, session: &WebSession, task_external_id: &str) -> CardOutcome {
+        let url = endpoint(base_url, &format!("/tasks/{task_external_id}"));
+
+        let response = match client::get(&url)
+            .header("Cookie", &session.cookie)
+            .configure_transport(no_redirects)
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return CardOutcome::Unavailable(format!("TaskMgr unreachable: {error}")),
+        };
+
+        let status = response.status();
+        if status == 401 || status == 419 {
+            return CardOutcome::SessionExpired;
+        }
+        if response.redirect() {
+            let location = response.header("location").unwrap_or_default();
+            return if location.contains("/login") {
+                CardOutcome::SessionExpired
+            } else {
+                CardOutcome::Unavailable(format!("TaskMgr {status} redirect ke {location}"))
+            };
+        }
+        if !response.successful() {
+            return CardOutcome::Unavailable(format!("TaskMgr {status} {}", excerpt(&response.text())));
+        }
+
+        let text = response.text();
+        match parse_card(&text) {
+            Some(card) => CardOutcome::Card(card),
+            None => CardOutcome::Unavailable("Halaman task TaskMgr tidak memuat kartu worklog".to_string()),
+        }
+    }
+}
+
+/// A timeout may have landed on TaskMgr's side; any other transport failure never left us.
+fn post_failure(error: client::Error) -> WorklogOutcome {
+    match error {
+        client::Error::Connection(error) if error.is_timeout() => {
+            WorklogOutcome::NeedsCheck(format!("TaskMgr timeout: {error}"))
+        }
+        error => WorklogOutcome::Unreachable(format!("TaskMgr unreachable: {error}")),
     }
 }
 
@@ -447,12 +565,7 @@ impl TakeoverGateway for TaskMgrWeb {
 }
 
 impl DevDoneGateway for TaskMgrWeb {
-    async fn post_dev_done(
-        &self,
-        base_url: &str,
-        session: &WebSession,
-        external_id: &str,
-    ) -> DevDoneOutcome {
+    async fn post_dev_done(&self, base_url: &str, session: &WebSession, external_id: &str) -> DevDoneOutcome {
         let url = endpoint(base_url, &format!("/tasks/{external_id}/dev-done"));
 
         let response = match client::post(&url)

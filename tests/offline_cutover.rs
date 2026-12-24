@@ -16,6 +16,9 @@ use app::config::services::TaskMgr;
 use app::integration::taskmgr::{TaskMgrWeb, WebSession};
 use app::models::{IntegrationOutbox, PlanItem, Product, QUEUED, SENT, TaskCache, User, WorklogEntry};
 
+mod common;
+use common::{card_html, row};
+
 const TASK: &str = "T-1";
 const PRODUCT: &str = "PRD-1";
 const WORKLOG_PATH: &str = "*/tasks/T-1/worklogs";
@@ -194,7 +197,14 @@ async fn a_worklog_queued_while_taskmgr_is_down_is_sent_once_it_recovers(app: Ap
     assert_eq!(retry.status, "failed");
     assert!(retry.next_attempt_at.is_some(), "a retry is scheduled");
 
-    let up = client::fake().with(WORKLOG_PATH, 200);
+    let card = card_html(&[row(
+        "152043",
+        &today(),
+        "2.5",
+        "Tulis worklog saat TaskMgr mati",
+        "lead.user",
+    )]);
+    let up = client::fake().with(WORKLOG_PATH, card);
     deliver_worklog(entry.id, &taskmgr(), &TaskMgrWeb)
         .await
         .expect("delivery succeeds after recovery");

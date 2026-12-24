@@ -1,0 +1,40 @@
+<form hx-post="/tasks/MelawaiProduct-FEATURE-00136/worklogs/152043"
+      hx-target="#odoo-card"
+      hx-swap="outerHTML"
+      hx-disabled-elt="find button[type=submit]"
+      style="border:1px solid var(--accent);border-radius:8px;padding:12px;margin-bottom:10px;background:rgba(255,255,255,0.03)">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+        <strong style="font-size:0.85rem">Edit worklog
+            <span class="text-mono text-muted" style="font-weight:400">#152043</span>
+        </strong>
+        <span class="text-muted" style="font-size:0.72rem">Saving will update Odoo too.</span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:280px;font-size:0.78rem;color:var(--subtext)">
+            Description
+            <textarea name="description" rows="2" class="filter-input"
+                      placeholder="Worklog description">Test</textarea>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;width:140px;font-size:0.78rem;color:var(--subtext)">
+            Date
+            <input type="date" name="date" class="filter-input" value="2026-05-01" required>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;width:120px;font-size:0.78rem;color:var(--subtext)">
+            Hours
+            <input type="text" name="hours" class="filter-input" required
+                   value="1.00"
+                   placeholder="1.5 or 1h30m">
+        </label>
+    </div>
+    <p class="text-muted" style="margin:8px 0 0 0;font-size:0.72rem">
+        Every change is recorded in the worklog history — visible to the whole team
+        via the ⓘ icon next to the row.
+    </p>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+        <button type="button" class="btn-ghost btn-sm"
+                hx-get="/components/empty"
+                hx-target="#odoo-new-worklog"
+                hx-swap="innerHTML">Cancel</button>
+        <button type="submit" class="btn-primary btn-sm">Save changes</button>
+    </div>
+</form>

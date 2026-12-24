@@ -1,0 +1,147 @@
+<div class="card" id="odoo-card">
+    <div class="card-header" style="display:flex;align-items:center;justify-content:space-between">
+        <span>Odoo Worklog
+            <span class="text-muted" style="font-weight:400;font-size:0.78rem">— activity logged against this task</span>
+        </span>
+        <div style="display:flex;gap:6px">
+            <button type="button" class="btn-ghost btn-sm"
+                    hx-post="/tasks/MelawaiProduct-FEATURE-00136/worklogs/sync"
+                    hx-target="#odoo-card"
+                    hx-swap="outerHTML"
+                    title="Pull worklogs from Odoo tagged #ai #TaskMgr">↻ Sync</button>
+            <button type="button" class="btn-generate btn-sm"
+                    disabled
+                    title="Available after you mark your phase Done"
+                    hx-get="/tasks/MelawaiProduct-FEATURE-00136/worklogs/generate"
+                    hx-target="#odoo-new-worklog"
+                    hx-swap="innerHTML"
+                    hx-indicator="#gw-loading">⚡ Generate worklog</button>
+            <span id="gw-loading" class="htmx-indicator text-muted" style="font-size:0.72rem;margin-left:4px">Preparing…</span>
+            <button type="button" class="btn-primary btn-sm"
+                    hx-get="/tasks/MelawaiProduct-FEATURE-00136/worklogs/new"
+                    hx-target="#odoo-new-worklog"
+                    hx-swap="innerHTML"
+                    title="Log a new worklog (will POST to Odoo)">+ New worklog</button>
+        </div>
+        <p style="font-size:0.72rem;color:var(--subtext);margin:4px 0 0 0">
+            ⚡ Generate worklog becomes available once you mark your phase Done.
+        </p>
+    </div>
+    <div class="card-body">
+        <div id="odoo-new-worklog"></div>
+
+        <table class="dash-table" style="margin-top:6px">
+            <thead><tr>
+                <th>Date</th>
+                <th>Description</th>
+                <th style="text-align:right">Hours</th>
+                <th>Source</th>
+                <th>Odoo trx</th>
+                <th>Author</th>
+                <th style="width:88px">Actions</th>
+            </tr></thead>
+            <tbody>
+            <tr>
+                <td class="text-mono">2026-08-18</td>
+                <td>
+                    Fix Observability Grafana
+                </td>
+                <td style="text-align:right">3.00</td>
+                <td><span class="badge-done-label">created</span></td>
+                <td class="text-mono">#133782</td>
+                <td>Rajif</td>
+                <td>
+                    <div style="display:flex;gap:4px;align-items:center">
+                        <button type="button" class="btn-ghost btn-sm"
+                                style="padding:2px 6px;font-size:0.85rem"
+                                hx-get="/tasks/MelawaiProduct-FEATURE-00136/worklogs/133782/edit"
+                                hx-target="#odoo-new-worklog"
+                                hx-swap="innerHTML"
+                                title="Edit this worklog (also updates Odoo)">✏</button>
+                    </div>
+                </td>
+            </tr>
+            <tr>
+                <td class="text-mono">2026-08-18</td>
+                <td>
+                    Fix Email Consumer
+                </td>
+                <td style="text-align:right">2.00</td>
+                <td><span class="badge-done-label">created</span></td>
+                <td class="text-mono">#133739</td>
+                <td>Rajif</td>
+                <td>
+                    <div style="display:flex;gap:4px;align-items:center">
+                        <button type="button" class="btn-ghost btn-sm"
+                                style="padding:2px 6px;font-size:0.85rem"
+                                hx-get="/tasks/MelawaiProduct-FEATURE-00136/worklogs/133739/edit"
+                                hx-target="#odoo-new-worklog"
+                                hx-swap="innerHTML"
+                                title="Edit this worklog (also updates Odoo)">✏</button>
+                    </div>
+                </td>
+            </tr>
+            <tr>
+                <td class="text-mono">2026-08-18</td>
+                <td>
+                    Fix URL APEM
+                </td>
+                <td style="text-align:right">0.50</td>
+                <td><span class="badge-done-label">created</span></td>
+                <td class="text-mono">#133717</td>
+                <td>Rajif</td>
+                <td>
+                    <div style="display:flex;gap:4px;align-items:center">
+                        <button type="button" class="btn-ghost btn-sm"
+                                style="padding:2px 6px;font-size:0.85rem"
+                                hx-get="/tasks/MelawaiProduct-FEATURE-00136/worklogs/133717/edit"
+                                hx-target="#odoo-new-worklog"
+                                hx-swap="innerHTML"
+                                title="Edit this worklog (also updates Odoo)">✏</button>
+                    </div>
+                </td>
+            </tr>
+            <tr>
+                <td class="text-mono">2026-08-18</td>
+                <td>
+                    Fix Gottenberg URL Cetak Billing
+                </td>
+                <td style="text-align:right">0.50</td>
+                <td><span class="badge-done-label">created</span></td>
+                <td class="text-mono">#133715</td>
+                <td>Rajif</td>
+                <td>
+                    <div style="display:flex;gap:4px;align-items:center">
+                        <button type="button" class="btn-ghost btn-sm"
+                                style="padding:2px 6px;font-size:0.85rem"
+                                hx-get="/tasks/MelawaiProduct-FEATURE-00136/worklogs/133715/edit"
+                                hx-target="#odoo-new-worklog"
+                                hx-swap="innerHTML"
+                                title="Edit this worklog (also updates Odoo)">✏</button>
+                    </div>
+                </td>
+            </tr>
+            <tr>
+                <td class="text-mono">2026-05-01</td>
+                <td>
+                    Test
+                </td>
+                <td style="text-align:right">1.00</td>
+                <td><span class="badge-done-label">created</span></td>
+                <td class="text-mono">#152043</td>
+                <td>Rajif</td>
+                <td>
+                    <div style="display:flex;gap:4px;align-items:center">
+                        <button type="button" class="btn-ghost btn-sm"
+                                style="padding:2px 6px;font-size:0.85rem"
+                                hx-get="/tasks/MelawaiProduct-FEATURE-00136/worklogs/152043/edit"
+                                hx-target="#odoo-new-worklog"
+                                hx-swap="innerHTML"
+                                title="Edit this worklog (also updates Odoo)">✏</button>
+                    </div>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</div>

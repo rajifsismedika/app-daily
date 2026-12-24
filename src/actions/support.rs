@@ -6,19 +6,24 @@ use laravel::model::{create, update};
 use laravel::numeric::Decimal;
 use laravel::queue::job;
 use laravel::time::{Dates, ToSpan, civil::Date};
+use laravel::validation::invalid;
 use laravel::{Error, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::actions::periods::ensure_date_open;
+use crate::actions::worklog::WorklogChanges;
 use crate::actions::{plan, worklog};
 use crate::config::services::TaskMgr;
-use crate::integration::taskmgr::{CreateOutcome, NewTask, TaskCreator, TaskMgrCreate, upsert_tasks};
+use crate::integration::taskmgr::{CreateOutcome, NewTask, TaskCreator, TaskMgrCreate, WorklogGateway, upsert_tasks};
 use crate::models::plan_item::{PRIORITIES, STATUSES as PLAN_STATUSES};
 use crate::models::support_capture::{FAILED, PUBLISHED, QUEUED, SOURCES};
-use crate::models::{IntegrationOutbox, SupportCapture, User, link, ref_of};
+use crate::models::{IntegrationOutbox, PlanItem, SupportCapture, User, WorklogEntry, link, ref_of};
 
 const SYSTEM: &str = "taskmgr";
 const ENTITY: &str = "support_capture";
 const TASK_CREATE_EVENT: &str = "task.create";
+/// `external_refs.system` of the pointer from a capture to the worklog entry it produced.
+const WORKLOG_LINK: &str = "kpi_worklog";
 
 /// Plan and TaskMgr titles come from the problem text; anything longer is cut here.
 const TITLE_LIMIT: usize = 120;
@@ -136,6 +141,112 @@ pub async fn capture(taskmgr: &TaskMgr, input: CaptureInput) -> Result<SupportCa
     }
 }
 
+/// What the owner may change on a capture. Product, module and source stay as captured.
+pub struct CaptureChanges {
+    pub problem: String,
+    pub hours: Decimal,
+    pub work_date: Date,
+}
+
+/// Edit the note, hours and date of a capture: the capture row, the plan row derived from it, the
+/// pending task intent, and the worklog it produced (through the same action as a worklog edit, so
+/// a sent worklog is pushed to TaskMgr as an edit). The worklog goes first: when it refuses, nothing
+/// else has changed.
+pub async fn update<G: WorklogGateway>(
+    mut capture: SupportCapture,
+    taskmgr: &TaskMgr,
+    gateway: &G,
+    changes: CaptureChanges,
+) -> Result<SupportCapture> {
+    let problem = changes.problem.trim().to_string();
+    ensure_date_open(changes.work_date).await?;
+
+    let correlation_id = correlation_for(
+        capture.employee_id,
+        &capture.product_code,
+        &problem,
+        changes.work_date,
+        &changes.hours,
+    );
+    let duplicate = SupportCapture::query()
+        .filter(SupportCapture::correlation_id.eq(&correlation_id))
+        .filter(SupportCapture::id.ne(capture.id))
+        .first()
+        .await?;
+    if duplicate.is_some() {
+        invalid!(problem => "Catatan support yang sama sudah ada.");
+    }
+
+    if let Some(entry) = worklog_of(&capture).await? {
+        let worklog_changes = WorklogChanges {
+            work_date: changes.work_date,
+            hours: changes.hours.clone(),
+            description: problem.clone(),
+        };
+        worklog::update_entry(entry, taskmgr, gateway, worklog_changes).await?;
+    }
+
+    let plan_item_id = capture.plan_item_id;
+    let hours = changes.hours;
+    let work_date = changes.work_date;
+    let title = summary_title(&problem);
+
+    db::transaction(async move |_tx| {
+        update! { capture {
+            problem: problem.clone(),
+            hours: hours.clone(),
+            work_date,
+            correlation_id: correlation_id.clone(),
+        } }
+        .await?;
+
+        if let Some(plan_item_id) = plan_item_id
+            && let Some(mut item) = PlanItem::find(plan_item_id as u64).await?
+        {
+            update! { item { title: title.clone(), exec_date: Some(work_date) } }.await?;
+        }
+
+        let pending = IntegrationOutbox::query()
+            .filter(IntegrationOutbox::entity_type.eq(ENTITY))
+            .filter(IntegrationOutbox::entity_id.eq(capture.id))
+            .filter(IntegrationOutbox::event_type.eq(TASK_CREATE_EVENT))
+            .filter(IntegrationOutbox::status.ne("sent"))
+            .first()
+            .await?;
+        if let Some(mut row) = pending {
+            update! { row { payload: intent(&capture) } }.await?;
+        }
+
+        Ok::<_, Error>(capture)
+    })
+    .await
+}
+
+/// The worklog entry a capture produced: through the stored pointer, or for captures published
+/// before it existed, through the idempotency key its worklog was queued with.
+pub async fn worklog_of(capture: &SupportCapture) -> Result<Option<WorklogEntry>> {
+    if let Some(pointer) = ref_of(ENTITY, capture.id, WORKLOG_LINK).await? {
+        let entry_id: i64 = pointer.external_id.parse()?;
+        return WorklogEntry::find(entry_id).await;
+    }
+
+    let Some(task) = ref_of(ENTITY, capture.id, SYSTEM).await? else {
+        return Ok(None);
+    };
+    let key = worklog::idempotency_key_for(
+        capture.employee_id,
+        &task.external_id,
+        capture.work_date,
+        &capture.hours,
+        &capture.problem,
+    );
+
+    WorklogEntry::query()
+        .filter(WorklogEntry::idempotency_key.eq(&key))
+        .first()
+        .await
+}
+
 /// Job to create the TaskMgr task for a queued capture and finish the chain.
 #[derive(Debug, Serialize, Deserialize, laravel::queue::Queueable)]
 pub struct PublishSupportJob {
@@ -217,7 +328,7 @@ async fn publish_linked(capture: &SupportCapture, taskmgr: &TaskMgr, external_id
         .await?
         .ok_or_else(|| Error::msg("Pencatat support tidak ditemukan"))?;
 
-    worklog::queue_entry(
+    let entry = worklog::queue_entry(
         &user,
         taskmgr,
         external_id,
@@ -226,6 +337,7 @@ async fn publish_linked(capture: &SupportCapture, taskmgr: &TaskMgr, external_id
         &capture.problem,
     )
     .await?;
+    link(ENTITY, capture.id, WORKLOG_LINK, &entry.id.to_string(), None, None).await?;
 
     let mut published = find(capture.id).await?;
     update! { published {
@@ -350,12 +462,22 @@ fn validate(input: &CaptureInput) -> Result<()> {
 /// The same employee writing the same note on the same day for the same hours is the same capture,
 /// so a double submit returns the row that already exists instead of creating a second one.
 fn correlation_id(input: &CaptureInput) -> String {
+    correlation_for(
+        input.employee_id,
+        &input.product_code,
+        &input.problem,
+        input.work_date,
+        &input.hours,
+    )
+}
+
+fn correlation_for(employee_id: i64, product_code: &str, problem: &str, work_date: Date, hours: &Decimal) -> String {
     let mut hasher = DefaultHasher::new();
-    input.employee_id.hash(&mut hasher);
-    input.product_code.hash(&mut hasher);
-    normalize(&input.problem).hash(&mut hasher);
-    input.work_date.format("%Y-%m-%d").hash(&mut hasher);
-    input.hours.normalized().to_string().hash(&mut hasher);
+    employee_id.hash(&mut hasher);
+    product_code.hash(&mut hasher);
+    normalize(problem).hash(&mut hasher);
+    work_date.format("%Y-%m-%d").hash(&mut hasher);
+    hours.normalized().to_string().hash(&mut hasher);
     format!("support-{:016x}", hasher.finish())
 }
 

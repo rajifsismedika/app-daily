@@ -76,6 +76,8 @@ pub fn routes(route: &mut Router) {
             route.get("", supports::index);
             route.post("", supports::store);
             route.get("/{support_capture}", supports::show);
+            route.get("/{support_capture}/edit", supports::edit);
+            route.put("/{support_capture}", supports::update);
         });
 
         route.prefix("/notes").group(|route| {

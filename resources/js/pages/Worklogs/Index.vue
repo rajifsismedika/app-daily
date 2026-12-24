@@ -37,7 +37,7 @@ const errors = reactive<Record<string, string[]>>({});
 
 // Only the owner can edit, and only while the entry is still queued (not yet sent to TaskMgr).
 function canEdit(entry: WorklogEntryRow): boolean {
-    return entry.status === 'queued' && entry.employee_id === viewerId.value;
+    return entry.employee_id === viewerId.value;
 }
 
 const canFlush = computed(() => props.session_ready && props.entries.some((entry) => entry.status === 'queued'));

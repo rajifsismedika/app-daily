@@ -1,15 +1,15 @@
-use std::sync::{Arc, Mutex};
-
 use laravel::queue::fake;
 use laravel::testing::prelude::*;
-use serde::{Deserialize, Serialize};
 use spatie_permission::HasRoles;
 
 use app::actions::roles::sync_roles_and_permissions;
 use app::actions::worklog::{SendWorklogJob, deliver_worklog, queue_entry};
 use app::config::services::TaskMgr;
-use app::integration::taskmgr::{WebLoginOutcome, WebSession, WorklogGateway, WorklogOutcome, WorklogSubmission};
+use app::integration::taskmgr::{WebSession, WorklogOutcome};
 use app::models::{IntegrationOutbox, NEEDS_CHECK, QUEUED, SENT, User, WorklogEntry, ref_of};
+
+mod common;
+use common::{FakeGateway, Reply};
 
 fn taskmgr_config() -> TaskMgr {
     TaskMgr {
@@ -24,72 +24,6 @@ fn web_session(cookie: &str, csrf: &str) -> WebSession {
     WebSession {
         cookie: cookie.to_string(),
         csrf_token: csrf.to_string(),
-    }
-}
-
-/// A fake gateway that records what it was asked to send.
-#[derive(Clone)]
-struct FakeGateway {
-    outcome: WorklogOutcome,
-    calls: Arc<Mutex<Vec<FakeCall>>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct FakeCall {
-    cookie: String,
-    csrf_token: String,
-    task_external_id: String,
-    hours: String,
-    work_date: String,
-}
-
-impl FakeGateway {
-    fn replying(outcome: WorklogOutcome) -> Self {
-        Self {
-            outcome,
-            calls: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-
-    fn sent() -> Self {
-        Self::replying(WorklogOutcome::Sent)
-    }
-
-    fn calls(&self) -> Vec<FakeCall> {
-        self.calls.lock().expect("calls lock").clone()
-    }
-}
-
-impl WorklogGateway for FakeGateway {
-    async fn login(&self, _base_url: &str, _username: &str, _password: &str) -> WebLoginOutcome {
-        WebLoginOutcome::Failed("delivery never logs in".to_string())
-    }
-
-    fn post_worklog(
-        &self,
-        _base_url: &str,
-        session: &WebSession,
-        worklog: &WorklogSubmission,
-    ) -> impl std::future::Future<Output = WorklogOutcome> + Send {
-        let outcome = self.outcome.clone();
-        let calls = self.calls.clone();
-        let cookie = session.cookie.clone();
-        let csrf = session.csrf_token.clone();
-        let task_id = worklog.task_external_id.clone();
-        let hours = worklog.hours.clone();
-        let work_date = worklog.work_date.clone();
-
-        async move {
-            calls.lock().expect("calls lock").push(FakeCall {
-                cookie,
-                csrf_token: csrf,
-                task_external_id: task_id,
-                hours,
-                work_date,
-            });
-
-            outcome
-        }
     }
 }
 
@@ -184,7 +118,7 @@ async fn successful_delivery_marks_entry_and_outbox_sent(_app: Application) {
     let entry = queue(&user, "T-1").await;
     store_session(&user, &web_session("taskmgn_session=abc; taskmgn_csrf=def", "def")).await;
 
-    let gateway = FakeGateway::sent();
+    let gateway = FakeGateway::new("dev.user");
     deliver_worklog(entry.id, &taskmgr_config(), &gateway)
         .await
         .expect("delivery succeeded");
@@ -210,7 +144,7 @@ async fn expired_session_keeps_the_entry_queued_without_counting_an_attempt(_app
     let _queue = fake();
     let entry = queue(&user, "T-1").await;
 
-    let gateway = FakeGateway::sent();
+    let gateway = FakeGateway::new("dev.user");
     deliver_worklog(entry.id, &taskmgr_config(), &gateway)
         .await
         .expect("nothing to retry while the session is missing");
@@ -238,7 +172,7 @@ async fn session_rejected_by_taskmgr_is_dropped_and_the_entry_stays_queued(_app:
     let entry = queue(&user, "T-1").await;
     store_session(&user, &web_session("taskmgn_session=stale; taskmgn_csrf=old", "old")).await;
 
-    let gateway = FakeGateway::replying(WorklogOutcome::SessionExpired);
+    let gateway = FakeGateway::new("dev.user").creating(Reply::Raw(WorklogOutcome::SessionExpired));
     deliver_worklog(entry.id, &taskmgr_config(), &gateway)
         .await
         .expect("nothing to retry until the user logs in again");
@@ -271,7 +205,8 @@ async fn timeout_or_5xx_becomes_needs_check_without_retry(_app: Application) {
     let entry = queue(&user, "T-1").await;
     store_session(&user, &web_session("taskmgn_session=abc; taskmgn_csrf=def", "def")).await;
 
-    let gateway = FakeGateway::replying(WorklogOutcome::NeedsCheck("TaskMgr 500".to_string()));
+    let gateway =
+        FakeGateway::new("dev.user").creating(Reply::Raw(WorklogOutcome::NeedsCheck("TaskMgr 500".to_string())));
     deliver_worklog(entry.id, &taskmgr_config(), &gateway)
         .await
         .expect("delivery records the uncertain outcome");
@@ -297,7 +232,9 @@ async fn connection_failure_retries_with_backoff(_app: Application) {
     let entry = queue(&user, "T-1").await;
     store_session(&user, &web_session("taskmgn_session=abc; taskmgn_csrf=def", "def")).await;
 
-    let gateway = FakeGateway::replying(WorklogOutcome::Unreachable("connection refused".to_string()));
+    let gateway = FakeGateway::new("dev.user").creating(Reply::Raw(WorklogOutcome::Unreachable(
+        "connection refused".to_string(),
+    )));
     let result = deliver_worklog(entry.id, &taskmgr_config(), &gateway).await;
     assert!(result.is_err(), "the queue retries an unreachable TaskMgr");
 
@@ -333,7 +270,7 @@ async fn delivery_uses_the_cached_session_of_the_entry_owner(_app: Application) 
 
     let entry = queue(&owner, "T-1").await;
 
-    let gateway = FakeGateway::sent();
+    let gateway = FakeGateway::new("dev.user");
     deliver_worklog(entry.id, &taskmgr_config(), &gateway)
         .await
         .expect("delivery succeeded");
@@ -343,7 +280,7 @@ async fn delivery_uses_the_cached_session_of_the_entry_owner(_app: Application) 
     assert_eq!(calls[0].cookie, "taskmgn_session=owner; taskmgn_csrf=owner-csrf");
     assert_eq!(calls[0].csrf_token, "owner-csrf");
     assert_eq!(calls[0].task_external_id, "T-1");
-    assert_eq!(calls[0].hours, "2");
+    assert_eq!(calls[0].hours, "2.00");
     assert_eq!(
         calls[0].work_date,
         laravel::time::today().format("%Y-%m-%d"),
