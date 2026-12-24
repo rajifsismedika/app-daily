@@ -8,7 +8,6 @@ use crate::actions::notes::{
 use crate::actions::team;
 use crate::models::note::{NOTE_KINDS, STATUSES};
 use crate::models::{AuditEvent, Evidence, Note, PeriodPolicy};
-use laravel::Error;
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -285,9 +284,8 @@ pub async fn audit_events(
     user: laravel::auth::Authenticated<crate::models::User>,
     Query(scope): Query<AuditEventScope>,
 ) -> laravel::Result<Page> {
-    if user.level != "lead" {
-        return Err(Error::msg("Hanya Lead yang bisa melihat audit log"));
-    }
+    user.authorize(spatie_permission::permission_to("audit.view"), ())
+        .await?;
 
     let target_type = scope.target_type;
     let target_id = scope.target_id;

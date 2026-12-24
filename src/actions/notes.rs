@@ -4,6 +4,7 @@ use crate::actions::periods::ensure_date_open;
 use crate::models::evidence::EVIDENCE_KINDS;
 use crate::models::note::{DRAFT, REJECTED, SUBMITTED, VERIFIED};
 use crate::models::{AuditEvent, Evidence, Note, User};
+use laravel::auth::Authorizable;
 use laravel::model::{create, update};
 use laravel::validation::invalid;
 use laravel::{Error, Result};
@@ -263,9 +264,15 @@ pub async fn backfill_note(
     detail: String,
     occurred_at: laravel::time::civil::Date,
 ) -> Result<Note> {
-    let lead = User::find(lead_id as u64).await?.unwrap();
-    if lead.level != "lead" {
-        return Err(Error::msg("Hanya Lead yang bisa backfill"));
+    let lead = User::find(lead_id as u64)
+        .await?
+        .ok_or_else(|| Error::msg("Pengguna tidak ditemukan"))?;
+    let allowed = lead
+        .can(spatie_permission::permission_to("notes.backfill"), ())
+        .await
+        .unwrap_or(false);
+    if !allowed {
+        return Err(Error::msg("Butuh izin notes.backfill untuk backfill catatan"));
     }
     ensure_date_open(occurred_at).await?;
 

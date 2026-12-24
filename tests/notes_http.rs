@@ -6,7 +6,7 @@ use spatie_permission::HasRoles;
 
 use app::actions::notes::{create_note, submit_note};
 use app::actions::roles::sync_roles_and_permissions;
-use app::models::{Evidence, User};
+use app::models::{Evidence, Note, User};
 
 async fn user_with_role(name: &str, role: &'static str) -> User {
     sync_roles_and_permissions().await.expect("roles synced");
@@ -207,4 +207,101 @@ async fn the_index_rows_carry_employee_names_and_a_lead_gets_the_employee_option
         .equals("total", 1)
         .first("notes", |row| row.equals("employee_name", "Member").etc())
         .has_count("employees", 2);
+}
+
+async fn role_only(name: &str, role: &'static str) -> User {
+    sync_roles_and_permissions().await.expect("roles synced");
+
+    let user = User::factory()
+        .taskmgr(&name.to_lowercase())
+        .create()
+        .await
+        .expect("user");
+    user.assign_role(role).await.expect("role assigned");
+    user
+}
+
+async fn staff_at_level(name: &str, level: &'static str) -> User {
+    sync_roles_and_permissions().await.expect("roles synced");
+
+    let shaped = name.to_string();
+    let user = User::factory()
+        .taskmgr(&name.to_lowercase())
+        .state(move |user, _| user.name(shaped.clone()).level(level))
+        .create()
+        .await
+        .expect("user");
+    user.assign_role("anggota").await.expect("role assigned");
+    user
+}
+
+// Regression: seniority ("level") is not a grant. Only the role's permissions decide who verifies.
+#[laravel::test]
+async fn a_lead_level_staff_cannot_read_or_verify_another_employees_note(app: Application) {
+    let owner = user_with_role("Owner", "anggota").await;
+    let staff = staff_at_level("Senior", "lead").await;
+    let id = draft(&owner).await;
+    submit_note(id, owner.id as i64).await.expect("submitted");
+
+    app.get(format!("/notes/{id}")).acting_as(&staff).await.assert_not_found();
+    app.post(format!("/notes/{id}/verify"))
+        .acting_as(&staff)
+        .form([("note_id", id.to_string())])
+        .await
+        .assert_not_found();
+
+    let note = Note::find(id).await.expect("query").expect("note");
+    assert_eq!(note.status, "submitted");
+    assert!(note.reviewed_by_employee_id.is_none());
+}
+
+#[laravel::test]
+async fn the_lead_role_verifies_and_rejects_without_lead_seniority(app: Application) {
+    let lead = role_only("Lead", "lead").await;
+    let member = user_with_role("Member", "anggota").await;
+
+    let verified = draft(&member).await;
+    submit_note(verified, member.id as i64).await.expect("submitted");
+    app.post(format!("/notes/{verified}/verify"))
+        .acting_as(&lead)
+        .form([("note_id", verified.to_string())])
+        .await
+        .assert_redirect_to(format!("/notes/{verified}"));
+
+    let note = Note::find(verified).await.expect("query").expect("note");
+    assert_eq!(note.status, "verified");
+    assert_eq!(note.reviewed_by_employee_id, Some(lead.id as i64));
+
+    let rejected = draft(&member).await;
+    submit_note(rejected, member.id as i64).await.expect("submitted");
+    app.post(format!("/notes/{rejected}/reject"))
+        .acting_as(&lead)
+        .form([
+            ("note_id", rejected.to_string()),
+            ("reject_reason", "Kurang bukti".to_string()),
+        ])
+        .await
+        .assert_redirect_to(format!("/notes/{rejected}"));
+
+    let note = Note::find(rejected).await.expect("query").expect("note");
+    assert_eq!(note.status, "rejected");
+    assert_eq!(note.reject_reason.as_deref(), Some("Kurang bukti"));
+    assert_eq!(note.reviewed_by_employee_id, Some(lead.id as i64));
+}
+
+#[laravel::test]
+async fn a_lead_may_verify_their_own_note(app: Application) {
+    let lead = role_only("Lead", "lead").await;
+    let id = draft(&lead).await;
+    submit_note(id, lead.id as i64).await.expect("submitted");
+
+    app.post(format!("/notes/{id}/verify"))
+        .acting_as(&lead)
+        .form([("note_id", id.to_string())])
+        .await
+        .assert_redirect_to(format!("/notes/{id}"));
+
+    let note = Note::find(id).await.expect("query").expect("note");
+    assert_eq!(note.status, "verified");
+    assert_eq!(note.reviewed_by_employee_id, Some(lead.id as i64));
 }

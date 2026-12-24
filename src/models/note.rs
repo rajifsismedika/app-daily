@@ -1,4 +1,4 @@
-use laravel::auth::policy;
+use laravel::auth::{Authorizable, policy};
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::{Timestamp, civil::Date};
 use serde::Deserialize;
@@ -42,12 +42,23 @@ pub struct Note {
 
 pub struct NotePolicy;
 
+/// Permission check for the policies below; `level` is seniority (junior/senior/lead), never a
+/// grant, so every ability is decided by the role's permissions.
+async fn allows(user: &crate::models::User, permission: &str) -> bool {
+    user.can(spatie_permission::permission_to(permission), ())
+        .await
+        .unwrap_or(false)
+}
+
 #[policy]
 impl NotePolicy {
-    /// Members can only access their own notes; a Lead may read any (the list scopes by team).
+    /// The owner reads their own note; anyone holding `team.view` reads every note.
     /// Other employee's notes answer `404`.
     pub async fn view(user: &crate::models::User, note: &Note) -> laravel::auth::Access {
-        if note.employee_id == user.id as i64 || user.level == "lead" {
+        if note.employee_id == user.id as i64 {
+            return laravel::auth::Access::allow();
+        }
+        if allows(user, "team.view").await {
             laravel::auth::Access::allow()
         } else {
             laravel::auth::Access::deny_as_not_found()
@@ -65,9 +76,9 @@ impl NotePolicy {
         }
     }
 
-    /// Only Lead (has permission `evidence.verify`) can verify/reject.
+    /// Verifying and rejecting belong to whoever holds the `evidence.verify` permission.
     pub async fn verify(user: &crate::models::User, _note: &Note) -> laravel::auth::Access {
-        if user.level == "lead" {
+        if allows(user, "evidence.verify").await {
             laravel::auth::Access::allow()
         } else {
             laravel::auth::Access::deny_as_not_found()

@@ -1,4 +1,4 @@
-use crate::actions::roles::{AppRole, sync_roles_and_permissions};
+use crate::actions::roles::{AppRole, ensure_roles_and_permissions, sync_roles_and_permissions};
 use crate::models::User;
 use laravel::console::{Console, command};
 use spatie_permission::HasRoles;
@@ -20,7 +20,7 @@ pub async fn users_role(
     role: String,
     console: &mut Console,
 ) -> laravel::Result<u8> {
-    sync_roles_and_permissions().await?;
+    ensure_roles_and_permissions().await?;
 
     let user = match User::first_where(User::taskmgr_username.eq(&username)).await? {
         Some(u) => u,

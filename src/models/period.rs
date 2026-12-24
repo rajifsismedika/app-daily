@@ -1,7 +1,7 @@
+use laravel::auth::Authorizable;
 use laravel::auth::{Access, policy};
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use spatie_permission::HasRoles;
 
 use crate::models::User;
 
@@ -38,9 +38,13 @@ pub struct PeriodPolicy;
 
 #[policy]
 impl PeriodPolicy {
-    /// Summary, export and lock belong to the Lead. Anyone else answers `404`.
+    /// Summary, export and lock need `periods.manage`. Anyone else answers `404`.
     pub async fn manage(user: &User) -> Access {
-        if user.has_role("lead").await.unwrap_or(false) {
+        if user
+            .can(spatie_permission::permission_to("periods.manage"), ())
+            .await
+            .unwrap_or(false)
+        {
             Access::allow()
         } else {
             Access::deny_as_not_found()

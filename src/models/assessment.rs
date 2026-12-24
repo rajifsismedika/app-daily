@@ -1,7 +1,7 @@
 //! Assessment (Penilaian Atasan) — form bulanan dua dimensi: team_communication & stakeholder.
 //! Satu baris per orang per periode per dimensi.
 
-use laravel::auth::{Access, policy};
+use laravel::auth::{Access, Authorizable, policy};
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
@@ -59,10 +59,17 @@ impl AssessmentFactory {
 /// Policy for Assessment
 pub struct AssessmentPolicy;
 
+/// `level` is seniority (junior/senior/lead), never a grant: abilities follow the role's permissions.
+async fn allows(user: &crate::models::User, permission: &str) -> bool {
+    user.can(spatie_permission::permission_to(permission), ())
+        .await
+        .unwrap_or(false)
+}
+
 #[policy]
 impl AssessmentPolicy {
     pub async fn view(user: &crate::models::User, assessment: &Assessment) -> Access {
-        if user.level == "lead" {
+        if allows(user, "team.view").await {
             return Access::allow();
         }
         // Employee can only view their own
@@ -73,23 +80,23 @@ impl AssessmentPolicy {
     }
 
     pub async fn create(user: &crate::models::User, _assessment: &Assessment) -> Access {
-        if user.level == "lead" {
+        if allows(user, "reviews.manage").await {
             return Access::allow();
         }
-        Access::deny("Hanya Lead yang bisa membuat penilaian")
+        Access::deny("Butuh izin reviews.manage untuk membuat penilaian")
     }
 
     pub async fn update(user: &crate::models::User, _assessment: &Assessment) -> Access {
-        if user.level == "lead" {
+        if allows(user, "reviews.manage").await {
             return Access::allow();
         }
-        Access::deny("Hanya Lead yang bisa mengubah penilaian")
+        Access::deny("Butuh izin reviews.manage untuk mengubah penilaian")
     }
 
     pub async fn delete(user: &crate::models::User, _assessment: &Assessment) -> Access {
-        if user.level == "lead" {
+        if allows(user, "reviews.manage").await {
             return Access::allow();
         }
-        Access::deny("Hanya Lead yang bisa menghapus penilaian")
+        Access::deny("Butuh izin reviews.manage untuk menghapus penilaian")
     }
 }

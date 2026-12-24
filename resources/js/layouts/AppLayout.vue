@@ -7,6 +7,8 @@ import { applyTheme, persistTheme, storedTheme } from '@/theme';
 interface NavLink {
     label: string;
     href: string;
+    /** Permission the viewer must hold; omitted for links every signed-in user sees. */
+    permission?: string;
 }
 
 interface NavGroup {
@@ -18,7 +20,11 @@ const page = usePage();
 
 const auth = computed(() => page.props.auth);
 
-const isLead = computed(() => page.props.can.roles.includes('lead'));
+const can = computed(() => page.props.can);
+
+function hasPermission(permission: string): boolean {
+    return can.value.permissions.includes(permission);
+}
 
 const primaryLinks: NavLink[] = [
     { label: 'Beranda', href: '/' },
@@ -29,33 +35,42 @@ const primaryLinks: NavLink[] = [
     { label: 'Catatan', href: '/notes' },
 ];
 
-const leadGroups: NavGroup[] = [
+const adminGroups: NavGroup[] = [
     {
         label: 'Penilaian & Periode',
         items: [
-            { label: 'Penilaian', href: '/assessments' },
-            { label: 'Backfill', href: '/backfill' },
-            { label: 'Periode', href: '/periods' },
+            { label: 'Penilaian', href: '/assessments', permission: 'reviews.manage' },
+            { label: 'Backfill', href: '/backfill', permission: 'backfill.manage' },
+            { label: 'Periode', href: '/periods', permission: 'periods.manage' },
         ],
     },
     {
         label: 'Data',
         items: [
-            { label: 'Produk', href: '/products' },
-            { label: 'Karyawan', href: '/employees' },
-            { label: 'Cutover', href: '/cutover' },
+            { label: 'Produk', href: '/products', permission: 'products.manage' },
+            { label: 'Karyawan', href: '/employees', permission: 'employees.manage' },
+            { label: 'Peran & Izin', href: '/roles', permission: 'roles.manage' },
+            { label: 'Cutover', href: '/cutover', permission: 'periods.manage' },
         ],
     },
     {
         label: 'AI',
         items: [
-            { label: 'AI Task', href: '/ai/tasks' },
-            { label: 'AI Settings', href: '/ai/settings' },
+            { label: 'AI Task', href: '/ai/tasks', permission: 'products.manage' },
+            { label: 'AI Settings', href: '/ai/settings', permission: 'products.manage' },
         ],
     },
 ];
 
-const groups = computed(() => (isLead.value ? leadGroups : []));
+// A group shows when at least one of its links is permitted; the rest of its links are dropped.
+const groups = computed<NavGroup[]>(() =>
+    adminGroups
+        .map((group) => ({
+            label: group.label,
+            items: group.items.filter((item) => !item.permission || hasPermission(item.permission)),
+        }))
+        .filter((group) => group.items.length > 0),
+);
 
 function isActive(href: string): boolean {
     const path = page.url.split('?')[0];

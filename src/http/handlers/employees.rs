@@ -7,7 +7,7 @@ use laravel::time::civil::Date;
 use laravel::validation::{Valid, invalid};
 use spatie_permission::{HasRoles, permission_to};
 
-use crate::actions::roles::{AppRole, sync_roles_and_permissions, would_leave_zero_leads};
+use crate::actions::roles::{AppRole, ensure_roles_and_permissions, would_leave_zero_leads};
 use crate::actions::taskmgr::pull_master_users;
 use crate::actions::team;
 use crate::models::{User, UserPolicy};
@@ -28,7 +28,7 @@ pub struct UpdateEmployeeInput {
 pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
     user.authorize(permission_to("employees.manage"), ()).await?;
 
-    sync_roles_and_permissions().await?;
+    ensure_roles_and_permissions().await?;
 
     let watched = team::team_ids(user.id as i64).await?;
     let team_size = watched.len() as i64;

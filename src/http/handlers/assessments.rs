@@ -66,7 +66,7 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<AssessmentScop
 
     // Get list of employees for filter (Lead only, within the current scope)
     let employees = if viewer.is_lead {
-        let mut query = User::query().filter(User::level.eq("anggota")).order_by(User::name);
+        let mut query = User::query().order_by(User::name);
         if let Some(ids) = &viewer.visible {
             query = query.filter(User::id.is_in(ids.iter().map(|id| *id as u64).collect::<Vec<u64>>()));
         }

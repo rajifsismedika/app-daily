@@ -22,7 +22,6 @@ use laravel::prelude::*;
 use laravel::time::{Span, Timestamp, civil::Date};
 use laravel::validation::{Valid, invalid};
 use serde::Serialize;
-use spatie_permission::HasRoles;
 
 /// Rows each "recently backfilled" list on the page carries.
 const RECENT_LIMIT: u64 = 20;
@@ -31,9 +30,13 @@ pub struct BackfillPolicy;
 
 #[policy]
 impl BackfillPolicy {
-    /// Backfill belongs to the Lead. Anyone else answers `404`, so the page stays invisible to them.
+    /// Backfill needs `backfill.manage`. Anyone else answers `404`, so the page stays invisible to them.
     pub async fn manage(user: &User) -> Access {
-        if user.has_role("lead").await.unwrap_or(false) {
+        if user
+            .can(spatie_permission::permission_to("backfill.manage"), ())
+            .await
+            .unwrap_or(false)
+        {
             Access::allow()
         } else {
             Access::deny_as_not_found()
