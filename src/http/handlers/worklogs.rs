@@ -205,7 +205,15 @@ pub async fn resolve(
     .await?;
     SendWorklogJob { entry_id: entry.id }.dispatch().await?;
 
-    Ok(Redirect::back().with("success", "Worklog dikirim ulang ke TaskMgr."))
+    // The send runs with the owner's TaskMgr session. When a Lead resends a teammate's entry and
+    // that session is gone, the entry waits in the queue and is flushed at the owner's next login.
+    let message = if entry.employee_id != user.id as i64 && !owner_session_ready(entry.employee_id).await? {
+        "Worklog masuk antrean. Pemiliknya belum punya sesi TaskMgr aktif, jadi akan terkirim saat ia login berikutnya."
+    } else {
+        "Worklog dikirim ulang ke TaskMgr."
+    };
+
+    Ok(Redirect::back().with("success", message))
 }
 
 /// Re-dispatch the signed-in employee's queued entries after a re-login or a manual retry.
@@ -222,7 +230,11 @@ pub async fn flush(user: Authenticated<User>) -> laravel::Result<Redirect> {
 
 /// Whether the viewer still holds a TaskMgr web session, which decides if sending is possible.
 pub async fn session_ready(user: &User) -> laravel::Result<bool> {
-    Ok(load_web_session(user.id as i64).await?.is_some())
+    owner_session_ready(user.id as i64).await
+}
+
+async fn owner_session_ready(employee_id: i64) -> laravel::Result<bool> {
+    Ok(load_web_session(employee_id).await?.is_some())
 }
 
 /// The viewer's own recent entries, used by the task detail panel to show what was already logged.

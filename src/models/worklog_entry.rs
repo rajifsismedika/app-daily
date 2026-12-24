@@ -1,4 +1,4 @@
-use laravel::auth::{Access, policy};
+use laravel::auth::{Access, Authorizable, policy};
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::numeric::Decimal;
 use laravel::time::{Timestamp, civil::Date};
@@ -42,10 +42,18 @@ pub struct WorklogEntryPolicy;
 
 #[policy]
 impl WorklogEntryPolicy {
-    /// Members resolve only their own entries. Another employee's entry answers `404`, so a member
-    /// cannot learn that it exists.
+    /// The owner resolves their own entries; whoever can see the team (`team.view`, i.e. Lead) can
+    /// resolve a teammate's. Anyone else gets `404`, so a member cannot learn that the entry exists.
     pub async fn resolve(user: &User, entry: &WorklogEntry) -> Access {
         if entry.employee_id == user.id as i64 {
+            return Access::allow();
+        }
+
+        if user
+            .can(spatie_permission::permission_to("team.view"), ())
+            .await
+            .unwrap_or(false)
+        {
             Access::allow()
         } else {
             Access::deny_as_not_found()

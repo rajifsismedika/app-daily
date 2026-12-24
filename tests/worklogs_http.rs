@@ -354,6 +354,46 @@ async fn resending_requeues_an_entry_that_needs_a_check(app: Application) {
 }
 
 #[laravel::test]
+async fn a_lead_can_resend_or_resolve_a_teammates_entry_and_it_is_recorded(app: Application) {
+    let lead = user_with_role("lead.user", "tm-lead-1", "lead").await;
+    let member = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    let queue = fake();
+    let to_resend = entry_for(&member, NEEDS_CHECK, "kirim ulang oleh lead").await;
+    let to_close = entry_for(&member, NEEDS_CHECK, "ditutup oleh lead").await;
+
+    app.post(format!("/worklogs/{}/resolve", to_resend.id))
+        .acting_as(&lead)
+        .from("/worklogs?scope=all")
+        .form(vec![("resolution", "resend")])
+        .await
+        .assert_redirect_back()
+        .assert_session_has(
+            "success",
+            "Worklog masuk antrean. Pemiliknya belum punya sesi TaskMgr aktif, jadi akan terkirim saat ia login berikutnya.",
+        );
+
+    let requeued = WorklogEntry::find_or_fail(to_resend.id).await.expect("reloaded");
+    assert_eq!(requeued.status, QUEUED);
+    assert_eq!(requeued.employee_id, member.id as i64, "the entry stays the member's");
+    assert_eq!(queue.pushed::<SendWorklogJob>().len(), 1);
+
+    app.post(format!("/worklogs/{}/resolve", to_close.id))
+        .acting_as(&lead)
+        .from("/worklogs?scope=all")
+        .form(vec![("resolution", "already_exists")])
+        .await
+        .assert_redirect_back();
+
+    let closed = WorklogEntry::find_or_fail(to_close.id).await.expect("reloaded");
+    assert_eq!(closed.status, ALREADY_EXISTS);
+    assert_eq!(
+        closed.resolved_by_employee_id,
+        Some(lead.id as i64),
+        "the audit trail names the Lead"
+    );
+}
+
+#[laravel::test]
 async fn an_entry_that_already_reached_taskmgr_is_not_resent_and_an_unknown_resolution_fails(app: Application) {
     let member = user_with_role("dev.user", "tm-dev-1", "anggota").await;
     let _queue = fake();
