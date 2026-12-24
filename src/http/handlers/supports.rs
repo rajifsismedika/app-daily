@@ -1,6 +1,6 @@
 use crate::actions::support::{CaptureInput, capture};
 use crate::config::services::TaskMgr;
-use crate::models::{PlanItem, SUPPORT_PUBLISHED, SupportCapture, User, WorklogEntry, ref_of};
+use crate::models::{Module, PlanItem, SUPPORT_PUBLISHED, SupportCapture, User, WorklogEntry, ref_of};
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::config::Section;
 use laravel::head::{self, Head};
@@ -114,8 +114,8 @@ pub struct SupportScope {
 pub struct SupportCaptureInput {
     #[validate(required, max_length(50))]
     pub product_code: String,
-    #[validate(max_length(50))]
-    pub module_code: Option<String>,
+    #[validate(required, max_length(50))]
+    pub module_code: String,
     #[validate(required, min_length(3), max_length(5000))]
     pub problem: String,
     #[validate(required, one_of(["chat_group", "pm", "qa", "client"]))]
@@ -150,22 +150,25 @@ pub async fn store(
         invalid!(product_code => "Produk tidak ditemukan atau tidak disinkronkan.");
     }
 
-    // Validate module_code if provided (placeholder for future modules table)
-    if let Some(module_code) = form.module_code.as_deref() {
-        let _module_code = module_code.trim();
-        // Module validation requires a modules table which we don't have yet
-        // Skipping for now, will be added when modules are implemented
+    let module_code = form.module_code.trim().to_string();
+    if module_code.is_empty() {
+        invalid!(module_code => "Modul wajib dipilih.");
+    }
+    let module_exists = Module::query()
+        .filter(Module::code.eq(&module_code))
+        .filter(Module::product_code.eq(&product_code))
+        .filter(Module::is_active.eq(true))
+        .first()
+        .await?
+        .is_some();
+    if !module_exists {
+        invalid!(module_code => "Modul tidak ditemukan untuk produk ini atau tidak aktif.");
     }
 
     let input = CaptureInput {
         employee_id: user.id as i64,
         product_code,
-        module_code: form
-            .module_code
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string),
+        module_code: Some(module_code),
         problem: form.problem.trim().to_string(),
         source: form.source.clone(),
         hours: form.hours.clone(),
@@ -218,6 +221,7 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<SupportScope>)
 
     let employees = if team { employee_options().await? } else { Vec::new() };
     let products = product_options().await?;
+    let modules_by_product = modules_by_product().await?;
 
     head::merge(Head::new().title("Support"));
 
@@ -232,6 +236,7 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<SupportScope>)
             can_view_team => team,
             employees,
             products,
+            modulesByProduct => modules_by_product,
             status_filter => status_filter.unwrap_or_default(),
             statuses => crate::models::support_capture::STATUSES.to_vec(),
             sources => crate::models::support_capture::SOURCES.to_vec(),
@@ -488,6 +493,26 @@ async fn employee_options() -> laravel::Result<Vec<EmployeeOption>> {
             name: user.name,
         })
         .collect())
+}
+
+async fn modules_by_product() -> laravel::Result<std::collections::HashMap<String, Vec<serde_json::Value>>> {
+    let modules = Module::query()
+        .filter(Module::is_active.eq(true))
+        .order_by(Module::product_code)
+        .order_by(Module::code)
+        .get()
+        .await?;
+
+    Ok(modules.into_iter().fold(
+        std::collections::HashMap::new(),
+        |mut acc: std::collections::HashMap<String, Vec<serde_json::Value>>, module| {
+            acc.entry(module.product_code).or_default().push(serde_json::json!({
+                "code": module.code,
+                "name": module.name,
+            }));
+            acc
+        },
+    ))
 }
 
 async fn product_options() -> laravel::Result<Vec<ProductOption>> {

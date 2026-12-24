@@ -1,4 +1,4 @@
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::queue::fake;
 use laravel::testing::prelude::*;
 use spatie_permission::HasRoles;
@@ -6,7 +6,7 @@ use spatie_permission::HasRoles;
 use app::actions::roles::sync_roles_and_permissions;
 use app::actions::support::PublishSupportJob;
 use app::models::support_capture::{PUBLISHED, QUEUED};
-use app::models::{IntegrationOutbox, PlanItem, Product, SupportCapture, User, WorklogEntry, ref_of};
+use app::models::{IntegrationOutbox, Module, PlanItem, Product, SupportCapture, User, WorklogEntry, ref_of};
 
 async fn user_with_taskmgr_id(username: &str, taskmgr_user_id: &str, is_lead: bool) -> User {
     sync_roles_and_permissions().await.expect("roles synced");
@@ -35,6 +35,19 @@ async fn product(code: &str) -> Product {
     .await
     .expect("product updated");
     product
+}
+
+async fn module(code: &str, product_code: &str, is_active: bool) -> Module {
+    create!(Module {
+        code: code.to_string(),
+        name: format!("{} Module", code),
+        product_code: product_code.to_string(),
+        parent_code: None,
+        level: Some(1),
+        is_active,
+    })
+    .await
+    .expect("module created")
 }
 
 async fn capture_for(employee_id: i64, product_code: &str) -> SupportCapture {
@@ -66,6 +79,7 @@ async fn guest_blocked_on_store(app: Application) {
     app.post("/supports")
         .form(&[
             ("product_code", "PRD-1"),
+            ("module_code", "MOD-1"),
             ("problem", "Test"),
             ("source", "qa"),
             ("hours", "1.00"),
@@ -89,6 +103,7 @@ async fn guest_blocked_on_show(app: Application) {
 async fn owner_submits_valid_capture_creates_rows_and_dispatches_job(app: Application) {
     let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
     let _product = product("PRD-1").await;
+    let _module = module("MOD-1", "PRD-1", true).await;
 
     let queue_fake = fake();
     app.post("/supports")
@@ -117,6 +132,7 @@ async fn owner_submits_valid_capture_creates_rows_and_dispatches_job(app: Applic
     assert_eq!(capture.status, QUEUED);
     assert!(capture.correlation_id.starts_with("support-"));
     assert_eq!(capture.reported_by, Some("QA Rani".to_string()));
+    assert_eq!(capture.module_code, Some("MOD-1".to_string()));
 
     let plan = PlanItem::query().first().await.expect("query").expect("plan exists");
     assert_eq!(plan.employee_id, user.id as i64);
@@ -156,6 +172,7 @@ async fn invalid_product_code_rejected_without_writing(app: Application) {
         .from("/supports")
         .form(&[
             ("product_code", "INVALID"),
+            ("module_code", "MOD-1"),
             ("problem", "Test"),
             ("source", "qa"),
             ("hours", "1.00"),
@@ -170,13 +187,121 @@ async fn invalid_product_code_rejected_without_writing(app: Application) {
 }
 
 #[laravel::test]
-async fn invalid_module_code_rejected_without_writing(_app: Application) {
-    let _user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
+async fn unknown_module_rejected_without_writing(app: Application) {
+    let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
     let _product = product("PRD-1").await;
+    let _module = module("MOD-1", "PRD-1", true).await;
 
-    // Module code validation is not implemented yet (no modules table)
-    // This test is a placeholder for when modules are implemented
-    assert!(true);
+    app.post("/supports")
+        .acting_as(&user)
+        .from("/supports")
+        .form(&[
+            ("product_code", "PRD-1"),
+            ("module_code", "MOD-UNKNOWN"),
+            ("problem", "Test"),
+            ("source", "qa"),
+            ("hours", "1.00"),
+            ("work_date", &today()),
+        ])
+        .await
+        .assert_redirect_back_with_errors(&["module_code"]);
+
+    assert_eq!(SupportCapture::query().count().await.expect("count"), 0);
+    assert_eq!(PlanItem::query().count().await.expect("count"), 0);
+    assert_eq!(IntegrationOutbox::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
+async fn module_of_another_product_rejected_without_writing(app: Application) {
+    let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
+    let _product1 = product("PRD-1").await;
+    let _product2 = product("PRD-2").await;
+    let _module1 = module("MOD-1", "PRD-1", true).await;
+    let _module2 = module("MOD-2", "PRD-2", true).await;
+
+    app.post("/supports")
+        .acting_as(&user)
+        .from("/supports")
+        .form(&[
+            ("product_code", "PRD-1"),
+            ("module_code", "MOD-2"),
+            ("problem", "Test"),
+            ("source", "qa"),
+            ("hours", "1.00"),
+            ("work_date", &today()),
+        ])
+        .await
+        .assert_redirect_back_with_errors(&["module_code"]);
+
+    assert_eq!(SupportCapture::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
+async fn inactive_module_rejected_without_writing(app: Application) {
+    let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
+    let _product = product("PRD-1").await;
+    let _module = module("MOD-OLD", "PRD-1", false).await;
+
+    app.post("/supports")
+        .acting_as(&user)
+        .from("/supports")
+        .form(&[
+            ("product_code", "PRD-1"),
+            ("module_code", "MOD-OLD"),
+            ("problem", "Test"),
+            ("source", "qa"),
+            ("hours", "1.00"),
+            ("work_date", &today()),
+        ])
+        .await
+        .assert_redirect_back_with_errors(&["module_code"]);
+
+    assert_eq!(SupportCapture::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
+async fn missing_module_rejected_without_writing(app: Application) {
+    let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
+    let _product = product("PRD-1").await;
+    let _module = module("MOD-1", "PRD-1", true).await;
+
+    app.post("/supports")
+        .acting_as(&user)
+        .from("/supports")
+        .form(&[
+            ("product_code", "PRD-1"),
+            ("problem", "Test"),
+            ("source", "qa"),
+            ("hours", "1.00"),
+            ("work_date", &today()),
+        ])
+        .await
+        .assert_redirect_back_with_errors(&["module_code"]);
+
+    assert_eq!(SupportCapture::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
+async fn blank_module_rejected_without_writing(app: Application) {
+    let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
+    let _product = product("PRD-1").await;
+    let _module = module("MOD-1", "PRD-1", true).await;
+
+    app.post("/supports")
+        .acting_as(&user)
+        .from("/supports")
+        .form(&[
+            ("product_code", "PRD-1"),
+            ("module_code", "   "),
+            ("problem", "Test"),
+            ("source", "qa"),
+            ("hours", "1.00"),
+            ("work_date", &today()),
+        ])
+        .await
+        .assert_redirect_back_with_errors(&["module_code"]);
+
+    assert_eq!(SupportCapture::query().count().await.expect("count"), 0);
 }
 
 #[laravel::test]
@@ -189,6 +314,7 @@ async fn invalid_source_rejected_without_writing(app: Application) {
         .from("/supports")
         .form(&[
             ("product_code", "PRD-1"),
+            ("module_code", "MOD-1"),
             ("problem", "Test"),
             ("source", "email"),
             ("hours", "1.00"),
@@ -210,6 +336,7 @@ async fn invalid_hours_rejected_without_writing(app: Application) {
         .from("/supports")
         .form(&[
             ("product_code", "PRD-1"),
+            ("module_code", "MOD-1"),
             ("problem", "Test"),
             ("source", "qa"),
             ("hours", "25.00"),
@@ -231,6 +358,7 @@ async fn future_work_date_rejected_without_writing(app: Application) {
         .from("/supports")
         .form(&[
             ("product_code", "PRD-1"),
+            ("module_code", "MOD-1"),
             ("problem", "Test"),
             ("source", "qa"),
             ("hours", "1.00"),
@@ -253,6 +381,29 @@ async fn anggota_sees_only_own_captures_404_for_others(app: Application) {
         .acting_as(&user1)
         .await
         .assert_status(404);
+}
+
+#[laravel::test]
+async fn index_passes_active_modules_grouped_by_product(app: Application) {
+    let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
+    let _product1 = product("PRD-1").await;
+    let _product2 = product("PRD-2").await;
+    let _module1 = module("MOD-1", "PRD-1", true).await;
+    let _module2 = module("MOD-2", "PRD-1", true).await;
+    let _module3 = module("MOD-3", "PRD-2", true).await;
+    let _module_old = module("MOD-OLD", "PRD-1", false).await;
+
+    let response = app.get("/supports").acting_as(&user).await;
+    assert_eq!(response.status(), 200);
+    response
+        .assert_inertia()
+        .component("Supports/Index")
+        .has_count("modulesByProduct.PRD-1", 2)
+        .equals("modulesByProduct.PRD-1.0.code", "MOD-1")
+        .equals("modulesByProduct.PRD-1.0.name", "MOD-1 Module")
+        .equals("modulesByProduct.PRD-1.1.code", "MOD-2")
+        .has_count("modulesByProduct.PRD-2", 1)
+        .equals("modulesByProduct.PRD-2.0.code", "MOD-3");
 }
 
 #[laravel::test]
@@ -287,6 +438,7 @@ async fn lead_sees_all_captures_and_can_filter_by_employee(app: Application) {
 async fn existing_task_id_skips_creation_links_refs_queues_worklog_marks_published(app: Application) {
     let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
     let _product = product("PRD-1").await;
+    let _module = module("MOD-1", "PRD-1", true).await;
 
     let _queue = fake();
     app.post("/supports")
@@ -349,6 +501,7 @@ async fn existing_task_id_skips_creation_links_refs_queues_worklog_marks_publish
 async fn duplicate_correlation_returns_existing_row_idempotent(app: Application) {
     let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
     let _product = product("PRD-1").await;
+    let _module = module("MOD-1", "PRD-1", true).await;
 
     let queue_fake = fake();
     app.post("/supports")
@@ -393,6 +546,7 @@ async fn duplicate_correlation_returns_existing_row_idempotent(app: Application)
 async fn detail_page_shows_plan_worklog_task_links_when_published(app: Application) {
     let user = user_with_taskmgr_id("dev.support", "tm-dev-1", false).await;
     let _product = product("PRD-1").await;
+    let _module = module("MOD-1", "PRD-1", true).await;
 
     let _queue = fake();
     app.post("/supports")

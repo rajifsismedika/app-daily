@@ -7,7 +7,8 @@ use spatie_permission::HasRoles;
 use app::actions::periods::{ensure_period_open, lock_period, period_summary, unlock_period};
 use app::actions::roles::sync_roles_and_permissions;
 use app::models::{
-    Assessment, AuditEvent, ExportRun, Note, Period, PlanItem, Product, SupportCapture, TaskCache, User, WorklogEntry,
+    Assessment, AuditEvent, ExportRun, Module, Note, Period, PlanItem, Product, SupportCapture, TaskCache, User,
+    WorklogEntry,
 };
 
 const PAST: &str = "2026-03";
@@ -424,10 +425,7 @@ async fn a_locked_month_rejects_every_write_while_another_month_still_works(app:
         .find_permission("plans.create", "web")
         .await
         .expect("permission found");
-    member
-        .give_permission_to(&perm)
-        .await
-        .expect("permission given");
+    member.give_permission_to(&perm).await.expect("permission given");
     let _queue = fake();
     let mut product = Product::factory().is_synced(true).create().await.expect("product");
     update!(product {
@@ -436,6 +434,16 @@ async fn a_locked_month_rejects_every_write_while_another_month_still_works(app:
     })
     .await
     .expect("product shaped");
+    create!(Module {
+        code: "MOD-1".to_string(),
+        name: "Modul".to_string(),
+        product_code: "PRD-1".to_string(),
+        parent_code: None::<String>,
+        level: Some(1),
+        is_active: true,
+    })
+    .await
+    .expect("module seeded");
     let mut task = TaskCache::factory().create().await.expect("task");
     update!(task {
         external_id: TASK.to_string()

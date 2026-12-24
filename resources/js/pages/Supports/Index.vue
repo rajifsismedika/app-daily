@@ -22,6 +22,11 @@ interface ProductOptionLocal {
     name: string;
 }
 
+interface ModuleOptionLocal {
+    code: string;
+    name: string;
+}
+
 const props = defineProps<{
     captures: SupportRow[];
     total: number;
@@ -31,6 +36,7 @@ const props = defineProps<{
     can_view_team: boolean;
     employees: EmployeeOptionLocal[];
     products: ProductOptionLocal[];
+    modulesByProduct: Record<string, ModuleOptionLocal[]>;
     status_filter: string;
     statuses: string[];
     sources: string[];
@@ -50,6 +56,8 @@ const form = reactive({
     reported_by: '',
     existing_task_id: '',
 });
+
+const availableModules = computed(() => props.modulesByProduct[form.product_code] ?? []);
 
 function clearErrors() {
     for (const key of Object.keys(errors)) delete errors[key];
@@ -357,6 +365,7 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                                     v-model="form.product_code"
                                     required
                                     class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                                    @change="form.module_code = ''"
                                 >
                                     <option value="" disabled>Pilih produk</option>
                                     <option v-for="product in products" :key="product.code" :value="product.code">
@@ -369,14 +378,20 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                             </label>
 
                             <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Modul (wajib)
-                                <input
+                                Modul <span class="text-red-500">*</span>
+                                <select
                                     v-model="form.module_code"
-                                    type="text"
-                                    maxlength="50"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    placeholder="Kode modul"
-                                />
+                                    required
+                                    :disabled="!form.product_code"
+                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm disabled:cursor-not-allowed disabled:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:disabled:bg-zinc-800/50"
+                                >
+                                    <option value="" disabled>
+                                        {{ form.product_code ? 'Pilih modul' : 'Pilih produk dulu' }}
+                                    </option>
+                                    <option v-for="mod in availableModules" :key="mod.code" :value="mod.code">
+                                        {{ mod.code }} · {{ mod.name }}
+                                    </option>
+                                </select>
                                 <span v-if="errors.module_code" class="text-red-600 dark:text-red-400">{{
                                     errors.module_code[0]
                                 }}</span>
@@ -417,16 +432,19 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
 
                             <div class="flex gap-2">
                                 <label class="flex flex-1 flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                    Jam <span class="text-red-500">*</span>
+                                    Jam pengerjaan <span class="text-red-500">*</span>
                                     <input
                                         v-model="form.hours"
                                         type="number"
                                         min="0.01"
                                         max="24"
-                                        step="0.25"
+                                        step="0.01"
                                         required
                                         class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
                                     />
+                                    <span class="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                        Durasi waktu pengerjaan support ini (dikirim sebagai worklog ke TaskMgr).
+                                    </span>
                                     <span v-if="errors.hours" class="text-red-600 dark:text-red-400">{{
                                         errors.hours[0]
                                     }}</span>
