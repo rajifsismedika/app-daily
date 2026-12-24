@@ -218,7 +218,12 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
                                         v-if="canResend(entry.status)"
                                         type="button"
                                         class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                                        :disabled="!session_ready"
+                                        :disabled="entry.employee_id === viewerId && !session_ready"
+                                        :title="
+                                            entry.employee_id === viewerId
+                                                ? undefined
+                                                : 'Dikirim memakai sesi pemilik; bila sesinya tidak aktif, terkirim saat ia login berikutnya.'
+                                        "
                                         @click="resolveEntry(entry, 'resend')"
                                     >
                                         Kirim ulang

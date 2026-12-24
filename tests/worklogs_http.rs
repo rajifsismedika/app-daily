@@ -6,7 +6,9 @@ use spatie_permission::HasRoles;
 
 use app::actions::roles::sync_roles_and_permissions;
 use app::actions::worklog::{SendWorklogJob, idempotency_key_for};
-use app::models::{ALREADY_EXISTS, IntegrationOutbox, NEEDS_CHECK, QUEUED, SENT, TaskCache, User, WorklogEntry, ref_of};
+use app::models::{
+    ALREADY_EXISTS, IntegrationOutbox, NEEDS_CHECK, QUEUED, SENT, TaskCache, User, WorklogEntry, ref_of,
+};
 
 const TASK: &str = "T-1";
 
@@ -342,6 +344,46 @@ async fn resending_requeues_an_entry_that_needs_a_check(app: Application) {
     let pushed = queue.pushed::<SendWorklogJob>();
     assert_eq!(pushed.len(), 1);
     assert_eq!(pushed[0].job().entry_id, entry.id);
+}
+
+#[laravel::test]
+async fn a_lead_can_resend_or_resolve_a_teammates_entry_and_it_is_recorded(app: Application) {
+    let lead = user_with_role("lead.user", "tm-lead-1", "lead").await;
+    let member = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    let queue = fake();
+    let to_resend = entry_for(&member, NEEDS_CHECK, "kirim ulang oleh lead").await;
+    let to_close = entry_for(&member, NEEDS_CHECK, "ditutup oleh lead").await;
+
+    app.post(format!("/worklogs/{}/resolve", to_resend.id))
+        .acting_as(&lead)
+        .from("/worklogs?scope=all")
+        .form(vec![("resolution", "resend")])
+        .await
+        .assert_redirect_back()
+        .assert_session_has(
+            "success",
+            "Worklog masuk antrean. Pemiliknya belum punya sesi TaskMgr aktif, jadi akan terkirim saat ia login berikutnya.",
+        );
+
+    let requeued = WorklogEntry::find_or_fail(to_resend.id).await.expect("reloaded");
+    assert_eq!(requeued.status, QUEUED);
+    assert_eq!(requeued.employee_id, member.id as i64, "the entry stays the member's");
+    assert_eq!(queue.pushed::<SendWorklogJob>().len(), 1);
+
+    app.post(format!("/worklogs/{}/resolve", to_close.id))
+        .acting_as(&lead)
+        .from("/worklogs?scope=all")
+        .form(vec![("resolution", "already_exists")])
+        .await
+        .assert_redirect_back();
+
+    let closed = WorklogEntry::find_or_fail(to_close.id).await.expect("reloaded");
+    assert_eq!(closed.status, ALREADY_EXISTS);
+    assert_eq!(
+        closed.resolved_by_employee_id,
+        Some(lead.id as i64),
+        "the audit trail names the Lead"
+    );
 }
 
 #[laravel::test]

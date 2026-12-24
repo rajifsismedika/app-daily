@@ -2,7 +2,15 @@
 import { computed, reactive, ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
 
-import { hoursText, todayIso, worklogStatusClass, worklogStatusLabel, type WorklogEntryRow } from './worklog';
+import {
+    canResend,
+    hoursText,
+    needsDecision,
+    todayIso,
+    worklogStatusClass,
+    worklogStatusLabel,
+    type WorklogEntryRow,
+} from './worklog';
 
 const props = defineProps<{
     externalId: string;
@@ -73,6 +81,14 @@ function submit(keepOpen = false) {
             },
         },
     );
+}
+
+function isMine(entry: WorklogEntryRow): boolean {
+    return !!props.currentEmployeeId && entry.employee_id === props.currentEmployeeId;
+}
+
+function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 'resend') {
+    router.post(`/worklogs/${entry.id}/resolve`, { resolution }, { preserveScroll: true });
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -223,6 +239,24 @@ function handleKeydown(e: KeyboardEvent) {
                     >
                         {{ worklogStatusLabel(entry.status) }}
                     </span>
+                    <div v-if="isMine(entry) && needsDecision(entry.status)" class="ml-2 flex shrink-0 gap-1">
+                        <button
+                            type="button"
+                            class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                            @click="resolveEntry(entry, 'already_exists')"
+                        >
+                            Sudah ada
+                        </button>
+                        <button
+                            v-if="canResend(entry.status)"
+                            type="button"
+                            class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                            :disabled="!sessionReady"
+                            @click="resolveEntry(entry, 'resend')"
+                        >
+                            Kirim ulang
+                        </button>
+                    </div>
                     <a
                         v-if="entry.status === 'queued'"
                         :href="`/worklogs/${entry.id}/edit`"
