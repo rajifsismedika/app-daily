@@ -146,25 +146,26 @@ cmd_start() {
   echo "   Press Ctrl+C to stop session"
   echo ""
   
-  # Run hermes in background, save PID
-  hermes --profile "$profile" &
-  local hermes_pid=$!
-  
-  # Determine actual orch_name from worktree path
+  # Run hermes attached to the terminal. It must stay in the foreground: a
+  # backgrounded job gets stdin from /dev/null and the TUI exits immediately.
+  # stdin is reattached to /dev/tty so we still capture the PID via $!.
   local actual_orch_name=$(basename "$wt_path")
   local actual_branch=$(git -C "$wt_path" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "$branch")
-  
-  # Save state with actual values
+
+  hermes --profile "$profile" < /dev/tty &
+  local hermes_pid=$!
+
+  # Save state with the real hermes PID
   save_state "$slug" "$actual_orch_name" "$actual_branch" "$hermes_pid"
-  
-  # Wait for hermes to exit
-  wait $hermes_pid
-  local exit_code=$?
-  
+
+  # Wait for hermes to exit (Ctrl+C / /quit)
+  local exit_code=0
+  wait $hermes_pid || exit_code=$?
+
   # Update state on exit
-  local state="$(load_state "$slug")"
-  echo "$state" | jq --arg status "stopped" '.status = $status' > "$(state_file "$slug")"
-  
+  local state_file_path="$(state_file "$slug")"
+  [[ -f "$state_file_path" ]] && jq --arg status "stopped" '.status = $status' "$state_file_path" > "$state_file_path.tmp" && mv "$state_file_path.tmp" "$state_file_path"
+
   exit $exit_code
 }
 
