@@ -18,7 +18,7 @@ import {
     type TaskFiltersEcho,
 } from '@/components/tasks/filters';
 import { flattenTaskTree } from '@/components/tasks/tree';
-import { linkify } from '@/components/tasks/linkify';
+import MarkdownText from '@/components/ui/MarkdownText.vue';
 
 interface TaskRow {
     id: number;
@@ -1084,19 +1084,7 @@ function handleKeydown(event: KeyboardEvent) {
                     <template v-if="detail">
                         <div v-if="detail.description" class="space-y-1">
                             <h5 class="font-medium text-zinc-700 dark:text-zinc-300">Deskripsi</h5>
-                            <p class="whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
-                                <template v-for="(seg, i) in linkify(detail.description)" :key="i">
-                                    <a
-                                        v-if="seg.type === 'link'"
-                                        :href="seg.href"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        class="text-indigo-600 underline hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
-                                        >{{ seg.text }}</a
-                                    >
-                                    <template v-else>{{ seg.text }}</template>
-                                </template>
-                            </p>
+                            <MarkdownText :source="detail.description" class="text-zinc-700 dark:text-zinc-300" />
                         </div>
 
                         <div v-if="detail.notes" class="space-y-1">

@@ -5,6 +5,7 @@ import { router, usePage } from '@inertiajs/vue3';
 import BaseInput from '@/components/ui/BaseInput.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseCheckbox from '@/components/ui/BaseCheckbox.vue';
+import MarkdownText from '@/components/ui/MarkdownText.vue';
 
 interface ProductOption {
     code: string;
@@ -355,6 +356,12 @@ function toggleSelect(index: number) {
 
 function startEdit(index: number) {
     editingIndex.value = index;
+}
+
+// Following a link inside the rendered description must not drop the user into edit mode.
+function onDescriptionClick(event: MouseEvent, index: number) {
+    if ((event.target as HTMLElement).closest('a')) return;
+    startEdit(index);
 }
 
 function cancelEdit() {
@@ -766,17 +773,18 @@ onUnmounted(() => {
                         <textarea
                             v-if="editingIndex === index"
                             v-model="proposal.description"
-                            rows="4"
-                            class="w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                            rows="8"
+                            class="w-full rounded border border-zinc-300 bg-white px-2 py-1 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-800"
                             @blur="cancelEdit"
                         ></textarea>
-                        <p
+                        <div
                             v-else
-                            @click="startEdit(index)"
-                            class="max-h-48 w-full overflow-y-auto whitespace-pre-line break-words rounded border border-transparent px-2 py-1 text-sm leading-relaxed text-zinc-700 hover:border-zinc-200 hover:underline dark:text-zinc-300 dark:hover:border-zinc-700"
+                            title="Klik untuk mengedit (markdown)"
+                            class="max-h-48 w-full cursor-text overflow-y-auto rounded border border-transparent px-2 py-1 text-sm text-zinc-700 hover:border-zinc-200 dark:text-zinc-300 dark:hover:border-zinc-700"
+                            @click="onDescriptionClick($event, index)"
                         >
-                            {{ proposal.description }}
-                        </p>
+                            <MarkdownText :source="proposal.description" />
+                        </div>
                     </div>
                 </li>
             </ul>

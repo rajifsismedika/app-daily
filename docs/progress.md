@@ -80,6 +80,14 @@ request; bila TaskMgr tidak dapat dihubungi, baris `integration_outbox` tetap `p
 - `Worklogs/Index.vue`: tautan Edit hanya muncul untuk entri milik sendiri yang masih `queued`.
 - Tes: `tests/worklogs_http.rs` 15 → 17 (4 tes resolve yang tadinya gagal ikut hijau).
 
+## Deskripsi task berformat Markdown — 24 Des
+
+- `components/ui/MarkdownText.vue` + `markdown.ts`: `marked` (GFM, `breaks`) lalu `DOMPurify` (script/event handler/`javascript:` dibuang; link selalu `target=_blank rel=noopener noreferrer`; hanya checkbox task-list read-only yang boleh).
+- Dipakai di detail task (`Tasks/Index.vue`, `Products/Tasks.vue`) dan preview proposal AI Task (`Ai/Tasks.vue`; klik untuk edit markdown mentah, klik link tidak masuk mode edit). `linkify.ts` dihapus (autolink ditangani GFM).
+- Prompt AI Task (`integration/ai/prompt.rs`) + schema (`actions/ai.rs`): field `description` berformat Markdown (ringkasan, `## Ruang lingkup`, `## Kriteria penerimaan` checklist, `## Edge case`); amplop respons tetap JSON polos.
+- Deskripsi yang dikirim ke TaskMgr tetap string mentah (simbol `##`/`-` tampil apa adanya di TaskMgr — keputusan produk).
+- Dependency baru: `marked`, `dompurify`. Belum ada Vitest di proyek; sanitasi dicek manual dengan jsdom (di luar repo).
+
 ## S2 + P0 arsitektur — SELESAI 11 Des
 
 Terverifikasi hidup: 66 produk tersinkron dari TaskMgr, 1.245 task di `tasks_cache`, 33 sync run sukses.
