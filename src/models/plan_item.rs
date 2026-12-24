@@ -12,7 +12,7 @@ pub const STATUSES: [&str; 5] = ["not_started", "in_progress", "blocked", "done"
 pub const OPEN_STATUSES: [&str; 3] = ["not_started", "in_progress", "blocked"];
 
 /// Allowed codes for `plan_items.origin`.
-pub const ORIGINS: [&str; 4] = ["planned", "adhoc", "support", "unplanned_done"];
+pub const ORIGINS: [&str; 5] = ["planned", "adhoc", "support", "unplanned_done", "rework"];
 
 #[model(table = "plan_items")]
 #[derive(Deserialize)]

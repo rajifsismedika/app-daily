@@ -6,6 +6,7 @@ pub mod dashboard;
 pub mod notes;
 pub mod periods;
 pub mod plan;
+pub mod plan_follow;
 pub mod roles;
 pub mod support;
 pub mod sync;

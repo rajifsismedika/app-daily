@@ -195,6 +195,7 @@ pub async fn carry_over(week: Date, employee_id: i64) -> Result<Vec<PlanItem>> {
     let mut created = Vec::new();
 
     for source in sources {
+        let source_id = source.id;
         let key = (source.product_code.clone(), source.title.clone());
         if seen.contains(&key) {
             continue;
@@ -202,7 +203,7 @@ pub async fn carry_over(week: Date, employee_id: i64) -> Result<Vec<PlanItem>> {
         seen.push(key);
 
         // The carried row is re-planned in the new week, so its execution and done dates start empty.
-        created.push(
+        let carried = 
             laravel::model::create!(PlanItem {
                 week: target,
                 employee_id,
@@ -221,8 +222,26 @@ pub async fn carry_over(week: Date, employee_id: i64) -> Result<Vec<PlanItem>> {
                 backfilled_at: None::<Timestamp>,
                 backfilled_by_employee_id: None::<i64>,
             })
-            .await?,
-        );
+            .await?;
+
+        // The carried row stays the same piece of work, so it keeps following the same task.
+        for reference in ExternalRef::query()
+            .filter(ExternalRef::entity_type.eq("plan_item"))
+            .filter(ExternalRef::entity_id.eq(source_id))
+            .get()
+            .await?
+        {
+            crate::models::external_ref::link(
+                "plan_item",
+                carried.id,
+                &reference.system,
+                &reference.external_id,
+                reference.external_url,
+                reference.meta,
+            )
+            .await?;
+        }
+        created.push(carried);
     }
 
     Ok(created)

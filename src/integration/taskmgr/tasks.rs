@@ -3,6 +3,7 @@ use laravel::time::Timestamp;
 use laravel::{Result, http::client};
 use serde::{Deserialize, Serialize};
 
+use crate::actions::plan_follow;
 use crate::actions::task_assignment_events::{Assignees, ChangeOrigin, record_changes};
 use crate::config::services::TaskMgr;
 use crate::integration::taskmgr::authenticate::service_token;
@@ -228,6 +229,9 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
                     &ChangeOrigin::DETECTED,
                 )
                 .await?;
+                let previous_status = cache.status.clone();
+                let holder = task.taken_by_user_id.clone();
+                let changed_status = status.clone();
                 update!(cache {
                     product_code: task.product_code.clone().unwrap_or_default(),
                     module_code: task.module_code,
@@ -246,6 +250,14 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
                     is_subtask: is_subtask,
                     synced_at: Some(laravel::now()),
                 })
+                .await?;
+                plan_follow::task_status_changed(
+                    &task.task_id,
+                    Some(&previous_status),
+                    &changed_status,
+                    dev_done_at,
+                    holder.as_deref(),
+                )
                 .await?;
                 cache.id
             }

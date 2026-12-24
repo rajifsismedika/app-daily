@@ -134,6 +134,7 @@ pub async fn apply_task_update(
     };
     record_changes("taskmgr", external_id, Some(&previous), &incoming, &origin).await?;
 
+    let previous_status = cache.status.clone();
     laravel::model::update! {
         cache {
             status: updated.cached_status(),
@@ -143,6 +144,15 @@ pub async fn apply_task_update(
             synced_at: Some(laravel::now().timestamp()),
         }
     }
+    .await?;
+
+    crate::actions::plan_follow::task_status_changed(
+        external_id,
+        Some(&previous_status),
+        &updated.cached_status(),
+        parse_timestamp(updated.dev_done_at.as_deref()),
+        updated.taken_by_user_id.as_deref(),
+    )
     .await?;
 
     // Record assignment history for KPI
