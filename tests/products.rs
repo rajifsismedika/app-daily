@@ -380,6 +380,49 @@ async fn products_pull_master_creates_catalog_sync_run(app: Application) {
 }
 
 #[laravel::test]
+async fn a_lead_pulls_only_the_module_master_and_a_member_cannot(app: Application) {
+    let lead = create_lead_user().await;
+    sync_roles_and_permissions().await.expect("roles synced");
+    let member = User::factory().taskmgr("member.user").create().await.expect("member created");
+
+    let http = client::fake()
+        .with(
+            "*/api/v1/auth/login",
+            serde_json::json!({
+                "accessToken": "fake-token",
+                "tokenType": "Bearer",
+                "expiresAt": "2026-12-31T00:00:00Z",
+                "user": { "id": "1", "username": "service" }
+            }),
+        )
+        .with(
+            "*/api/v1/master/modules",
+            serde_json::json!([
+                { "code": "HAB_NEW", "name": "Modul Baru", "productCode": "HAB_Apps", "parentCode": "", "level": 1, "active": true }
+            ]),
+        );
+
+    app.post("/products/pull-modules").acting_as(&member).await.assert_status(404);
+    http.assert_sent_count(0);
+
+    app.post("/products/pull-modules")
+        .acting_as(&lead)
+        .from("/products")
+        .await
+        .assert_redirect_back()
+        .assert_session_has("success", "Berhasil menarik 1 modul dari TaskMgr, 1 disimpan.");
+
+    let module = Module::query()
+        .filter(Module::code.eq("HAB_NEW"))
+        .first()
+        .await
+        .expect("query")
+        .expect("module mirrored");
+    assert_eq!(module.product_code, "HAB_Apps");
+    http.assert_not_sent(|request| request.url().contains("/master/products"));
+}
+
+#[laravel::test]
 async fn products_pull_master_non_lead_gets_403(app: Application) {
     // Create a non-lead user (default role is anggota)
     sync_roles_and_permissions().await.expect("roles synced");

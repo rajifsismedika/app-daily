@@ -38,6 +38,7 @@ const page = usePage();
 
 const syncing = reactive(new Set<string>());
 const pullingCatalog = ref(false);
+const pullingModules = ref(false);
 const batchSyncing = ref(false);
 
 // Persist selection in localStorage across reloads
@@ -139,6 +140,23 @@ async function pullMaster() {
     }
 }
 
+function pullModules() {
+    if (!isLead.value) return;
+    router.post(
+        '/products/pull-modules',
+        {},
+        {
+            preserveScroll: true,
+            onStart: () => {
+                pullingModules.value = true;
+            },
+            onFinish: () => {
+                pullingModules.value = false;
+            },
+        },
+    );
+}
+
 function getStatusBadgeClass(status: string): string {
     switch (status) {
         case 'success':
@@ -164,7 +182,16 @@ function getStatusBadgeClass(status: string): string {
                     @click="pullMaster"
                     class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:pointer-events-none disabled:opacity-50"
                 >
-                    {{ pullingCatalog ? 'Mengambil…' : 'Tarik daftar produk dari TaskMgr' }}
+                    {{ pullingCatalog ? 'Mengambil…' : 'Tarik produk + modul dari TaskMgr' }}
+                </button>
+                <button
+                    type="button"
+                    :disabled="pullingModules"
+                    title="Menarik semua modul (semua produk) dari master TaskMgr"
+                    @click="pullModules"
+                    class="inline-flex items-center justify-center rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:pointer-events-none disabled:opacity-50"
+                >
+                    {{ pullingModules ? 'Mengambil modul…' : 'Tarik modul dari TaskMgr' }}
                 </button>
                 <button
                     type="button"
