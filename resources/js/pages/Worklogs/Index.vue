@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue';
-import { router } from '@inertiajs/vue3';
+import { router, usePage } from '@inertiajs/vue3';
 
 import ScopeToggle from '@/components/ui/ScopeToggle.vue';
 
@@ -30,7 +30,15 @@ const props = defineProps<{
     statuses: string[];
 }>();
 
+const page = usePage();
+const viewerId = computed(() => page.props.auth?.id);
+
 const errors = reactive<Record<string, string[]>>({});
+
+// Only the owner can edit, and only while the entry is still queued (not yet sent to TaskMgr).
+function canEdit(entry: WorklogEntryRow): boolean {
+    return entry.status === 'queued' && entry.employee_id === viewerId.value;
+}
 
 const canFlush = computed(() => props.session_ready && props.entries.some((entry) => entry.status === 'queued'));
 
@@ -216,7 +224,7 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
                                         Kirim ulang
                                     </button>
                                     <a
-                                        v-if="entry.status === 'queued'"
+                                        v-if="canEdit(entry)"
                                         :href="`/worklogs/${entry.id}/edit`"
                                         class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
                                     >

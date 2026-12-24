@@ -94,6 +94,48 @@ pub fn idempotency_key_for(
     compute_idempotency_key(employee_id, task_external_id, work_date, hours, description)
 }
 
+/// Change the description of a queued entry. The idempotency key is re-derived from the new text
+/// (the same rule `queue_entry` uses), so an identical later submission still dedups; a clash with
+/// another entry is reported on `description`. The entry's pending outbox payload follows along, so
+/// the queued row and the payload TaskMgr receives tell the same story.
+pub async fn update_description(mut entry: WorklogEntry, description: &str) -> Result<WorklogEntry> {
+    let task_external_id = crate::models::external_ref::ref_of("worklog_entry", entry.id, "taskmgr")
+        .await?
+        .map(|reference| reference.external_id)
+        .ok_or_else(|| Error::msg("Worklog tidak punya rujukan task TaskMgr"))?;
+
+    let key = idempotency_key_for(entry.employee_id, &task_external_id, entry.work_date, &entry.hours, description);
+    let duplicate = WorklogEntry::query()
+        .filter(WorklogEntry::idempotency_key.eq(&key))
+        .filter(WorklogEntry::id.ne(entry.id))
+        .first()
+        .await?;
+    if let Some(other) = duplicate {
+        invalid!(description => format!("Worklog dengan uraian yang sama sudah ada (status {}).", other.status));
+    }
+
+    update!(entry {
+        description: description.to_string(),
+        idempotency_key: key,
+    })
+    .await?;
+
+    let pending = IntegrationOutbox::query()
+        .filter(IntegrationOutbox::entity_type.eq("worklog_entry"))
+        .filter(IntegrationOutbox::entity_id.eq(entry.id))
+        .filter(IntegrationOutbox::status.eq("pending"))
+        .order_by(IntegrationOutbox::id.desc())
+        .first()
+        .await?;
+    if let Some(mut outbox) = pending {
+        let mut payload = outbox.payload.clone();
+        payload["description"] = serde_json::json!(description);
+        update!(outbox { payload }).await?;
+    }
+
+    Ok(entry)
+}
+
 /// Queue a worklog for delivery to TaskMgr.
 /// Returns the existing entry if the idempotency key already exists.
 pub async fn queue_entry(

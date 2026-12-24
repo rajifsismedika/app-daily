@@ -32,10 +32,10 @@ pub fn routes(route: &mut Router) {
         route.prefix("/worklogs").group(|route| {
             route.get("", worklogs::index);
             route.get("/today-total", worklogs::today_total);
-            route.get("/{worklog}/edit", worklogs::edit);
-            route.put("/{worklog}", worklogs::update);
+            route.get("/{worklog_entry}/edit", worklogs::edit);
+            route.put("/{worklog_entry}", worklogs::update);
             route.post("/flush", worklogs::flush);
-            route.post("/{worklog}/resolve", worklogs::resolve);
+            route.post("/{worklog_entry}/resolve", worklogs::resolve);
         });
 
         route.prefix("/products").group(|route| {
