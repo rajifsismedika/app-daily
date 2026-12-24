@@ -239,7 +239,7 @@ form web TaskMgr). S3, S6, S7 bisa berjalan paralel oleh orang berbeda setelah S
 ## 6. Lanjutan (tidak dirinci di sini)
 
 - **F2**: impor unduhan Odoo untuk rekonsiliasi, klasifikasi bug/support + durasi + SLA sebagai fakta, dashboard
-  kelengkapan, notifikasi, cuti + Documenso (rebuild dari konsep di `task-viewer`).
+  kelengkapan, notifikasi, cuti + Documenso (rebuild dari konsep di `task-viewer`; rencana rinci: `leave-plan.md`).
 - **F3**: PR/MR Git, notifikasi chat, tren antar periode, layar audit.
 
 ## 7. Definisi selesai Day-1

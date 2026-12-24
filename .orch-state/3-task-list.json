@@ -1,9 +1,0 @@
-{
-    "slug": "3-task-list",
-    "orch_name": "orch-1-slice-3",
-    "branch": "slice/3-task-list",
-    "worktree": "/Users/rajifafif/rust/example-app/worktrees/orch-1-slice-3",
-    "pid": 57795,
-    "started_at": "2026-12-16T02:55:18Z",
-    "status": "active"
-}

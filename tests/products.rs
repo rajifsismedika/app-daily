@@ -394,6 +394,43 @@ async fn products_pull_master_non_lead_gets_403(app: Application) {
 }
 
 #[laravel::test]
+async fn a_member_batch_syncs_selected_products_but_cannot_use_the_lead_only_endpoints(app: Application) {
+    sync_roles_and_permissions().await.expect("roles synced");
+    let queue = laravel::queue::fake();
+    let user = User::factory()
+        .taskmgr("member.user")
+        .create()
+        .await
+        .expect("user created");
+    user.assign_role("anggota").await.expect("role assigned");
+    Product::create()
+        .product_code("PRD-TEST".to_string())
+        .name("Test Product".to_string())
+        .is_synced(true)
+        .created_at(laravel::now())
+        .updated_at(laravel::now())
+        .await
+        .expect("product created");
+
+    app.post("/products/batch-sync")
+        .acting_as(&user)
+        .from("/tasks")
+        .form([("product_codes[]", "PRD-TEST")])
+        .await
+        .assert_redirect_back()
+        .assert_session_has("success", "Memulai sinkronisasi untuk 1 produk.");
+    assert_eq!(queue.pushed::<SyncProductJob>().len(), 1, "one sync job per selected product");
+
+    // The rest of the product management surface stays Lead-only.
+    app.post("/products/pull").acting_as(&user).await.assert_status(404);
+    app.post("/products/toggle-sync")
+        .acting_as(&user)
+        .form([("product_code", "PRD-TEST"), ("is_synced", "false")])
+        .await
+        .assert_status(404);
+}
+
+#[laravel::test]
 async fn products_tasks_page_requires_authentication(app: Application) {
     app.get("/products/PRD-TEST/tasks").await.assert_redirect_to("/login");
 }

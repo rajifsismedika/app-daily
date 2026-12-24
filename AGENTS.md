@@ -24,6 +24,7 @@ This is a full-stack Laravel for Rust application with an Inertia + Vue 3 + Type
 - `docs/design/kpi-app-overview.md` — overview aplikasi KPI Tim Developer (tujuan, fitur per fase, peta layar, keputusan terbuka). Baca ini sebelum menyentuh domain KPI.
 - `docs/design/integration-architecture.md` — batas sistem dan kepemilikan data: posisi aplikasi terhadap TaskMgr, aturan integrasi yang mengikat, tabel pendukung (`external_refs`, `integration_outbox`, `api_clients`), dan urutan penerapannya. Baca ini sebelum menambah integrasi atau kolom baru.
 - `docs/design/kpi-app-execution-plan.md` — rencana eksekusi Day-1: prasyarat, peta modul, skema data, aturan wajib, urutan slice + kriteria penerimaan, pembagian kerja.
+- `docs/design/leave-plan.md` — rencana realisasi fitur Cuti + tanda tangan Documenso (F2): bahan legacy, skema, slice L0–L6, keputusan terbuka, serah-terima. Baca sebelum menyentuh cuti.
 - `docs/progress.md` — entrypoint status untuk melanjutkan tanpa riwayat chat: fase, slice, blocker, perintah verifikasi + hasil terakhir, catatan lingkungan & kuirk.
 
 ## Integration Boundaries

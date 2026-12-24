@@ -295,7 +295,7 @@ fn build_task_array_schema(
                 },
                 "description": {
                     "type": "string",
-                    "description": "Detailed implementation notes, acceptance criteria, edge cases"
+                    "description": "Markdown: short summary, ## scope bullets, ## acceptance criteria checklist, optional ## edge cases"
                 },
                 "product_code": {
                     "type": "string",

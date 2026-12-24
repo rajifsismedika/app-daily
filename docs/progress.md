@@ -38,6 +38,7 @@ request; bila TaskMgr tidak dapat dihubungi, baris `integration_outbox` tetap `p
 | S6 | Catatan (training/documentation/sharing/code_review/process_improvement), bukti (file/link), audit_events, draft→submitted→verified/rejected, backfill | DONE |
 | S7 | Penilaian atasan (team_communication/stakeholder), upsert per periode, Lead only create/update/delete | DONE |
 | S8 | Backfill Lead-only: `/backfill` (plan, worklog, assessment; catatan lewat `/notes/backfill`), semua entri bertanda `backfilled_at` + `backfilled_by_employee_id` | DONE |
+| F2-Cuti | Cuti + tanda tangan Documenso: rencana realisasi `design/leave-plan.md` (slice L0–L6, ±14 orang-hari); kunci Documenso sudah di `.env`, webhook secret belum | PLANNED |
 | **AI-P0** | **AI Assistant Platform — Phase 0: Background Job untuk Generate Tasks** | **READY** |
 | S9 | Ekspor periode (CSV + JSON, ringkasan per orang, indeks bukti, legenda) + kunci periode (`periods`, `export_runs`, `ensure_period_open`); xlsx menyusul | DONE |
 | S10 | Cutover Day-1: halaman Lead-only `/cutover` (checklist 9 item dari DB + panduan tim), perintah `kpi:cutover`, `docs/design/day1-cutover-guide.md`, tes offline `tests/offline_cutover.rs` | DONE |
@@ -79,6 +80,14 @@ request; bila TaskMgr tidak dapat dihubungi, baris `integration_outbox` tetap `p
   `pending`. Sebelumnya hanya kolom `description` yang berubah.
 - `Worklogs/Index.vue`: tautan Edit hanya muncul untuk entri milik sendiri yang masih `queued`.
 - Tes: `tests/worklogs_http.rs` 15 → 17 (4 tes resolve yang tadinya gagal ikut hijau).
+
+## Deskripsi task berformat Markdown — 24 Des
+
+- `components/ui/MarkdownText.vue` + `markdown.ts`: `marked` (GFM, `breaks`) lalu `DOMPurify` (script/event handler/`javascript:` dibuang; link selalu `target=_blank rel=noopener noreferrer`; hanya checkbox task-list read-only yang boleh).
+- Dipakai di detail task (`Tasks/Index.vue`, `Products/Tasks.vue`) dan preview proposal AI Task (`Ai/Tasks.vue`; klik untuk edit markdown mentah, klik link tidak masuk mode edit). `linkify.ts` dihapus (autolink ditangani GFM).
+- Prompt AI Task (`integration/ai/prompt.rs`) + schema (`actions/ai.rs`): field `description` berformat Markdown (ringkasan, `## Ruang lingkup`, `## Kriteria penerimaan` checklist, `## Edge case`); amplop respons tetap JSON polos.
+- Deskripsi yang dikirim ke TaskMgr tetap string mentah (simbol `##`/`-` tampil apa adanya di TaskMgr — keputusan produk).
+- Dependency baru: `marked`, `dompurify`. Belum ada Vitest di proyek; sanitasi dicek manual dengan jsdom (di luar repo).
 
 ## S2 + P0 arsitektur — SELESAI 11 Des
 
