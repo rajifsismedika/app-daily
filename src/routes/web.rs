@@ -41,6 +41,7 @@ pub fn routes(route: &mut Router) {
         route.prefix("/products").group(|route| {
             route.get("", products::index);
             route.post("/pull", products::pull_master);
+            route.post("/pull-modules", products::pull_modules);
             route.post("/sync", products::sync);
             route.post("/batch-sync", products::batch_sync);
             route.post("/toggle-sync", products::toggle_sync);

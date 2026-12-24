@@ -54,6 +54,10 @@ pub struct ToggleSyncInput {
 pub struct PullMasterInput {}
 
 #[laravel::input]
+#[validate(authorize(ProductPolicy::manage))]
+pub struct PullModulesInput {}
+
+#[laravel::input]
 #[validate(authorize(ProductPolicy::sync))]
 pub struct BatchSyncInput {
     pub product_codes: Vec<String>,
@@ -128,6 +132,19 @@ pub async fn pull_master(
     Ok(Redirect::back().with(
         "success",
         format!("Berhasil menarik {fetched} produk, {upserted} disimpan, {modules_upserted} modul disimpan."),
+    ))
+}
+
+/// Modules are master data: they are not part of the per-product task sync, so they get their own pull.
+pub async fn pull_modules(
+    taskmgr: Section<crate::config::services::TaskMgr>,
+    Valid(_input): Valid<PullModulesInput>,
+) -> laravel::Result<Redirect> {
+    let (fetched, upserted) = pull_master_modules(&taskmgr).await?;
+
+    Ok(Redirect::back().with(
+        "success",
+        format!("Berhasil menarik {fetched} modul dari TaskMgr, {upserted} disimpan."),
     ))
 }
 
