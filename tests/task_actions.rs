@@ -343,13 +343,12 @@ async fn dev_done_by_someone_else_is_rejected_and_a_lead_may_proceed(app: Applic
         "only the taker or a lead may mark dev done"
     );
 
+    // Dev Done is a web-form write made with the actor's own TaskMgr session.
+    store_web_session(lead.id as i64, &web_session())
+        .await
+        .expect("session stored");
     let queue = laravel::queue::fake();
-    let _http = client::fake()
-        .with("*/api/v1/auth/login", service_login_payload())
-        .with(
-            "*/api/v1/tasks/T-3/dev-done",
-            task_summary("T-3", "DEV_DONE", "tm-other"),
-        );
+    let _http = client::fake().with("*/tasks/T-3/dev-done", "");
 
     app.post("/tasks/T-3/dev-done")
         .acting_as(&lead)
