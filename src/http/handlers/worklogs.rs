@@ -438,12 +438,12 @@ pub async fn edit(user: Authenticated<User>, entry: WorklogEntry) -> laravel::Re
 /// Update a queued worklog entry (only description for now).
 pub async fn update(
     user: Authenticated<User>,
-    mut entry: WorklogEntry,
+    entry: WorklogEntry,
     Valid(form): Valid<UpdateWorklogInput>,
 ) -> laravel::Result<Redirect> {
     user.authorize(WorklogEntryPolicy::update, &entry).await?;
 
-    update!(entry { description: form.description }).await?;
+    crate::actions::worklog::update_description(entry, &form.description).await?;
 
     Ok(Redirect::to("/worklogs").with("success", "Worklog diperbarui."))
 }

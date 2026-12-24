@@ -5,8 +5,8 @@ use laravel::testing::prelude::*;
 use spatie_permission::HasRoles;
 
 use app::actions::roles::sync_roles_and_permissions;
-use app::actions::worklog::SendWorklogJob;
-use app::models::{ALREADY_EXISTS, NEEDS_CHECK, QUEUED, SENT, TaskCache, User, WorklogEntry, ref_of};
+use app::actions::worklog::{SendWorklogJob, idempotency_key_for};
+use app::models::{ALREADY_EXISTS, IntegrationOutbox, NEEDS_CHECK, QUEUED, SENT, TaskCache, User, WorklogEntry, ref_of};
 
 const TASK: &str = "T-1";
 
@@ -497,4 +497,132 @@ async fn a_login_without_a_taskmgr_web_session_still_succeeds(app: Application) 
         1,
         "the entry stays queued for a later login"
     );
+}
+
+/// Submit the standard form so the entry has its outbox row and task reference, then return it.
+async fn queued_entry(app: &Application, owner: &User) -> WorklogEntry {
+    mirrored_task(TASK).await;
+    app.post(format!("/tasks/{TASK}/worklogs"))
+        .acting_as(owner)
+        .from("/tasks")
+        .form(form(&[]))
+        .await
+        .assert_redirect_back();
+    let entries = WorklogEntry::query().get().await.expect("entries");
+    assert_eq!(entries.len(), 1);
+    entries.into_iter().next().expect("entry")
+}
+
+#[laravel::test]
+async fn the_owner_edits_a_queued_entry_and_its_key_and_outbox_follow(app: Application) {
+    let member = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    let _queue = fake();
+    let entry = queued_entry(&app, &member).await;
+    let revised = "Rapikan form dan validasi worklog";
+
+    app.get(format!("/worklogs/{}/edit", entry.id))
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .component("Worklogs/Edit")
+        .equals("entry.id", entry.id)
+        .equals("entry.description", "Rapikan form worklog")
+        .equals("entry.status", QUEUED);
+
+    app.put(format!("/worklogs/{}", entry.id))
+        .acting_as(&member)
+        .from("/worklogs")
+        .form(vec![("description", revised)])
+        .await
+        .assert_redirect_to("/worklogs");
+
+    let updated = WorklogEntry::find_or_fail(entry.id).await.expect("reloaded");
+    assert_eq!(updated.description, revised);
+    assert_eq!(updated.status, QUEUED, "editing does not send the entry");
+    assert_eq!(
+        updated.idempotency_key,
+        idempotency_key_for(updated.employee_id, TASK, updated.work_date, &updated.hours, revised)
+    );
+
+    let outbox = IntegrationOutbox::query()
+        .filter(IntegrationOutbox::entity_type.eq("worklog_entry"))
+        .first()
+        .await
+        .expect("outbox query")
+        .expect("outbox row");
+    assert_eq!(outbox.payload["description"], revised);
+    assert_eq!(outbox.status, "pending");
+
+    // The revised text now dedups like any other submission.
+    app.post(format!("/tasks/{TASK}/worklogs"))
+        .acting_as(&member)
+        .from("/tasks")
+        .form(form(&[("description", revised)]))
+        .await
+        .assert_redirect_back();
+    assert_eq!(WorklogEntry::query().count().await.expect("count"), 1);
+}
+
+#[laravel::test]
+async fn editing_is_limited_to_the_owners_queued_entries_and_a_known_description(app: Application) {
+    let member = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    let other = user_with_role("other.user", "tm-other", "anggota").await;
+    let _queue = fake();
+    let entry = queued_entry(&app, &member).await;
+    let sent = entry_for(&member, SENT, "sudah terkirim").await;
+
+    app.get(format!("/worklogs/{}/edit", entry.id))
+        .await
+        .assert_redirect_to("/login");
+    app.get(format!("/worklogs/{}/edit", entry.id))
+        .acting_as(&other)
+        .await
+        .assert_not_found();
+    app.put(format!("/worklogs/{}", entry.id))
+        .acting_as(&other)
+        .form(vec![("description", "Dibajak orang lain")])
+        .await
+        .assert_not_found();
+
+    app.get(format!("/worklogs/{}/edit", sent.id))
+        .acting_as(&member)
+        .await
+        .assert_not_found();
+    app.put(format!("/worklogs/{}", sent.id))
+        .acting_as(&member)
+        .from("/worklogs")
+        .form(vec![("description", "Ubah yang sudah terkirim")])
+        .await
+        .assert_not_found();
+
+    app.put(format!("/worklogs/{}", entry.id))
+        .acting_as(&member)
+        .from(&format!("/worklogs/{}/edit", entry.id))
+        .form(vec![("description", "ab")])
+        .await
+        .assert_redirect_back_with_errors(&["description"]);
+
+    // Same text as another queued entry of the same employee/task/date/hours would collide.
+    app.post(format!("/tasks/{TASK}/worklogs"))
+        .acting_as(&member)
+        .from("/tasks")
+        .form(form(&[("description", "Uraian kedua yang berbeda")]))
+        .await
+        .assert_redirect_back();
+    let second = WorklogEntry::query()
+        .filter(WorklogEntry::description.eq("Uraian kedua yang berbeda"))
+        .first()
+        .await
+        .expect("query")
+        .expect("second entry");
+    app.put(format!("/worklogs/{}", second.id))
+        .acting_as(&member)
+        .from(&format!("/worklogs/{}/edit", second.id))
+        .form(vec![("description", "Rapikan form worklog")])
+        .await
+        .assert_redirect_back_with_errors(&["description"]);
+
+    let untouched = WorklogEntry::find_or_fail(entry.id).await.expect("reloaded");
+    assert_eq!(untouched.description, "Rapikan form worklog");
+    assert_eq!(untouched.idempotency_key, entry.idempotency_key);
 }

@@ -3,7 +3,7 @@ use laravel::http::middleware::Timeout;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    ai, assessments, backfill, cutover, employee_watch, employees, home, notes, periods, plans, products, session,
+    ai, assessments, backfill, cutover, employee_watch, employees, home, notes, periods, plans, products, roles, session,
     supports, tasks, welcome, worklogs,
 };
 use crate::routes::api::employees_list;
@@ -32,10 +32,10 @@ pub fn routes(route: &mut Router) {
         route.prefix("/worklogs").group(|route| {
             route.get("", worklogs::index);
             route.get("/today-total", worklogs::today_total);
-            route.get("/{worklog}/edit", worklogs::edit);
-            route.put("/{worklog}", worklogs::update);
+            route.get("/{worklog_entry}/edit", worklogs::edit);
+            route.put("/{worklog_entry}", worklogs::update);
             route.post("/flush", worklogs::flush);
-            route.post("/{worklog}/resolve", worklogs::resolve);
+            route.post("/{worklog_entry}/resolve", worklogs::resolve);
         });
 
         route.prefix("/products").group(|route| {
@@ -65,6 +65,11 @@ pub fn routes(route: &mut Router) {
             route.put("/{user}", employees::update);
             route.post("/{user}/watch", employee_watch::store);
             route.delete("/{user}/watch", employee_watch::destroy);
+        });
+
+        route.prefix("/roles").group(|route| {
+            route.get("", roles::index);
+            route.put("/{role}", roles::update);
         });
 
         route.prefix("/supports").group(|route| {

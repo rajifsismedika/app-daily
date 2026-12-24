@@ -23,7 +23,7 @@ defineProps<{
 const page = usePage();
 const viewerId = computed(() => page.props.auth?.id);
 
-const isLead = computed(() => page.props.can.roles.includes('lead'));
+const canManageEmployees = computed(() => page.props.can.permissions.includes('employees.manage'));
 
 const levelOptions = ['junior', 'senior', 'lead'];
 const roleOptions = [
@@ -43,7 +43,7 @@ const form = reactive({
 const pullingMaster = ref(false);
 
 async function pullMaster() {
-    if (!isLead.value) return;
+    if (!canManageEmployees.value) return;
     pullingMaster.value = true;
     try {
         await router.post(
@@ -111,7 +111,7 @@ function isActive(employee: Employee): boolean {
     <div class="flex flex-col gap-6">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Karyawan</h1>
-            <div v-if="isLead" class="flex gap-2">
+            <div v-if="canManageEmployees" class="flex gap-2">
                 <button
                     type="button"
                     :disabled="pullingMaster"

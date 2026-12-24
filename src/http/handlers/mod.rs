@@ -9,6 +9,7 @@ pub mod notes;
 pub mod periods;
 pub mod plans;
 pub mod products;
+pub mod roles;
 pub mod session;
 pub mod supports;
 pub mod tasks;

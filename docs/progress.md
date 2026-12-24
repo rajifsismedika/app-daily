@@ -6,7 +6,7 @@ disebut. Otoritas: [`kpi-app-overview.md`](design/kpi-app-overview.md) (keputusa
 [`kpi-app-execution-plan.md`](design/kpi-app-execution-plan.md) (skema, aturan, slice) → berkas ini
 (status).
 
-Terakhir diperbarui: 23 Des 2026.
+Terakhir diperbarui: 24 Des 2026.
 
 ## Status sekarang
 
@@ -41,6 +41,44 @@ request; bila TaskMgr tidak dapat dihubungi, baris `integration_outbox` tetap `p
 | **AI-P0** | **AI Assistant Platform — Phase 0: Background Job untuk Generate Tasks** | **READY** |
 | S9 | Ekspor periode (CSV + JSON, ringkasan per orang, indeks bukti, legenda) + kunci periode (`periods`, `export_runs`, `ensure_period_open`); xlsx menyusul | DONE |
 | S10 | Cutover Day-1: halaman Lead-only `/cutover` (checklist 9 item dari DB + panduan tim), perintah `kpi:cutover`, `docs/design/day1-cutover-guide.md`, tes offline `tests/offline_cutover.rs` | DONE |
+
+## Otorisasi berbasis izin + halaman Peran & Izin — SELESAI 24 Des
+
+- **Bug yang diperbaiki:** policy memakai `users.level` (senioritas junior/senior/lead) sebagai pengganti peran,
+  sehingga staf ber-role `anggota` yang level-nya `lead` bisa membaca semua catatan dan memverifikasi/menolak
+  catatannya sendiri (dan catatan orang lain). Semua cek `level == "lead"` diganti cek permission/role:
+  `NotePolicy::view` → `team.view`; `NotePolicy::verify` (verify + reject) → `evidence.verify`;
+  `AssessmentPolicy` → `team.view` / `reviews.manage`; `PeriodPolicy::manage` → `periods.manage`;
+  `BackfillPolicy::manage` → `backfill.manage`; `notes::audit_events` → `audit.view`;
+  `notes::backfill_note` → `notes.backfill`; filter karyawan halaman Penilaian tidak lagi memakai `level = 'anggota'`.
+  Lead boleh memverifikasi catatannya sendiri (tidak ada guard self-review) — keputusan produk.
+- Permission baru untuk Lead: `audit.view`, `backfill.manage`, `notes.backfill`, `roles.manage`
+  (`AppRole::permissions` di `src/actions/roles.rs`). Database lama butuh `laravel roles:sync` sekali.
+- **Halaman `/roles` ("Peran & Izin")**: `src/http/handlers/roles.rs` + `resources/js/pages/Roles/Index.vue`,
+  dikunci permission `roles.manage`. GET menampilkan matriks peran × izin; `PUT /roles/{role}` dengan
+  `permissions[]` mengganti seluruh izin peran (`actions::roles::sync_role_permissions`), menolak izin tak dikenal,
+  menolak perubahan yang mencabut `roles.manage` dari peran si pelaku (tidak bisa mengunci diri), dan mencatat
+  `audit_events` (`action = sync_permissions`, `target_type = role`).
+- `sync_roles_and_permissions()` dipecah: `ensure_roles_and_permissions()` (hanya membuat baris yang belum ada,
+  dipakai halaman Karyawan dan `users:role`) vs `sync_roles_and_permissions()` (reset izin peran ke definisi
+  `AppRole` — hanya `roles:sync`/seeder; menimpa hasil edit matriks).
+- Navigasi (`AppLayout.vue`) sekarang per-permission, bukan peran: grup admin tampil bila minimal satu tautannya
+  diizinkan (`reviews.manage`, `backfill.manage`, `periods.manage`, `products.manage`, `employees.manage`,
+  `roles.manage`).
+- Tes: `tests/roles_http.rs` (5), tambahan regresi di `tests/notes_http.rs` (10 total).
+
+## Perbaikan fitur Edit Worklog — 24 Des
+
+- Rute `worklogs` memakai parameter `{worklog}`, sedangkan handler menerima model `WorklogEntry` yang
+  dicari lewat parameter `{worklog_entry}` → GET `/worklogs/{id}/edit`, PUT `/worklogs/{id}`, dan
+  POST `/worklogs/{id}/resolve` semuanya 500 ("route has no `worklog_entry` parameter"). Parameter rute
+  diganti ke `{worklog_entry}` (URL tidak berubah).
+- `update_description` (`src/actions/worklog.rs`): edit deskripsi entri `queued` sekarang juga menghitung
+  ulang `idempotency_key` (aturan sama dengan `queue_entry`, bentrok dengan entri lain ditolak sebagai error
+  validasi `description`) dan memperbarui `payload.description` baris `integration_outbox` yang masih
+  `pending`. Sebelumnya hanya kolom `description` yang berubah.
+- `Worklogs/Index.vue`: tautan Edit hanya muncul untuk entri milik sendiri yang masih `queued`.
+- Tes: `tests/worklogs_http.rs` 15 → 17 (4 tes resolve yang tadinya gagal ikut hijau).
 
 ## S2 + P0 arsitektur — SELESAI 11 Des
 
