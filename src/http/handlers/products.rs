@@ -24,6 +24,16 @@ impl ProductPolicy {
             Access::deny_as_not_found()
         }
     }
+
+    /// Syncing the selected products from `/tasks` needs only `products.sync`, which Anggota hold too.
+    pub async fn sync(user: &crate::models::User) -> Access {
+        let can = user.can(permission_to("products.sync"), ()).await.unwrap_or(false);
+        if can {
+            Access::allow()
+        } else {
+            Access::deny_as_not_found()
+        }
+    }
 }
 
 #[laravel::input]
@@ -44,7 +54,7 @@ pub struct ToggleSyncInput {
 pub struct PullMasterInput {}
 
 #[laravel::input]
-#[validate(authorize(ProductPolicy::manage))]
+#[validate(authorize(ProductPolicy::sync))]
 pub struct BatchSyncInput {
     pub product_codes: Vec<String>,
 }
