@@ -217,6 +217,7 @@ TaskMgr ada. Aplikasi tidak pernah membuat nomor task sendiri
   - Konfigurasi: `DOCUMENSO_API_BASE`, `DOCUMENSO_API_TOKEN`, `SIGNING_PROVIDER` (`documenso`/`docuseal`).
     Nilainya diambil dari konfigurasi lama saat development, tidak ditulis di repo.
 - Ditempatkan setelah jalur harian karena tidak menahan pencatatan KPI.
+- Rencana realisasi (skema, slice L0–L6, keputusan terbuka): [`leave-plan.md`](leave-plan.md).
 
 ### 5.10 Backfill oleh Lead — F1
 - Lead mengisi atau melengkapi data periode lampau: POA, catatan, worklog, penilaian.
@@ -359,8 +360,9 @@ Terbuka:
 
 1. **Bentuk unduhan Odoo** — format dan kolom yang keluar, supaya impor rekonsiliasi bisa dirancang. Boleh
    menyusul selama masih F2.
-2. **Kredensial & template Documenso** — nilai konfigurasi lama ada di `~/www/task-mgr-mgr/.env` (tidak dibaca
-   otomatis); perlu dipastikan masih aktif dan template cuti mana yang dipakai.
+2. **Kredensial & template Documenso** — token dan base URL sudah diambil dari `task-viewer/.env` ke `.env`
+   aplikasi dan dites hidup (24 Des 2026); `DOCUMENSO_WEBHOOK_SECRET` belum ada. Template: `Form Cuti.xlsx`
+   (lihat `leave-plan.md` §2, §8).
 
 ## 10. Risiko
 
