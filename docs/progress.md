@@ -67,6 +67,19 @@ request; bila TaskMgr tidak dapat dihubungi, baris `integration_outbox` tetap `p
   `roles.manage`).
 - Tes: `tests/roles_http.rs` (5), tambahan regresi di `tests/notes_http.rs` (10 total).
 
+## Perbaikan fitur Edit Worklog — 24 Des
+
+- Rute `worklogs` memakai parameter `{worklog}`, sedangkan handler menerima model `WorklogEntry` yang
+  dicari lewat parameter `{worklog_entry}` → GET `/worklogs/{id}/edit`, PUT `/worklogs/{id}`, dan
+  POST `/worklogs/{id}/resolve` semuanya 500 ("route has no `worklog_entry` parameter"). Parameter rute
+  diganti ke `{worklog_entry}` (URL tidak berubah).
+- `update_description` (`src/actions/worklog.rs`): edit deskripsi entri `queued` sekarang juga menghitung
+  ulang `idempotency_key` (aturan sama dengan `queue_entry`, bentrok dengan entri lain ditolak sebagai error
+  validasi `description`) dan memperbarui `payload.description` baris `integration_outbox` yang masih
+  `pending`. Sebelumnya hanya kolom `description` yang berubah.
+- `Worklogs/Index.vue`: tautan Edit hanya muncul untuk entri milik sendiri yang masih `queued`.
+- Tes: `tests/worklogs_http.rs` 15 → 17 (4 tes resolve yang tadinya gagal ikut hijau).
+
 ## S2 + P0 arsitektur — SELESAI 11 Des
 
 Terverifikasi hidup: 66 produk tersinkron dari TaskMgr, 1.245 task di `tasks_cache`, 33 sync run sukses.

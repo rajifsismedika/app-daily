@@ -49,6 +49,30 @@ async fn guests_and_anggota_cannot_open_or_change_the_matrix(app: Application) {
 }
 
 #[laravel::test]
+async fn shared_props_carry_the_permissions_inherited_from_the_role(app: Application) {
+    sync_roles_and_permissions().await.expect("roles synced");
+    let lead = user_with_role("Lead", "lead").await;
+    let member = user_with_role("Member", "anggota").await;
+
+    app.get("/")
+        .acting_as(&lead)
+        .await
+        .assert_inertia()
+        .contains("can.permissions", "products.manage")
+        .contains("can.permissions", "reviews.manage")
+        .contains("can.permissions", "roles.manage");
+
+    app.get("/")
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .contains("can.permissions", "tasks.takeover")
+        .satisfies("can.permissions", |perms: Vec<String>| {
+            !perms.contains(&"products.manage".to_string()) && !perms.contains(&"roles.manage".to_string())
+        });
+}
+
+#[laravel::test]
 async fn a_lead_sees_every_role_with_its_permission_columns(app: Application) {
     sync_roles_and_permissions().await.expect("roles synced");
     let lead = user_with_role("Lead", "lead").await;

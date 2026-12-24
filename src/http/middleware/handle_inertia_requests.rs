@@ -16,7 +16,15 @@ impl inertia::Middleware for HandleInertiaRequests {
             .unwrap_or(false);
 
         let can = if let Some(ref user) = user {
-            let perms = user.get_permission_names().await.unwrap_or_default();
+            // Direct and role-inherited grants: `get_permission_names` would only return direct ones,
+            // which left every role-driven menu hidden.
+            let perms: Vec<String> = user
+                .get_all_permissions()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|permission| permission.name)
+                .collect();
             let roles = user.get_role_names().await.unwrap_or_default();
             serde_json::json!({
                 "permissions": perms,
