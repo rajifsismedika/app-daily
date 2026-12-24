@@ -1,9 +1,10 @@
 use crate::actions::task_assignment_events::{Assignees, ChangeOrigin, record_changes};
 use crate::actions::worklog::{forget_web_session, load_web_session};
 use crate::config::services::TaskMgr;
-use crate::integration::taskmgr::actions::{dev_done_task, take_task};
 use crate::integration::taskmgr::tasks::{TaskMgrTask, fetch_task_detail, parse_timestamp};
-use crate::integration::taskmgr::{DevDoneGateway, DevDoneOutcome, TakeoverGateway, TakeoverOutcome, TaskMgrWeb, TaskWriteOutcome, WebAssignOutcome};
+use crate::integration::taskmgr::{
+    DevDoneGateway, DevDoneOutcome, TakeoverGateway, TakeoverOutcome, TaskMgrWeb, WebAssignOutcome,
+};
 use crate::models::task_assignment_event::SOURCE_APP_ACTION;
 use crate::models::{IntegrationOutbox, TaskAssignmentHistory, TaskCache, User};
 use laravel::auth::Authorizable;
@@ -13,6 +14,7 @@ use laravel::{Result, queue::job};
 use serde::{Deserialize, Serialize};
 use spatie_permission::{HasRoles, permission_to};
 
+pub const TAKE_EVENT: &str = "task.taken";
 pub const TAKEOVER_EVENT: &str = "task.takeover";
 pub const ASSIGN_EVENT: &str = "task.assigned";
 pub const DEV_DONE_EVENT: &str = "task.dev_done";
@@ -66,8 +68,12 @@ pub async fn deliver_task_action<G: TakeoverGateway + DevDoneGateway>(
     let external_id = outbox.payload["external_id"].as_str().unwrap_or("").to_string();
     let actor_user_id = outbox.payload["actor_user_id"].as_str().unwrap_or("").to_string();
 
+    if outbox.event_type == TAKE_EVENT {
+        return deliver_takeover(outbox, taskmgr, gateway, &external_id, &actor_user_id, Lane::Take).await;
+    }
+
     if outbox.event_type == TAKEOVER_EVENT {
-        return deliver_takeover(outbox, taskmgr, gateway, &external_id, &actor_user_id).await;
+        return deliver_takeover(outbox, taskmgr, gateway, &external_id, &actor_user_id, Lane::TakeOver).await;
     }
 
     if outbox.event_type == ASSIGN_EVENT {
@@ -78,44 +84,9 @@ pub async fn deliver_task_action<G: TakeoverGateway + DevDoneGateway>(
         return deliver_dev_done(outbox, taskmgr, gateway, &external_id, &actor_user_id).await;
     }
 
-    let outcome = match outbox.event_type.as_str() {
-        "task.taken" => take_task(taskmgr, &external_id, &actor_user_id).await,
-        "task.dev_done" => dev_done_task(taskmgr, &external_id, &actor_user_id).await,
-        other => TaskWriteOutcome::Rejected(format!("Unknown event type: {other}")),
-    };
-
-    match outcome {
-        TaskWriteOutcome::Updated(updated) => {
-            let task_cache_id = TaskCache::query()
-                .filter(TaskCache::system.eq("taskmgr"))
-                .filter(TaskCache::external_id.eq(&external_id))
-                .first()
-                .await?
-                .map(|c| c.id)
-                .unwrap_or(0);
-
-            apply_task_update(
-                &external_id,
-                &updated,
-                task_cache_id,
-                &actor_user_id,
-                &outbox.event_type,
-                Some(outbox.id),
-            )
-            .await?;
-            mark_sent(outbox).await?;
-            Ok(DeliveryOutcome::Sent)
-        }
-        TaskWriteOutcome::Rejected(message) => {
-            fail_outbox(outbox, &message, None).await?;
-            Ok(DeliveryOutcome::Rejected(message))
-        }
-        TaskWriteOutcome::Unreachable(message) => {
-            let next_attempt_at = retry_at(outbox.attempts);
-            defer_outbox(outbox, &message, next_attempt_at).await?;
-            Ok(DeliveryOutcome::Unreachable(message))
-        }
-    }
+    let message = format!("Unknown event type: {}", outbox.event_type);
+    fail_outbox(outbox, &message, None).await?;
+    Ok(DeliveryOutcome::Rejected(message))
 }
 
 /// Refresh the mirrored row from the TaskMgr summary a write action returned.
@@ -226,6 +197,22 @@ async fn record_assignment_history(
     Ok(())
 }
 
+/// Which web form a takeover-style delivery posts: claiming a REPORTED task or taking over an IN_DEV one.
+#[derive(Clone, Copy)]
+enum Lane {
+    Take,
+    TakeOver,
+}
+
+impl Lane {
+    fn verb(self) -> &'static str {
+        match self {
+            Lane::Take => "klaim",
+            Lane::TakeOver => "ambil alih",
+        }
+    }
+}
+
 /// Post the takeover with the acting user's own TaskMgr web session and record what happened.
 async fn deliver_takeover<G: TakeoverGateway>(
     outbox: IntegrationOutbox,
@@ -233,6 +220,7 @@ async fn deliver_takeover<G: TakeoverGateway>(
     gateway: &G,
     external_id: &str,
     actor_user_id: &str,
+    lane: Lane,
 ) -> Result<DeliveryOutcome> {
     let outbox_id = outbox.id;
     let Some(employee_id) = outbox.payload["actor_employee_id"].as_i64() else {
@@ -246,9 +234,14 @@ async fn deliver_takeover<G: TakeoverGateway>(
         return Ok(DeliveryOutcome::Rejected(SESSION_EXPIRED.to_string()));
     };
 
-    match gateway.post_takeover(&taskmgr.base_url, &session, external_id).await {
+    let outcome = match lane {
+        Lane::Take => gateway.post_take(&taskmgr.base_url, &session, external_id).await,
+        Lane::TakeOver => gateway.post_takeover(&taskmgr.base_url, &session, external_id).await,
+    };
+
+    match outcome {
         TakeoverOutcome::Taken => {
-            apply_takeover(external_id, actor_user_id, outbox_id).await?;
+            apply_takeover(external_id, actor_user_id, outbox_id, lane).await?;
             mark_sent(outbox).await?;
             Ok(DeliveryOutcome::Sent)
         }
@@ -260,7 +253,8 @@ async fn deliver_takeover<G: TakeoverGateway>(
         TakeoverOutcome::Rejected(message) => {
             fail_outbox(outbox, &message, None).await?;
             Ok(DeliveryOutcome::Rejected(format!(
-                "TaskMgr menolak ambil alih: {message}"
+                "TaskMgr menolak {}: {message}",
+                lane.verb()
             )))
         }
         TakeoverOutcome::Unreachable(message) => {
@@ -379,11 +373,7 @@ async fn deliver_dev_done<G: DevDoneGateway>(
 }
 
 /// The web dev-done answers with a flash, so refresh the mirror from TaskMgr when possible.
-async fn apply_dev_done(
-    external_id: &str,
-    actor_user_id: &str,
-    outbox_id: i64,
-) -> Result<()> {
+async fn apply_dev_done(external_id: &str, actor_user_id: &str, outbox_id: i64) -> Result<()> {
     let Some(mut cache) = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
         .filter(TaskCache::external_id.eq(external_id))
@@ -571,7 +561,7 @@ fn retry_at(attempts: i32) -> Option<laravel::time::Timestamp> {
 }
 
 /// TaskMgr's web takeover answers with a flash, not the task, so the acting user becomes the taker.
-async fn apply_takeover(external_id: &str, actor_user_id: &str, outbox_id: i64) -> Result<()> {
+async fn apply_takeover(external_id: &str, actor_user_id: &str, outbox_id: i64, lane: Lane) -> Result<()> {
     let Some(mut cache) = TaskCache::query()
         .filter(TaskCache::system.eq("taskmgr"))
         .filter(TaskCache::external_id.eq(external_id))
@@ -597,9 +587,14 @@ async fn apply_takeover(external_id: &str, actor_user_id: &str, outbox_id: i64) 
     record_changes("taskmgr", external_id, Some(&previous), &incoming, &origin).await?;
 
     let task_cache_id = cache.id;
-    let status_after = cache.status.clone();
+    // Claiming moves REPORTED to IN_DEV; a takeover is already IN_DEV.
+    let status_after = match lane {
+        Lane::Take => "IN_DEV".to_string(),
+        Lane::TakeOver => cache.status.clone(),
+    };
     laravel::model::update! {
         cache {
+            status: status_after.clone(),
             taken_by_user_id: incoming.taken_by.clone(),
             synced_at: Some(laravel::now().timestamp()),
         }
@@ -611,7 +606,11 @@ async fn apply_takeover(external_id: &str, actor_user_id: &str, outbox_id: i64) 
         external_id: external_id.to_string(),
         task_cache_id,
         actor_user_id: actor_user_id.to_string(),
-        action: "takeover".to_string(),
+        action: match lane {
+            Lane::Take => "taken",
+            Lane::TakeOver => "takeover",
+        }
+        .to_string(),
         previous_assignee_id: previous.taken_by,
         new_assignee_id: incoming.taken_by,
         meta: Some(serde_json::json!({ "status_after": status_after })),

@@ -12,7 +12,9 @@ use app::actions::task_actions::{
 };
 use app::actions::worklog::{load_web_session, store_web_session};
 use app::config::services::TaskMgr;
-use app::integration::taskmgr::{DevDoneGateway, DevDoneOutcome, TakeoverGateway, TakeoverOutcome, TaskMgrWeb, WebAssignOutcome, WebSession};
+use app::integration::taskmgr::{
+    DevDoneGateway, DevDoneOutcome, TakeoverGateway, TakeoverOutcome, TaskMgrWeb, WebAssignOutcome, WebSession,
+};
 use app::models::{IntegrationOutbox, TaskAssignmentEvent, TaskCache, User};
 
 fn taskmgr_config() -> TaskMgr {
@@ -77,6 +79,15 @@ async fn task_row(external_id: &str, status: &str, taken_by: Option<&str>) -> Ta
         .expect("task created")
 }
 
+/// A member with a stored TaskMgr web session: claiming posts the web form as that user.
+async fn dev_with_session(username: &str, taskmgr_user_id: &str) -> User {
+    let user = user_with_role(username, taskmgr_user_id, "anggota").await;
+    store_web_session(user.id as i64, &web_session())
+        .await
+        .expect("session stored");
+    user
+}
+
 async fn outbox_rows() -> Vec<IntegrationOutbox> {
     IntegrationOutbox::query().get().await.expect("outbox queried")
 }
@@ -109,6 +120,15 @@ impl FakeTakeover {
 }
 
 impl TakeoverGateway for FakeTakeover {
+    fn post_take(
+        &self,
+        base_url: &str,
+        session: &WebSession,
+        external_id: &str,
+    ) -> impl std::future::Future<Output = TakeoverOutcome> + Send {
+        self.post_takeover(base_url, session, external_id)
+    }
+
     fn post_takeover(
         &self,
         _base_url: &str,
@@ -165,6 +185,10 @@ impl FakeAssign {
 }
 
 impl TakeoverGateway for FakeAssign {
+    async fn post_take(&self, _base_url: &str, _session: &WebSession, _external_id: &str) -> TakeoverOutcome {
+        TakeoverOutcome::Unreachable("not faked".to_string())
+    }
+
     async fn post_takeover(&self, _base_url: &str, _session: &WebSession, _external_id: &str) -> TakeoverOutcome {
         TakeoverOutcome::Unreachable("not faked".to_string())
     }
@@ -271,13 +295,11 @@ async fn guests_cannot_queue_a_task_action(app: Application) {
 
 #[laravel::test]
 async fn taking_a_reported_task_writes_inline_and_marks_the_outbox_sent(app: Application) {
-    let user = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    let user = dev_with_session("dev.user", "tm-dev-1").await;
     task_row("T-1", "REPORTED", None).await;
 
     let queue = laravel::queue::fake();
-    let _http = client::fake()
-        .with("*/api/v1/auth/login", service_login_payload())
-        .with("*/api/v1/tasks/T-1/take", task_summary("T-1", "IN_DEV", "tm-dev-1"));
+    let http = client::fake();
 
     app.post("/tasks/T-1/take")
         .acting_as(&user)
@@ -285,6 +307,15 @@ async fn taking_a_reported_task_writes_inline_and_marks_the_outbox_sent(app: App
         .await
         .assert_redirect()
         .assert_session_has("success", "Task berhasil diambil");
+
+    // The claim goes through the user's own web session, never the service account's API token.
+    http.assert_sent(|request| request.url().contains("/tasks/T-1/take") && !request.url().contains("/api/v1/"));
+    http.assert_sent(|request| {
+        request
+            .header("Cookie")
+            .is_some_and(|cookie| cookie.contains("taskmgn_session=abc"))
+    });
+    http.assert_not_sent(|request| request.url().contains("/api/v1/"));
 
     let rows = outbox_rows().await;
     assert_eq!(rows.len(), 1, "one action recorded");
@@ -305,6 +336,32 @@ async fn taking_a_reported_task_writes_inline_and_marks_the_outbox_sent(app: App
     let mirrored = reload_task("T-1").await;
     assert_eq!(mirrored.status, "IN_DEV");
     assert_eq!(mirrored.taken_by_user_id.as_deref(), Some("tm-dev-1"));
+}
+
+#[laravel::test]
+async fn claiming_without_a_stored_web_session_fails_without_giving_the_task_to_anyone(app: Application) {
+    let user = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    task_row("T-40", "REPORTED", None).await;
+    let queue = laravel::queue::fake();
+    let http = client::fake();
+
+    app.post("/tasks/T-40/take")
+        .acting_as(&user)
+        .json(json!({ "external_id": "T-40" }))
+        .await
+        .assert_redirect()
+        .assert_session_where::<String>("error", |message| message.contains("login ulang"));
+
+    http.assert_sent_count(0);
+    let rows = outbox_rows().await;
+    assert_eq!(rows[0].status, "failed");
+    assert_eq!(queue.pushed::<SendTaskActionJob>().len(), 0);
+    let task = reload_task("T-40").await;
+    assert_eq!(task.status, "REPORTED");
+    assert!(
+        task.taken_by_user_id.is_none(),
+        "never falls back to the service account"
+    );
 }
 
 #[laravel::test]
@@ -366,29 +423,28 @@ async fn dev_done_by_someone_else_is_rejected_and_a_lead_may_proceed(app: Applic
 
 #[laravel::test]
 async fn delivery_marks_the_outbox_sent_and_refreshes_the_mirror(_app: Application) {
+    let user = dev_with_session("dev.user", "tm-dev-1").await;
     let task = task_row("T-4", "REPORTED", None).await;
     let outbox = IntegrationOutbox::create()
         .system("taskmgr".to_string())
         .event_type("task.taken".to_string())
         .entity_type("task_cache".to_string())
         .entity_id(task.id)
-        .payload(json!({ "external_id": "T-4", "actor_user_id": "tm-dev-1" }))
+        .payload(json!({ "external_id": "T-4", "actor_user_id": "tm-dev-1", "actor_employee_id": user.id }))
         .status("pending".to_string())
         .attempts(0)
         .await
         .expect("outbox created");
 
-    let http = client::fake()
-        .with("*/api/v1/auth/login", service_login_payload())
-        .with("*/api/v1/tasks/T-4/take", task_summary("T-4", "IN_DEV", "tm-dev-1"));
+    let http = client::fake();
 
     let outcome = deliver_task_action(outbox.id, &taskmgr_config(), &TaskMgrWeb)
         .await
         .expect("delivery succeeded");
     assert!(matches!(outcome, DeliveryOutcome::Sent));
 
-    http.assert_sent(|request| request.url().contains("/api/v1/tasks/T-4/take"));
-    http.assert_sent(|request| request.data()["actorUserID"] == "tm-dev-1");
+    http.assert_sent(|request| request.url().contains("/tasks/T-4/take"));
+    http.assert_not_sent(|request| request.url().contains("/api/v1/"));
 
     let delivered = IntegrationOutbox::find(outbox.id)
         .await
@@ -901,12 +957,10 @@ async fn a_rejected_assignment_keeps_the_mirror_and_schedules_a_retry(_app: Appl
 
 #[laravel::test]
 async fn taking_a_task_while_taskmgr_is_unreachable_leaves_the_outbox_pending_for_a_retry(app: Application) {
-    let user = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    let user = dev_with_session("dev.user", "tm-dev-1").await;
     task_row("T-30", "REPORTED", None).await;
     let queue = laravel::queue::fake();
-    let _http = client::fake()
-        .with("*/api/v1/auth/login", service_login_payload())
-        .with("*/api/v1/tasks/T-30/take", client::failed_connection());
+    let _http = client::fake().with("*/tasks/T-30/take", client::failed_connection());
 
     app.post("/tasks/T-30/take")
         .acting_as(&user)
@@ -937,12 +991,10 @@ async fn taking_a_task_while_taskmgr_is_unreachable_leaves_the_outbox_pending_fo
 
 #[laravel::test]
 async fn a_taskmgr_rejection_fails_the_outbox_without_a_retry_job(app: Application) {
-    let user = user_with_role("dev.user", "tm-dev-1", "anggota").await;
+    let user = dev_with_session("dev.user", "tm-dev-1").await;
     task_row("T-31", "REPORTED", None).await;
     let queue = laravel::queue::fake();
-    let _http = client::fake()
-        .with("*/api/v1/auth/login", service_login_payload())
-        .with("*/api/v1/tasks/T-31/take", 409);
+    let _http = client::fake().with("*/tasks/T-31/take", 409);
 
     app.post("/tasks/T-31/take")
         .acting_as(&user)
@@ -969,21 +1021,20 @@ async fn a_taskmgr_rejection_fails_the_outbox_without_a_retry_job(app: Applicati
 
 #[laravel::test]
 async fn an_unreachable_taskmgr_is_reported_as_a_retryable_delivery_outcome(_app: Application) {
+    let user = dev_with_session("dev.user", "tm-dev-1").await;
     let task = task_row("T-32", "REPORTED", None).await;
     let outbox = IntegrationOutbox::create()
         .system("taskmgr".to_string())
         .event_type("task.taken".to_string())
         .entity_type("task_cache".to_string())
         .entity_id(task.id)
-        .payload(json!({ "external_id": "T-32", "actor_user_id": "tm-dev-1" }))
+        .payload(json!({ "external_id": "T-32", "actor_user_id": "tm-dev-1", "actor_employee_id": user.id }))
         .status("pending".to_string())
         .attempts(0)
         .await
         .expect("outbox created");
 
-    let _http = client::fake()
-        .with("*/api/v1/auth/login", service_login_payload())
-        .with("*/api/v1/tasks/T-32/take", client::failed_connection());
+    let _http = client::fake().with("*/tasks/T-32/take", client::failed_connection());
 
     let outcome = deliver_task_action(outbox.id, &taskmgr_config(), &TaskMgrWeb)
         .await
@@ -1027,11 +1078,12 @@ async fn a_takeover_while_taskmgr_is_unreachable_leaves_the_outbox_pending(app: 
 #[laravel::test]
 async fn the_product_tasks_route_also_writes_inline(app: Application) {
     let lead = user_with_role("lead.user", "tm-lead-1", "lead").await;
+    store_web_session(lead.id as i64, &web_session())
+        .await
+        .expect("session stored");
     task_row("T-34", "REPORTED", None).await;
     let queue = laravel::queue::fake();
-    let _http = client::fake()
-        .with("*/api/v1/auth/login", service_login_payload())
-        .with("*/api/v1/tasks/T-34/take", task_summary("T-34", "IN_DEV", "tm-lead-1"));
+    let _http = client::fake();
 
     app.post("/products/tasks/T-34/take")
         .acting_as(&lead)

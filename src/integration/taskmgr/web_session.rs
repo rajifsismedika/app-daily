@@ -117,6 +117,15 @@ pub trait WorklogGateway {
 
 /// TaskMgr has no IN_DEV takeover API either: the web form posts to `/tasks/{id}/takeover-dev`.
 pub trait TakeoverGateway {
+    /// Claim a REPORTED task for the session's own user (`POST /tasks/{id}/take`, the web "Claim" button).
+    /// The JWT API's `/take` ignores `actorUserID` and gives the task to the service account instead.
+    fn post_take(
+        &self,
+        base_url: &str,
+        session: &WebSession,
+        external_id: &str,
+    ) -> impl Future<Output = TakeoverOutcome> + Send;
+
     fn post_takeover(
         &self,
         base_url: &str,
@@ -499,25 +508,34 @@ fn classify_assignment(response: &client::Response) -> AssignOutcome {
     AssignOutcome::Rejected(format!("TaskMgr {} {}", status, excerpt(&response.text())))
 }
 
+/// POST an empty htmx form to a TaskMgr task action with the user's own session.
+async fn post_task_form(base_url: &str, session: &WebSession, path: &str) -> TakeoverOutcome {
+    let url = endpoint(base_url, path);
+
+    let response = match client::post(&url)
+        .header("Cookie", &session.cookie)
+        .header("X-CSRF-Token", &session.csrf_token)
+        .header("HX-Request", "true")
+        .header("Accept", "*/*")
+        .header("X-Idempotency-Key", laravel::str::uuid().to_string())
+        .configure_transport(no_redirects)
+        .body("", "application/x-www-form-urlencoded")
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => return TakeoverOutcome::Unreachable(format!("TaskMgr unreachable: {error}")),
+    };
+
+    classify_takeover(&response)
+}
+
 impl TakeoverGateway for TaskMgrWeb {
+    async fn post_take(&self, base_url: &str, session: &WebSession, external_id: &str) -> TakeoverOutcome {
+        post_task_form(base_url, session, &format!("/tasks/{external_id}/take")).await
+    }
+
     async fn post_takeover(&self, base_url: &str, session: &WebSession, external_id: &str) -> TakeoverOutcome {
-        let url = endpoint(base_url, &format!("/tasks/{external_id}/takeover-dev"));
-
-        let response = match client::post(&url)
-            .header("Cookie", &session.cookie)
-            .header("X-CSRF-Token", &session.csrf_token)
-            .header("HX-Request", "true")
-            .header("Accept", "*/*")
-            .header("X-Idempotency-Key", laravel::str::uuid().to_string())
-            .configure_transport(no_redirects)
-            .body("", "application/x-www-form-urlencoded")
-            .await
-        {
-            Ok(response) => response,
-            Err(error) => return TakeoverOutcome::Unreachable(format!("TaskMgr unreachable: {error}")),
-        };
-
-        classify_takeover(&response)
+        post_task_form(base_url, session, &format!("/tasks/{external_id}/takeover-dev")).await
     }
 
     async fn post_assignment(

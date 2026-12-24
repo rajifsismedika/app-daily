@@ -89,6 +89,17 @@ request; bila TaskMgr tidak dapat dihubungi, baris `integration_outbox` tetap `p
 - Deskripsi yang dikirim ke TaskMgr tetap string mentah (simbol `##`/`-` tampil apa adanya di TaskMgr — keputusan produk).
 - Dependency baru: `marked`, `dompurify`. Belum ada Vitest di proyek; sanitasi dicek manual dengan jsdom (di luar repo).
 
+## Claim task lewat sesi web user — 24 Des
+
+- Bug: `POST /api/v1/tasks/{id}/take` (token service account `rajif`) mengabaikan `actorUserID`; setiap Claim jatuh ke
+  pemilik token, bukan user yang login (terlihat di `task_assignment_events`: `taken_by` kosong → rajif).
+- Perbaikan: `task.taken` kini dikirim lewat sesi web TaskMgr milik user (`POST /tasks/{id}/take`, tombol "Claim" di UI
+  TaskMgr), sama seperti Ambil Alih / Dev Done / Tugaskan. `TakeoverGateway::post_take`; `deliver_takeover` dipakai
+  bersama dengan `Lane::{Take, TakeOver}`. Tanpa sesi → gagal dengan pesan login ulang, tidak ada fallback ke service
+  account. Mirror langsung `IN_DEV` + `taken_by` = user.
+- `take_task` / `dev_done_task` / `post_write` (API token) dihapus. Task yang sudah terlanjur jatuh ke `rajif` harus
+  dipindah manual lewat Tugaskan.
+
 ## S2 + P0 arsitektur — SELESAI 11 Des
 
 Terverifikasi hidup: 66 produk tersinkron dari TaskMgr, 1.245 task di `tasks_cache`, 33 sync run sukses.
