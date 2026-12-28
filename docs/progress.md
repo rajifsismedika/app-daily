@@ -645,3 +645,10 @@ Tidak ada. Pola sudah terbukti di `ApproveAiTaskJob` + polling approve.
 ---
 
 *Catatan: Phase 0 ini adalah prasyarat untuk semua skill AI mendatang (Worklog from Commits, Lead Notes, Decision Log, dll) karena semua skill memakai pola background job yang sama.*
+
+## Upgrade laravel-rust 0.4.0 → 0.7.0 — 28 Des 2026
+
+- `Cargo.toml`: `laravel-rust` 0.4.0 → 0.7.0, fitur sama (`database-postgres`, `redis`, `sqs`); `Cargo.lock` disesuaikan (`cargo update -p laravel-rust`).
+- Tidak ada perubahan API dari `docs/upgrade.md` (v0.5.0–v0.7.0) yang berlaku untuk repo ini: tidak ada `App {` literal, `queue::dispatch/bulk/chain`, `retry_on_lost_connection`, `RelationCount`, `isolation_lock_expires_at`, `distinct` rule, atau `S3Disk`/`Mail`/`Anthropic`/`Cloud` literal — tidak ada perbaikan sumber yang diperlukan.
+- Verifikasi: `cargo check --tests` bersih; `cargo fmt` tidak menimpa sumber (diff hanya `Cargo.toml` + `Cargo.lock`); `cargo clippy --all-targets -q` bersih; `cargo test -q` = **371 lulus / 0 gagal / 1 diabaikan** (sama dengan baseline 0.4.0); `npm run types:check` bersih; `npm run check` (`vp check`) menunjukkan masalah format di 13 berkas yang sudah ada sebelumnya (termasuk di `worktrees/`, tidak disentuh).
+- Commit (no push): `Cargo.toml` + `Cargo.lock` + `docs/progress.md`.
