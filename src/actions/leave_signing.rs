@@ -28,7 +28,8 @@ const ENTITY: &str = "leave_request";
 const EVENT: &str = "leave.submitted";
 
 /// Where each role signs on the generated A4 PDF, in percent of the page.
-/// Measured from the sample PDF (+-2 pt); re-measure if the template or print scale changes.
+/// Page 2 follows the production render, which sits about 4% lower than a local LibreOffice one.
+/// Re-measure if the template, print scale or server fonts change.
 fn boxes(role: &str) -> Vec<SignatureBox> {
     let b = |page, x, y, width, height| SignatureBox {
         page,
@@ -38,8 +39,8 @@ fn boxes(role: &str) -> Vec<SignatureBox> {
         height,
     };
     match role {
-        PEMOHON => vec![b(1, 26.4, 70.7, 14.6, 5.1), b(2, 8.4, 79.4, 18.1, 3.9)],
-        PENGGANTI => vec![b(2, 28.0, 79.4, 20.2, 3.9)],
+        PEMOHON => vec![b(1, 26.4, 70.7, 14.6, 5.1), b(2, 8.4, 81.5, 18.1, 5.5)],
+        PENGGANTI => vec![b(2, 28.0, 81.5, 20.2, 5.5)],
         ATASAN => vec![b(1, 5.4, 70.7, 14.6, 5.1)],
         _ => Vec::new(),
     }
