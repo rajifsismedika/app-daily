@@ -195,3 +195,49 @@ async fn supervisor_and_replacement_are_free_text(_app: Application) {
     f.replacement_name = " ".into();
     assert!(leave::create_draft(id, f).await.is_err(), "empty replacement name");
 }
+
+#[laravel::test]
+async fn saved_supervisor_prefills_later_requests(app: Application) {
+    let lead = user_with_role("Boss", "lead").await;
+    let me = user_with_role("Me", "anggota").await;
+    let id = me.id as i64;
+    create!(TeamMember {
+        lead_id: lead.id as i64,
+        employee_id: id
+    })
+    .await
+    .unwrap();
+    leave::save_profile(id, profile()).await.unwrap();
+    let old = leave::create_draft(id, fields()).await.unwrap();
+
+    app.put("/leave/profile/supervisor")
+        .acting_as(&me)
+        .json(serde_json::json!({ "supervisor_name": "Sari", "supervisor_email": "sari@example.test" }))
+        .await;
+    assert_eq!(leave::profile_for(id).await.unwrap().unwrap().supervisor_name, "Sari");
+
+    let mut blank = fields();
+    blank.supervisor_name = String::new();
+    blank.supervisor_email = String::new();
+    let draft = leave::create_draft(id, blank).await.unwrap();
+    assert_eq!(draft.supervisor_email, "sari@example.test");
+    let old = LeaveRequest::find(old.id).await.unwrap().unwrap();
+    assert_eq!(old.supervisor_name, "Rajif", "existing request is untouched");
+
+    leave::save_profile(id, profile()).await.unwrap();
+    assert_eq!(
+        leave::profile_for(id).await.unwrap().unwrap().supervisor_name,
+        "Sari",
+        "profile save keeps it"
+    );
+}
+
+#[laravel::test]
+async fn supervisor_needs_a_profile_and_a_valid_email(_app: Application) {
+    let me = user_with_role("Me", "anggota").await;
+    let id = me.id as i64;
+    let save = |email: &str| leave::save_supervisor(id, "Sari".into(), email.into());
+    assert!(save("sari@example.test").await.is_err(), "no profile yet");
+    leave::save_profile(id, profile()).await.unwrap();
+    assert!(save("bukan-email").await.is_err(), "bad email");
+}

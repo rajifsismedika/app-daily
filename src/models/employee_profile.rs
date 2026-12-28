@@ -64,6 +64,11 @@ pub struct EmployeeProfile {
     pub office_email: String,
     pub department_code: String,
     pub position_code: String,
+    // Default: snapshots frozen before these columns existed lack them.
+    #[serde(default)]
+    pub supervisor_name: String,
+    #[serde(default)]
+    pub supervisor_email: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -86,6 +91,8 @@ impl EmployeeProfileFactory {
             office_email: fake.unique().email(),
             department_code: "it_dev".to_string(),
             position_code: "senior_staff".to_string(),
+            supervisor_name: String::new(),
+            supervisor_email: String::new(),
         })
     }
 }

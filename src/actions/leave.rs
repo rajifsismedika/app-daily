@@ -168,10 +168,28 @@ pub async fn save_profile(employee_id: i64, f: ProfileFields) -> Result<Employee
                 office_email: f.office_email,
                 department_code: f.department_code,
                 position_code: f.position_code,
+                supervisor_name: String::new(),
+                supervisor_email: String::new(),
             })
             .await
         }
     }
+}
+
+/// Remember the supervisor for later requests. Existing requests keep their own copy.
+pub async fn save_supervisor(employee_id: i64, name: String, email: String) -> Result<()> {
+    let (name, email) = (name.trim().to_string(), email.trim().to_string());
+    if name.is_empty() {
+        invalid!(supervisor_name => "Wajib diisi");
+    }
+    if !email.contains('@') {
+        invalid!(supervisor_email => "Email tidak valid");
+    }
+    let Some(mut profile) = profile_for(employee_id).await? else {
+        invalid!(profile => "Simpan profil formulir dulu");
+    };
+    update! { profile { supervisor_name: name, supervisor_email: email } }.await?;
+    Ok(())
 }
 
 struct Checked {
@@ -270,22 +288,28 @@ async fn replace_handover(leave_request_id: i64, rows: Vec<HandoverRow>) -> Resu
     Ok(())
 }
 
-/// Blank supervisor fields fall back to the team Lead; typed values are kept.
-async fn with_lead(employee_id: i64, mut f: LeaveFields) -> Result<LeaveFields> {
-    let Some(lead) = supervisor_for(employee_id).await? else {
-        return Ok(f);
+/// Blank supervisor fields fall back to the saved supervisor, then the team Lead; typed values are kept.
+async fn with_default_supervisor(employee_id: i64, mut f: LeaveFields) -> Result<LeaveFields> {
+    let saved = profile_for(employee_id)
+        .await?
+        .map(|p| (p.supervisor_name, p.supervisor_email))
+        .filter(|(name, _)| !name.is_empty());
+    let default = match saved {
+        Some(saved) => Some(saved),
+        None => supervisor_for(employee_id).await?.map(|u| (u.name, u.email)),
     };
+    let Some((name, email)) = default else { return Ok(f) };
     if f.supervisor_name.trim().is_empty() {
-        f.supervisor_name = lead.name;
+        f.supervisor_name = name;
     }
     if f.supervisor_email.trim().is_empty() {
-        f.supervisor_email = lead.email;
+        f.supervisor_email = email;
     }
     Ok(f)
 }
 
 pub async fn create_draft(employee_id: i64, f: LeaveFields) -> Result<LeaveRequest> {
-    let f = with_lead(employee_id, f).await?;
+    let f = with_default_supervisor(employee_id, f).await?;
     let c = check(employee_id, &f).await?;
     let leave_other = if f.leave_type == "other" {
         f.leave_type_other.clone()
@@ -333,7 +357,7 @@ pub async fn create_draft(employee_id: i64, f: LeaveFields) -> Result<LeaveReque
 /// Caller has already authorized `LeaveRequestPolicy::update` (owner + draft).
 pub async fn update_draft(mut leave: LeaveRequest, f: LeaveFields) -> Result<LeaveRequest> {
     let employee_id = leave.employee_id;
-    let f = with_lead(employee_id, f).await?;
+    let f = with_default_supervisor(employee_id, f).await?;
     let c = check(employee_id, &f).await?;
     let leave_other = if f.leave_type == "other" {
         f.leave_type_other.clone()

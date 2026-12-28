@@ -6,6 +6,7 @@ pub mod employee_watch;
 pub mod employees;
 pub mod home;
 pub mod leave;
+pub mod leave_supervisor;
 pub mod notes;
 pub mod periods;
 pub mod plans;
