@@ -30,8 +30,8 @@ const EVENT: &str = "leave.submitted";
 fn boxes(role: &str) -> Vec<SignatureBox> {
     let b = |page, x, y, width, height| SignatureBox { page, x, y, width, height };
     match role {
-        PEMOHON => vec![b(1, 26.4, 70.7, 14.6, 5.1), b(2, 8.4, 75.4, 18.1, 7.7)],
-        PENGGANTI => vec![b(2, 28.0, 75.4, 20.2, 7.7)],
+        PEMOHON => vec![b(1, 26.4, 70.7, 14.6, 5.1), b(2, 8.4, 78.0, 18.1, 5.0)],
+        PENGGANTI => vec![b(2, 28.0, 78.0, 20.2, 5.0)],
         ATASAN => vec![b(1, 5.4, 70.7, 14.6, 5.1)],
         _ => Vec::new(),
     }

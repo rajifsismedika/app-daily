@@ -19,7 +19,18 @@ use app::integration::signing::{
 };
 use app::models::{IntegrationOutbox, LeaveRequest, User, ref_of};
 
+/// Signed PDFs go to a throwaway folder, never into the real `storage/leave`.
+fn isolate_storage() {
+    static DIR: std::sync::Once = std::sync::Once::new();
+    DIR.call_once(|| {
+        let dir = std::env::temp_dir().join(format!("leave-signing-tests-{}", std::process::id()));
+        // SAFETY: runs once, before any test reads the variable.
+        unsafe { std::env::set_var("LEAVE_STORAGE_DIR", dir) };
+    });
+}
+
 fn config() -> Documenso {
+    isolate_storage();
     Documenso { api_base: None, api_token: None, webhook_secret: None }
 }
 
