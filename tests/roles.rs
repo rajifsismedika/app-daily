@@ -57,7 +57,11 @@ async fn users_role_will_not_demote_the_last_lead(app: Application) {
 async fn only_lead_holds_plans_create_after_the_sync(app: Application) {
     app.command_args(["roles:sync"]).await.assert_successful();
 
-    let member = User::factory().taskmgr("member.user").create().await.expect("user created");
+    let member = User::factory()
+        .taskmgr("member.user")
+        .create()
+        .await
+        .expect("user created");
     member.assign_role("anggota").await.expect("role assigned");
     let allowed = member
         .can(spatie_permission::permission_to("plans.create"), ())
@@ -65,7 +69,11 @@ async fn only_lead_holds_plans_create_after_the_sync(app: Application) {
         .expect("permission checked");
     assert!(!allowed, "anggota should NOT hold plans.create");
 
-    let lead = User::factory().taskmgr("lead.user").create().await.expect("user created");
+    let lead = User::factory()
+        .taskmgr("lead.user")
+        .create()
+        .await
+        .expect("user created");
     lead.assign_role("lead").await.expect("role assigned");
     let allowed = lead
         .can(spatie_permission::permission_to("plans.create"), ())

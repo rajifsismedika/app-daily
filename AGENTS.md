@@ -43,7 +43,8 @@ These are binding; `docs/design/integration-architecture.md` is the authority.
 
 - Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
-- Lint Rust: `cargo clippy --all-targets`
+- Fast local loop: `npm run lint` (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, ast-grep and `tools/arch-lint.mjs`), then `cargo test` for the full suite
+- Lint Rust: `npm run lint:rust`; architecture rules only: `npm run lint:arch`
 - Format Rust: `cargo fmt`
 - Typecheck frontend: `npm run types:check`
 - Lint/format frontend: `npm run check` / `npm run check:fix`
@@ -55,6 +56,7 @@ These are binding; `docs/design/integration-architecture.md` is the authority.
 - Check sibling files before adding new code and match the application's existing patterns. Be disciplined about creating new folders—organize cleanly by domain, keep a model's factory and policy in the same file as the model, and group small sets of events or listeners together rather than splitting every type into its own file.
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
 - Keep every external-system dependency inside `src/integration/<system>/` and reach it through a domain action. If a provider changes, only that folder should need edits.
+- New handlers and migrations are gated by the rules in `tools/ast-grep/rules/` and `tools/arch-lint.mjs`; fix the code instead of extending their grandfather lists.
 - Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
 

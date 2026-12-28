@@ -25,6 +25,18 @@ chrono = { version = "0.4", features = ["serde"] }
 [dev-dependencies]
 uuid = { version = "1", features = ["v4", "serde"] }
 
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
 debug = "line-tables-only"

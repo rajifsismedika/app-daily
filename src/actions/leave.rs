@@ -1,9 +1,9 @@
 //! Domain actions for leave (Cuti): reusable form profile, draft requests and the Form PTK rows.
 //! Signing and PDF steps arrive in later slices; everything here is local data.
 
+use crate::actions::leave_document::{DocumentData, generate_pdf, storage_dir};
 use crate::models::employee_profile::{GENDERS, is_department, is_position};
 use crate::models::leave_request::is_office_location;
-use crate::actions::leave_document::{DocumentData, generate_pdf, storage_dir};
 use crate::models::leave_request::{CONFIRMED, DRAFT, is_leave_type, leave_type_label};
 use crate::models::{AuditEvent, EmployeeProfile, LeaveHandoverTask, LeaveRequest, TeamMember, User};
 use laravel::model::{create, update};
@@ -116,7 +116,7 @@ pub async fn save_profile(employee_id: i64, f: ProfileFields) -> Result<Employee
         ("office_email", &f.office_email),
     ] {
         if value.trim().is_empty() {
-            invalid!(format!("{field}") => "Wajib diisi");
+            invalid!(field.to_string() => "Wajib diisi");
         }
     }
     if !GENDERS.contains(&f.gender.as_str()) {
@@ -193,7 +193,7 @@ async fn check(employee_id: i64, f: &LeaveFields) -> Result<Checked> {
     // `leave_phone` is not on the printed form, so it may be empty (stored as "").
     for (field, value) in [("notes", &f.notes), ("destination", &f.destination)] {
         if value.trim().is_empty() {
-            invalid!(format!("{field}") => "Wajib diisi");
+            invalid!(field.to_string() => "Wajib diisi");
         }
     }
     if f.end_date < f.start_date {
@@ -212,7 +212,7 @@ async fn check(employee_id: i64, f: &LeaveFields) -> Result<Checked> {
         ("supervisor_name", &f.supervisor_name),
     ] {
         if value.trim().is_empty() {
-            invalid!(format!("{field}") => "Wajib diisi");
+            invalid!(field.to_string() => "Wajib diisi");
         }
     }
     for (field, value) in [
@@ -220,7 +220,7 @@ async fn check(employee_id: i64, f: &LeaveFields) -> Result<Checked> {
         ("supervisor_email", &f.supervisor_email),
     ] {
         if !value.contains('@') {
-            invalid!(format!("{field}") => "Email tidak valid");
+            invalid!(field.to_string() => "Email tidak valid");
         }
     }
     if !is_department(&f.replacement_department_code) {
@@ -247,7 +247,10 @@ async fn check(employee_id: i64, f: &LeaveFields) -> Result<Checked> {
         }
     }
 
-    Ok(Checked { total_days, return_date })
+    Ok(Checked {
+        total_days,
+        return_date,
+    })
 }
 
 async fn replace_handover(leave_request_id: i64, rows: Vec<HandoverRow>) -> Result<()> {
@@ -269,7 +272,9 @@ async fn replace_handover(leave_request_id: i64, rows: Vec<HandoverRow>) -> Resu
 
 /// Blank supervisor fields fall back to the team Lead; typed values are kept.
 async fn with_lead(employee_id: i64, mut f: LeaveFields) -> Result<LeaveFields> {
-    let Some(lead) = supervisor_for(employee_id).await? else { return Ok(f) };
+    let Some(lead) = supervisor_for(employee_id).await? else {
+        return Ok(f);
+    };
     if f.supervisor_name.trim().is_empty() {
         f.supervisor_name = lead.name;
     }
@@ -282,7 +287,11 @@ async fn with_lead(employee_id: i64, mut f: LeaveFields) -> Result<LeaveFields> 
 pub async fn create_draft(employee_id: i64, f: LeaveFields) -> Result<LeaveRequest> {
     let f = with_lead(employee_id, f).await?;
     let c = check(employee_id, &f).await?;
-    let leave_other = if f.leave_type == "other" { f.leave_type_other.clone() } else { None };
+    let leave_other = if f.leave_type == "other" {
+        f.leave_type_other.clone()
+    } else {
+        None
+    };
 
     let leave = db::transaction(async move |_tx| {
         let leave = create!(LeaveRequest {
@@ -326,7 +335,11 @@ pub async fn update_draft(mut leave: LeaveRequest, f: LeaveFields) -> Result<Lea
     let employee_id = leave.employee_id;
     let f = with_lead(employee_id, f).await?;
     let c = check(employee_id, &f).await?;
-    let leave_other = if f.leave_type == "other" { f.leave_type_other.clone() } else { None };
+    let leave_other = if f.leave_type == "other" {
+        f.leave_type_other.clone()
+    } else {
+        None
+    };
     let id = leave.id;
 
     let leave = db::transaction(async move |_tx| {
@@ -434,7 +447,11 @@ async fn document_data(leave: &LeaveRequest) -> Result<DocumentData> {
             .await?
             .ok_or_else(|| Error::msg("Profil formulir belum diisi"))?,
     };
-    Ok(DocumentData { profile, leave: leave.clone(), handover: handover_rows(leave.id).await? })
+    Ok(DocumentData {
+        profile,
+        leave: leave.clone(),
+        handover: handover_rows(leave.id).await?,
+    })
 }
 
 /// Render a throwaway PDF from the current draft. The caller serves it with `delete_after_send`.

@@ -61,7 +61,7 @@ pub async fn login(
                 .await;
             match web {
                 WebLoginOutcome::Authenticated(login) => {
-                    let user_id: i64 = user.id.try_into().expect("user id fits in i64");
+                    let user_id: i64 = user.id.try_into()?;
                     if let Err(error) = store_web_session(user_id, &login.session).await {
                         tracing::warn!(%error, user_id, "TaskMgr web session could not be stored");
                     } else {
@@ -72,7 +72,7 @@ pub async fn login(
                 }
                 WebLoginOutcome::Failed(reason) => {
                     tracing::warn!(%reason, username = %username, "TaskMgr web login failed; worklog stays in limited mode");
-                    let user_id: i64 = user.id.try_into().expect("user id fits in i64");
+                    let user_id: i64 = user.id.try_into()?;
                     if let Err(error) = forget_web_session(user_id).await {
                         tracing::warn!(%error, user_id, "Could not clear stale web session");
                     }
@@ -120,7 +120,7 @@ pub async fn login(
 pub async fn logout(auth: Auth<User>, inertia: Inertia, session: Session) -> laravel::Result<Redirect> {
     // Clear TaskMgr web session if present.
     if let Some(user) = auth.user().await? {
-        let user_id: i64 = user.id.try_into().expect("user id fits in i64");
+        let user_id: i64 = user.id.try_into()?;
         if let Err(error) = forget_web_session(user_id).await {
             tracing::warn!(%error, user_id, "Could not clear TaskMgr web session on logout");
         }

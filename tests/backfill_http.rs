@@ -139,7 +139,7 @@ async fn guests_are_sent_to_login_and_write_nothing(app: Application) {
 
     for path in ["/backfill/plans", "/backfill/worklogs", "/backfill/assessments"] {
         app.post(path)
-            .form(&[("employee_id", "1"), ("title", "Guest")])
+            .form([("employee_id", "1"), ("title", "Guest")])
             .await
             .assert_redirect_to("/login");
     }

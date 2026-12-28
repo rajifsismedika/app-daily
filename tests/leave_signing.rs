@@ -1,5 +1,9 @@
 //! Sending a confirmed leave request for signature: outbox + job, delivery outcomes, no duplicate
 //! envelope on retry, and who may see a signing link. Documenso itself is faked.
+#![expect(
+    clippy::print_stderr,
+    reason = "the test says on stderr why it skipped when its external secret is unset"
+)]
 
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -11,7 +15,9 @@ use laravel::time::civil::date;
 use spatie_permission::HasRoles;
 
 use app::actions::leave::{self, HandoverRow, LeaveFields, ProfileFields};
-use app::actions::leave_signing::{ReconcileLeaveJob, SubmitLeaveJob, deliver, queue_send, reconcile, reconcile_all, signers_of};
+use app::actions::leave_signing::{
+    ReconcileLeaveJob, SubmitLeaveJob, deliver, queue_send, reconcile, reconcile_all, signers_of,
+};
 use app::actions::roles::sync_roles_and_permissions;
 use app::config::services::Documenso;
 use app::integration::signing::{
@@ -31,7 +37,11 @@ fn isolate_storage() {
 
 fn config() -> Documenso {
     isolate_storage();
-    Documenso { api_base: None, api_token: None, webhook_secret: None }
+    Documenso {
+        api_base: None,
+        api_token: None,
+        webhook_secret: None,
+    }
 }
 
 #[derive(Clone)]
@@ -128,8 +138,9 @@ impl SigningProvider for Fake {
             match reply {
                 Reply::Ok => {
                     let request = creates.lock().unwrap().last().cloned();
-                    let emails: Vec<String> =
-                        request.map(|r| r.signers.into_iter().map(|s| s.email).collect()).unwrap_or_default();
+                    let emails: Vec<String> = request
+                        .map(|r| r.signers.into_iter().map(|s| s.email).collect())
+                        .unwrap_or_default();
                     Outcome::Done(
                         emails
                             .into_iter()
@@ -152,7 +163,11 @@ impl SigningProvider for Fake {
 
 async fn user(name: &str, role: &'static str) -> User {
     sync_roles_and_permissions().await.expect("roles");
-    let user = User::factory().taskmgr(&name.to_lowercase()).create().await.expect("user");
+    let user = User::factory()
+        .taskmgr(&name.to_lowercase())
+        .create()
+        .await
+        .expect("user");
     user.assign_role(role).await.expect("role");
     user
 }
@@ -196,7 +211,10 @@ async fn confirmed(owner: &User) -> LeaveRequest {
             notes: "Liburan".into(),
             destination: "Bali".into(),
             leave_phone: String::new(),
-            handover: vec![HandoverRow { description: "Bug".into(), due_date: date(2026, 12, 28) }],
+            handover: vec![HandoverRow {
+                description: "Bug".into(),
+                due_date: date(2026, 12, 28),
+            }],
         },
     )
     .await
@@ -229,7 +247,10 @@ async fn send_queues_an_outbox_row_and_a_job(_app: Application) {
     assert_eq!(reload(leave.id).await.status, "sending");
     assert_eq!(queue.pushed::<SubmitLeaveJob>().len(), 1);
     let rows = IntegrationOutbox::query().get().await.unwrap();
-    assert_eq!((rows[0].system.as_str(), rows[0].status.as_str()), ("documenso", "pending"));
+    assert_eq!(
+        (rows[0].system.as_str(), rows[0].status.as_str()),
+        ("documenso", "pending")
+    );
 }
 
 #[laravel::test]
@@ -247,7 +268,14 @@ async fn delivery_records_three_ordered_signers_and_the_envelope(_app: Applicati
     let roles: Vec<_> = signers.iter().map(|s| (s.signing_order, s.role.as_str())).collect();
     assert_eq!(roles, vec![(1, "pemohon"), (2, "pengganti"), (3, "atasan")]);
     assert!(signers.iter().all(|s| s.signing_url.is_some()));
-    assert_eq!(ref_of("leave_request", leave.id, "documenso").await.unwrap().unwrap().external_id, "envelope_fake");
+    assert_eq!(
+        ref_of("leave_request", leave.id, "documenso")
+            .await
+            .unwrap()
+            .unwrap()
+            .external_id,
+        "envelope_fake"
+    );
 
     let sent = provider.creates.lock().unwrap()[0].clone();
     let boxes: Vec<usize> = sent.signers.iter().map(|s| s.boxes.len()).collect();
@@ -271,7 +299,11 @@ async fn documenso_down_keeps_sending_and_a_retry_makes_no_second_envelope(_app:
 
     // retry: the envelope is found through external_refs, so only distribute runs
     let healthy = Fake::new(Reply::Ok, Reply::Ok);
-    healthy.creates.lock().unwrap().push(flaky.creates.lock().unwrap()[0].clone());
+    healthy
+        .creates
+        .lock()
+        .unwrap()
+        .push(flaky.creates.lock().unwrap()[0].clone());
     deliver(leave.id, &config(), &healthy).await.unwrap();
     assert_eq!(healthy.creates(), 1, "no create on retry");
     assert_eq!(reload(leave.id).await.status, "pending_signature");
@@ -284,12 +316,20 @@ async fn a_refusal_fails_with_the_reason_and_can_be_retried(app: Application) {
     let leave = confirmed(&owner).await;
     queue_send(leave.clone(), owner.id as i64).await.unwrap();
 
-    deliver(leave.id, &config(), &Fake::new(Reply::Rejected, Reply::Ok)).await.unwrap();
+    deliver(leave.id, &config(), &Fake::new(Reply::Rejected, Reply::Ok))
+        .await
+        .unwrap();
     let failed = reload(leave.id).await;
-    assert_eq!((failed.status.as_str(), failed.last_error.as_deref()), ("failed", Some("bad")));
+    assert_eq!(
+        (failed.status.as_str(), failed.last_error.as_deref()),
+        ("failed", Some("bad"))
+    );
 
     // the owner presses "Coba Kirim Lagi"
-    app.post(format!("/leave/{}/send", leave.id)).acting_as(&owner).await.assert_redirect();
+    app.post(format!("/leave/{}/send", leave.id))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
     assert_eq!(reload(leave.id).await.status, "sending");
 }
 
@@ -300,17 +340,26 @@ async fn only_the_owner_sends_and_only_the_owner_sees_the_link(app: Application)
     let lead = user("Boss", "lead").await;
     let leave = confirmed(&owner).await;
 
-    app.post(format!("/leave/{}/send", leave.id)).acting_as(&lead).await.assert_not_found();
+    app.post(format!("/leave/{}/send", leave.id))
+        .acting_as(&lead)
+        .await
+        .assert_not_found();
 
     queue_send(leave.clone(), owner.id as i64).await.unwrap();
-    deliver(leave.id, &config(), &Fake::new(Reply::Ok, Reply::Ok)).await.unwrap();
+    deliver(leave.id, &config(), &Fake::new(Reply::Ok, Reply::Ok))
+        .await
+        .unwrap();
 
     app.get(format!("/leave/{}", leave.id))
         .acting_as(&owner)
         .await
         .assert_inertia()
         .equals("signers.0.signing_url", "https://sign.test/sign/tok0");
-    let seen = app.get(format!("/leave/{}", leave.id)).acting_as(&lead).await.assert_inertia();
+    let seen = app
+        .get(format!("/leave/{}", leave.id))
+        .acting_as(&lead)
+        .await
+        .assert_inertia();
     seen.equals("signers.0.signing_url", serde_json::Value::Null);
     seen.equals("signers.2.signing_url", serde_json::Value::Null);
 }
@@ -321,7 +370,9 @@ const EMAILS: [&str; 3] = ["iqbal@example.test", "hanif@example.test", "rajif@ex
 async fn sent(owner: &User) -> LeaveRequest {
     let leave = confirmed(owner).await;
     queue_send(leave.clone(), owner.id as i64).await.unwrap();
-    deliver(leave.id, &config(), &Fake::new(Reply::Ok, Reply::Ok)).await.unwrap();
+    deliver(leave.id, &config(), &Fake::new(Reply::Ok, Reply::Ok))
+        .await
+        .unwrap();
     reload(leave.id).await
 }
 
@@ -333,12 +384,21 @@ async fn partial_signatures_update_the_signers_but_not_the_request(_app: Applica
 
     let provider = Fake::new(Reply::Ok, Reply::Ok).reporting(state(
         EnvelopeStatus::Pending,
-        &[(EMAILS[0], true, false), (EMAILS[1], false, false), (EMAILS[2], false, false)],
+        &[
+            (EMAILS[0], true, false),
+            (EMAILS[1], false, false),
+            (EMAILS[2], false, false),
+        ],
     ));
     reconcile(leave.id, &config(), &provider).await.unwrap();
 
     assert_eq!(reload(leave.id).await.status, "pending_signature");
-    let statuses: Vec<_> = signers_of(leave.id).await.unwrap().into_iter().map(|s| s.status).collect();
+    let statuses: Vec<_> = signers_of(leave.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| s.status)
+        .collect();
     assert_eq!(statuses, vec!["signed", "pending", "pending"]);
 }
 
@@ -347,7 +407,11 @@ async fn completion_stores_the_sealed_pdf_and_is_idempotent(_app: Application) {
     let _queue = fake();
     let owner = user("Owner", "anggota").await;
     let leave = sent(&owner).await;
-    let all = [(EMAILS[0], true, false), (EMAILS[1], true, false), (EMAILS[2], true, false)];
+    let all = [
+        (EMAILS[0], true, false),
+        (EMAILS[1], true, false),
+        (EMAILS[2], true, false),
+    ];
 
     // Documenso says COMPLETED but the download fails: nothing changes, the next sweep retries.
     let broken = Fake::new(Reply::Ok, Reply::Ok)
@@ -378,11 +442,20 @@ async fn a_rejection_or_cancellation_closes_the_request(_app: Application) {
     let declined = sent(&owner).await;
     let rejecting = Fake::new(Reply::Ok, Reply::Ok).reporting(state(
         EnvelopeStatus::Rejected,
-        &[(EMAILS[0], true, false), (EMAILS[1], false, true), (EMAILS[2], false, false)],
+        &[
+            (EMAILS[0], true, false),
+            (EMAILS[1], false, true),
+            (EMAILS[2], false, false),
+        ],
     ));
     reconcile(declined.id, &config(), &rejecting).await.unwrap();
     assert_eq!(reload(declined.id).await.status, "declined");
-    let statuses: Vec<_> = signers_of(declined.id).await.unwrap().into_iter().map(|s| s.status).collect();
+    let statuses: Vec<_> = signers_of(declined.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| s.status)
+        .collect();
     assert_eq!(statuses, vec!["signed", "declined", "pending"]);
 
     let other = user("Other", "anggota").await;
@@ -400,7 +473,11 @@ async fn the_sweep_skips_requests_that_are_not_waiting_and_survives_one_failure(
     let other = user("Other", "anggota").await;
     let _draft = confirmed(&other).await; // confirmed, never sent: must be ignored
 
-    let all = [(EMAILS[0], true, false), (EMAILS[1], true, false), (EMAILS[2], true, false)];
+    let all = [
+        (EMAILS[0], true, false),
+        (EMAILS[1], true, false),
+        (EMAILS[2], true, false),
+    ];
     let provider = Fake::new(Reply::Ok, Reply::Ok).reporting(state(EnvelopeStatus::Completed, &all));
     let (checked, finished, errors) = reconcile_all(&config(), &provider).await.unwrap();
     assert_eq!((checked, finished, errors.len()), (1, 1, 0));
@@ -414,9 +491,17 @@ async fn the_webhook_is_closed_without_the_right_secret(app: Application) {
 
     // No header: 401 when a secret is configured, 503 when none is. Never 200.
     let response = app.post("/api/v1/webhooks/documenso").json(&body).await;
-    assert!(matches!(response.status().as_u16(), 401 | 503), "got {}", response.status());
+    assert!(
+        matches!(response.status().as_u16(), 401 | 503),
+        "got {}",
+        response.status()
+    );
 
-    let wrong = app.post("/api/v1/webhooks/documenso").header("x-documenso-secret", "nope").json(&body).await;
+    let wrong = app
+        .post("/api/v1/webhooks/documenso")
+        .header("x-documenso-secret", "nope")
+        .json(&body)
+        .await;
     assert!(matches!(wrong.status().as_u16(), 401 | 503));
 }
 
@@ -429,15 +514,27 @@ async fn the_webhook_with_the_right_secret_queues_a_reconcile(app: Application) 
     };
     let owner = user("Owner", "anggota").await;
     let leave = sent(&owner).await;
-    let envelope = ref_of("leave_request", leave.id, "documenso").await.unwrap().unwrap().external_id;
+    let envelope = ref_of("leave_request", leave.id, "documenso")
+        .await
+        .unwrap()
+        .unwrap()
+        .external_id;
     let body = serde_json::json!({ "event": "DOCUMENT_COMPLETED", "payload": { "envelopeId": envelope } });
 
-    app.post("/api/v1/webhooks/documenso").header("x-documenso-secret", &secret).json(&body).await.assert_ok();
+    app.post("/api/v1/webhooks/documenso")
+        .header("x-documenso-secret", &secret)
+        .json(&body)
+        .await
+        .assert_ok();
     assert_eq!(queue.pushed::<ReconcileLeaveJob>().len(), 1);
 
     // an envelope that is not ours is acknowledged and ignored
     let foreign = serde_json::json!({ "event": "DOCUMENT_COMPLETED", "payload": { "envelopeId": "envelope_other" } });
-    app.post("/api/v1/webhooks/documenso").header("x-documenso-secret", &secret).json(&foreign).await.assert_ok();
+    app.post("/api/v1/webhooks/documenso")
+        .header("x-documenso-secret", &secret)
+        .json(&foreign)
+        .await
+        .assert_ok();
     assert_eq!(queue.pushed::<ReconcileLeaveJob>().len(), 1);
 }
 
@@ -448,14 +545,29 @@ async fn one_person_in_two_roles_is_matched_by_order_not_email(_app: Application
     let leave = sent(&owner).await;
     // the applicant is also the supervisor (same email on signers 1 and 3)
     let mut signers = signers_of(leave.id).await.unwrap();
-    laravel::model::update! { signers[2] { email: EMAILS[0].to_string() } }.await.unwrap();
+    laravel::model::update! { signers[2] { email: EMAILS[0].to_string() } }
+        .await
+        .unwrap();
 
     let provider = Fake::new(Reply::Ok, Reply::Ok).reporting(state(
         EnvelopeStatus::Pending,
-        &[(EMAILS[0], true, false), (EMAILS[1], false, false), (EMAILS[0], false, false)],
+        &[
+            (EMAILS[0], true, false),
+            (EMAILS[1], false, false),
+            (EMAILS[0], false, false),
+        ],
     ));
     reconcile(leave.id, &config(), &provider).await.unwrap();
 
-    let statuses: Vec<_> = signers_of(leave.id).await.unwrap().into_iter().map(|s| s.status).collect();
-    assert_eq!(statuses, vec!["signed", "pending", "pending"], "atasan must not inherit the applicant's signature");
+    let statuses: Vec<_> = signers_of(leave.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| s.status)
+        .collect();
+    assert_eq!(
+        statuses,
+        vec!["signed", "pending", "pending"],
+        "atasan must not inherit the applicant's signature"
+    );
 }

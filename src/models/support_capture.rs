@@ -47,7 +47,7 @@ impl SupportCaptureFactory {
             module_code: None,
             problem: fake.sentence(),
             source: "chat_group".to_string(),
-            hours: "1.00".parse::<Decimal>().expect("valid decimal"),
+            hours: Decimal::from(1).with_scale(2),
             work_date: laravel::time::today(),
             reported_by: None,
             correlation_id: format!("support-{}", fake.uuid()),

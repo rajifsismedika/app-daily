@@ -11,15 +11,17 @@ use laravel::{Error, Result, db};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::config::services::Documenso;
 use crate::actions::leave_document::storage_dir;
+use crate::config::services::Documenso;
 use crate::integration::signing::{
     DocumensoSigning, EnvelopeRequest, EnvelopeState, EnvelopeStatus, Outcome, SignatureBox, Signer, SignerLink,
     SigningProvider,
 };
 use crate::models::leave_request::{CANCELLED, COMPLETED, DECLINED, FAILED, PENDING_SIGNATURE, SENDING};
-use crate::models::leave_signer::{ATASAN, DECLINED as SIGNER_DECLINED, PENDING, PEMOHON, PENGGANTI, SIGNED};
-use crate::models::{AuditEvent, EmployeeProfile, ExternalRef, IntegrationOutbox, LeaveRequest, LeaveSigner, link, ref_of};
+use crate::models::leave_signer::{ATASAN, DECLINED as SIGNER_DECLINED, PEMOHON, PENDING, PENGGANTI, SIGNED};
+use crate::models::{
+    AuditEvent, EmployeeProfile, ExternalRef, IntegrationOutbox, LeaveRequest, LeaveSigner, link, ref_of,
+};
 
 const SYSTEM: &str = "documenso";
 const ENTITY: &str = "leave_request";
@@ -28,7 +30,13 @@ const EVENT: &str = "leave.submitted";
 /// Where each role signs on the generated A4 PDF, in percent of the page.
 /// Measured from the sample PDF (+-2 pt); re-measure if the template or print scale changes.
 fn boxes(role: &str) -> Vec<SignatureBox> {
-    let b = |page, x, y, width, height| SignatureBox { page, x, y, width, height };
+    let b = |page, x, y, width, height| SignatureBox {
+        page,
+        x,
+        y,
+        width,
+        height,
+    };
     match role {
         PEMOHON => vec![b(1, 26.4, 70.7, 14.6, 5.1), b(2, 8.4, 79.4, 18.1, 3.9)],
         PENGGANTI => vec![b(2, 28.0, 79.4, 20.2, 3.9)],
@@ -42,7 +50,12 @@ pub fn signers_for(leave: &LeaveRequest, profile: &EmployeeProfile) -> Vec<(Stri
     let make = |role: &str, name: &str, email: &str, order| {
         (
             role.to_string(),
-            Signer { name: name.to_string(), email: email.trim().to_string(), order, boxes: boxes(role) },
+            Signer {
+                name: name.to_string(),
+                email: email.trim().to_string(),
+                order,
+                boxes: boxes(role),
+            },
         )
     };
     vec![
@@ -53,7 +66,9 @@ pub fn signers_for(leave: &LeaveRequest, profile: &EmployeeProfile) -> Vec<(Stri
 }
 
 async fn find(leave_id: i64) -> Result<LeaveRequest> {
-    LeaveRequest::find(leave_id).await?.ok_or_else(|| Error::msg("Pengajuan cuti tidak ditemukan"))
+    LeaveRequest::find(leave_id)
+        .await?
+        .ok_or_else(|| Error::msg("Pengajuan cuti tidak ditemukan"))
 }
 
 async fn outbox_of(leave_id: i64) -> Result<Option<IntegrationOutbox>> {
@@ -134,7 +149,18 @@ pub async fn deliver<P: SigningProvider>(leave_id: i64, config: &Documenso, prov
 
     let profile: EmployeeProfile = match &leave.profile_snapshot {
         Some(snapshot) => serde_json::from_value(snapshot.clone()).map_err(Error::from)?,
-        None => return fail(&leave, outbox, attempts, "Profil formulir belum dibekukan".into(), "failed", None, FAILED).await,
+        None => {
+            return fail(
+                &leave,
+                outbox,
+                attempts,
+                "Profil formulir belum dibekukan".into(),
+                "failed",
+                None,
+                FAILED,
+            )
+            .await;
+        }
     };
     let signers = signers_for(&leave, &profile);
 
@@ -162,7 +188,9 @@ pub async fn deliver<P: SigningProvider>(leave_id: i64, config: &Documenso, prov
                     link(ENTITY, leave.id, SYSTEM, &id, None, None).await?;
                     id
                 }
-                Outcome::Rejected(message) => return fail(&leave, outbox, attempts, message, "failed", None, FAILED).await,
+                Outcome::Rejected(message) => {
+                    return fail(&leave, outbox, attempts, message, "failed", None, FAILED).await;
+                }
                 // The envelope may exist: do not auto-retry, a human checks Documenso.
                 Outcome::Unknown(message) => {
                     return fail(&leave, outbox, attempts, message, "needs_check", None, FAILED).await;
@@ -183,8 +211,13 @@ pub async fn deliver<P: SigningProvider>(leave_id: i64, config: &Documenso, prov
 }
 
 async fn read_pdf(leave: &LeaveRequest) -> std::result::Result<Vec<u8>, String> {
-    let path = leave.document_path.as_deref().ok_or("PDF belum dibuat, konfirmasi pengajuan dulu")?;
-    tokio::fs::read(path).await.map_err(|error| format!("PDF tidak bisa dibaca: {error}"))
+    let path = leave
+        .document_path
+        .as_deref()
+        .ok_or("PDF belum dibuat, konfirmasi pengajuan dulu")?;
+    tokio::fs::read(path)
+        .await
+        .map_err(|error| format!("PDF tidak bisa dibaca: {error}"))
 }
 
 async fn record_sent(
@@ -229,11 +262,22 @@ async fn record_sent(
         Ok::<_, Error>(())
     })
     .await?;
-    log_audit(actor, "sent_for_signature", leave_id, json!({ "status": PENDING_SIGNATURE })).await
+    log_audit(
+        actor,
+        "sent_for_signature",
+        leave_id,
+        json!({ "status": PENDING_SIGNATURE }),
+    )
+    .await
 }
 
 /// Unreachable: stay `sending`, remember why, and let the job retry.
-async fn retry_later(leave: &LeaveRequest, outbox: Option<IntegrationOutbox>, attempts: i32, message: String) -> Result<()> {
+async fn retry_later(
+    leave: &LeaveRequest,
+    outbox: Option<IntegrationOutbox>,
+    attempts: i32,
+    message: String,
+) -> Result<()> {
     let next = laravel::now()
         .checked_add(backoff_delay(attempts).seconds())
         .ok()
@@ -323,7 +367,12 @@ async fn apply_signers(leave_id: i64, state: &EnvelopeState) -> Result<()> {
             .signers
             .iter()
             .find(|s| signer.external_id.as_deref() == Some(s.external_id.as_str()))
-            .or_else(|| state.signers.iter().find(|s| s.email.eq_ignore_ascii_case(&signer.email)));
+            .or_else(|| {
+                state
+                    .signers
+                    .iter()
+                    .find(|s| s.email.eq_ignore_ascii_case(&signer.email))
+            });
         let Some(seen) = seen else {
             continue;
         };
@@ -387,7 +436,10 @@ async fn finish(mut leave: LeaveRequest, status: &str, action: &str) -> Result<(
 
 /// Sweep every request still waiting for signatures. Returns `(checked, finished)`; one failing
 /// envelope never stops the rest.
-pub async fn reconcile_all<P: SigningProvider>(config: &Documenso, provider: &P) -> Result<(usize, usize, Vec<String>)> {
+pub async fn reconcile_all<P: SigningProvider>(
+    config: &Documenso,
+    provider: &P,
+) -> Result<(usize, usize, Vec<String>)> {
     let waiting = LeaveRequest::query()
         .filter(LeaveRequest::status.eq(PENDING_SIGNATURE))
         .order_by(LeaveRequest::id)

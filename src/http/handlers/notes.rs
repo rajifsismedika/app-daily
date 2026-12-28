@@ -94,7 +94,7 @@ pub async fn index(
         None
     };
     let page_num = scope.page.unwrap_or(1).max(1);
-    let offset = ((page_num - 1) * 20) as u32;
+    let offset = (page_num - 1) * 20;
 
     let notes = get_notes_for_review(
         status.clone(),
@@ -168,7 +168,7 @@ pub async fn store(
     Valid(input): Valid<CreateNoteInput>,
 ) -> laravel::Result<Redirect> {
     let note = create_note(user.id as i64, input.kind, input.title, input.detail, input.occurred_at).await?;
-    Ok(Redirect::to(&format!("/notes/{}", note.id)).with("success", "Catatan berhasil dibuat"))
+    Ok(Redirect::to(format!("/notes/{}", note.id)).with("success", "Catatan berhasil dibuat"))
 }
 
 /// POST /notes/{id}/submit — submit draft untuk verifikasi (pemilik)
@@ -182,7 +182,7 @@ pub async fn submit(
         .authorize()?;
 
     let note = submit_note(input.note_id, user.id as i64).await?;
-    Ok(Redirect::to(&format!("/notes/{}", note.id)).with("success", "Catatan disubmit untuk verifikasi"))
+    Ok(Redirect::to(format!("/notes/{}", note.id)).with("success", "Catatan disubmit untuk verifikasi"))
 }
 
 /// POST /notes/{id}/verify — verifikasi catatan (Lead)
@@ -196,7 +196,7 @@ pub async fn verify(
         .authorize()?;
 
     let note = verify_note(input.note_id, user.id as i64).await?;
-    Ok(Redirect::to(&format!("/notes/{}", note.id)).with("success", "Catatan diverifikasi"))
+    Ok(Redirect::to(format!("/notes/{}", note.id)).with("success", "Catatan diverifikasi"))
 }
 
 /// POST /notes/{id}/reject — tolak catatan (Lead)
@@ -210,7 +210,7 @@ pub async fn reject(
         .authorize()?;
 
     let note = reject_note(input.note_id, user.id as i64, input.reject_reason).await?;
-    Ok(Redirect::to(&format!("/notes/{}", note.id)).with("success", "Catatan ditolak"))
+    Ok(Redirect::to(format!("/notes/{}", note.id)).with("success", "Catatan ditolak"))
 }
 
 /// POST /notes/{id}/evidences — tambah bukti
@@ -231,7 +231,7 @@ pub async fn add_evidence(
         input.label,
     )
     .await?;
-    Ok(Redirect::to(&format!("/notes/{}", input.note_id)).with("success", "Bukti ditambahkan"))
+    Ok(Redirect::to(format!("/notes/{}", input.note_id)).with("success", "Bukti ditambahkan"))
 }
 
 /// DELETE /notes/{id}/evidences/{evidence_id} — hapus bukti
@@ -266,7 +266,7 @@ pub async fn backfill(
         input.occurred_at,
     )
     .await?;
-    Ok(Redirect::to(&format!("/notes/{}", note.id)).with("success", "Catatan backfill dibuat"))
+    Ok(Redirect::to(format!("/notes/{}", note.id)).with("success", "Catatan backfill dibuat"))
 }
 
 /// GET /notes/kinds — list jenis catatan (untuk dropdown)
@@ -291,7 +291,7 @@ pub async fn audit_events(
     let target_id = scope.target_id;
     let actor_id = scope.actor_id;
     let page_num = scope.page.unwrap_or(1).max(1);
-    let offset = ((page_num - 1) * 20) as u32;
+    let offset = (page_num - 1) * 20;
 
     let mut query = AuditEvent::query().order_by(AuditEvent::created_at.desc());
 

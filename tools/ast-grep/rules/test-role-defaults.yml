@@ -1,0 +1,13 @@
+id: test-role-defaults
+language: rust
+severity: error
+message: >-
+    Assert a role's default permissions against AppRole::permissions() (wrap it in sorted_names),
+    never a literal vector, so adding or removing a permission fails here first.
+note: Role defaults live in src/actions/roles.rs (AppRole::permissions).
+rule:
+    # A regex, so a trailing assert message or line breaks cannot slip past.
+    kind: macro_invocation
+    regex: ^assert_eq!\s*\(\s*permission_names\([^()]*\)(\s*\.await)?\s*,\s*vec!\s*\[\s*"
+files:
+    - tests/**

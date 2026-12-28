@@ -25,7 +25,10 @@ fn credentials(config: &Documenso) -> Result<(String, String), String> {
 
 /// `https://host/api/v2` -> `https://host`; signing pages live at `<origin>/sign/<token>`.
 fn origin(base: &str) -> String {
-    base.split_once("/api/").map_or(base, |(origin, _)| origin).trim_end_matches('/').to_string()
+    base.split_once("/api/")
+        .map_or(base, |(origin, _)| origin)
+        .trim_end_matches('/')
+        .to_string()
 }
 
 fn request_payload(request: &EnvelopeRequest) -> serde_json::Value {
@@ -118,28 +121,39 @@ fn status_of(raw: &str) -> EnvelopeStatus {
 }
 
 /// Map a transport/HTTP result to an outcome, or hand the response back when it is a success.
-fn classify<T>(
-    result: Result<client::Response, client::Error>,
-    what: &str,
-) -> Result<client::Response, Outcome<T>> {
+fn classify<T>(result: Result<client::Response, client::Error>, what: &str) -> Result<client::Response, Outcome<T>> {
     let response = match result {
         Ok(response) => response,
         Err(client::Error::Connection(error)) if error.is_timeout() => {
             return Err(Outcome::Unknown(format!("Documenso timeout ({what}): {error}")));
         }
-        Err(error) => return Err(Outcome::Unreachable(format!("Documenso tidak terjangkau ({what}): {error}"))),
+        Err(error) => {
+            return Err(Outcome::Unreachable(format!(
+                "Documenso tidak terjangkau ({what}): {error}"
+            )));
+        }
     };
     if response.server_error() {
-        return Err(Outcome::Unknown(format!("Documenso {} ({what}) {}", response.status(), excerpt(&response.text()))));
+        return Err(Outcome::Unknown(format!(
+            "Documenso {} ({what}) {}",
+            response.status(),
+            excerpt(&response.text())
+        )));
     }
     if !response.successful() {
-        return Err(Outcome::Rejected(format!("Documenso {} ({what}) {}", response.status(), excerpt(&response.text()))));
+        return Err(Outcome::Rejected(format!(
+            "Documenso {} ({what}) {}",
+            response.status(),
+            excerpt(&response.text())
+        )));
     }
     Ok(response)
 }
 
 async fn get_envelope(base: &str, token: &str, envelope_id: &str) -> Result<Envelope, Outcome<()>> {
-    let got = client::get(&format!("{base}/envelope/{envelope_id}")).header("authorization", token).await;
+    let got = client::get(format!("{base}/envelope/{envelope_id}"))
+        .header("authorization", token)
+        .await;
     match classify::<()>(got, "get") {
         Ok(response) => response
             .json::<Envelope>()
@@ -195,7 +209,7 @@ impl SigningProvider for DocumensoSigning {
         let Some(item) = envelope.items.first() else {
             return Outcome::Rejected("Envelope tidak punya dokumen".to_string());
         };
-        let got = client::get(&format!("{base}/envelope/item/{}/download?version=signed", item.id))
+        let got = client::get(format!("{base}/envelope/item/{}/download?version=signed", item.id))
             .header("authorization", &token)
             .await;
         match classify::<Vec<u8>>(got, "download") {
@@ -212,9 +226,12 @@ impl SigningProvider for DocumensoSigning {
         };
         let payload = request_payload(request).to_string();
 
-        let sent = client::post(&format!("{base}/envelope/create"))
+        let sent = client::post(format!("{base}/envelope/create"))
             .header("authorization", &token)
-            .attach("files", Attachment::from_data(request.pdf.clone(), "form-cuti.pdf").mime("application/pdf"))
+            .attach(
+                "files",
+                Attachment::from_data(request.pdf.clone(), "form-cuti.pdf").mime("application/pdf"),
+            )
             .form([("payload", payload.as_str())])
             .await;
         let response = match classify::<String>(sent, "create") {
@@ -223,7 +240,9 @@ impl SigningProvider for DocumensoSigning {
         };
         match response.json::<Created>() {
             Ok(created) => Outcome::Done(created.id),
-            Err(error) => Outcome::Unknown(format!("Documenso membuat envelope tetapi balasan tidak terbaca: {error}")),
+            Err(error) => Outcome::Unknown(format!(
+                "Documenso membuat envelope tetapi balasan tidak terbaca: {error}"
+            )),
         }
     }
 
@@ -233,7 +252,9 @@ impl SigningProvider for DocumensoSigning {
             Err(message) => return Outcome::Rejected(message),
         };
         let get = || async {
-            let got = client::get(&format!("{base}/envelope/{envelope_id}")).header("authorization", &token).await;
+            let got = client::get(format!("{base}/envelope/{envelope_id}"))
+                .header("authorization", &token)
+                .await;
             classify::<Vec<SignerLink>>(got, "get").and_then(|response| {
                 response
                     .json::<Envelope>()
@@ -248,7 +269,7 @@ impl SigningProvider for DocumensoSigning {
 
         // A retry after a lost reply finds the envelope already sent; only a draft needs distributing.
         let envelope = if envelope.status == "DRAFT" {
-            let sent = client::post(&format!("{base}/envelope/distribute"))
+            let sent = client::post(format!("{base}/envelope/distribute"))
                 .header("authorization", &token)
                 .json(json!({ "envelopeId": envelope_id }))
                 .await;

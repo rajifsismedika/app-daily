@@ -9,18 +9,17 @@ use crate::integration::taskmgr::TaskMgrWeb;
 use crate::models::{
     ALREADY_EXISTS, ExternalRef, NEEDS_CHECK, QUEUED, SENT, STATUSES, TaskCache, User, WorklogEntry, WorklogEntryPolicy,
 };
-use laravel::auth::{Access, Authenticated, policy};
+use laravel::auth::Authenticated;
 use laravel::config::Section;
-use laravel::db::{self, Builder, Condition, col};
 use laravel::head::{self, Head};
-use laravel::http::{Json, Response};
+use laravel::http::Json;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::{Valid, invalid};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use spatie_permission::permission_to;
 

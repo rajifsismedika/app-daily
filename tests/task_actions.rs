@@ -168,8 +168,11 @@ impl DevDoneGateway for FakeTakeover {
 #[derive(Clone)]
 struct FakeAssign {
     outcome: WebAssignOutcome,
-    calls: Arc<Mutex<Vec<(String, String, String, String)>>>,
+    calls: AssignCalls,
 }
+
+/// Session, task id, target user and actor each assignment post was made with.
+type AssignCalls = Arc<Mutex<Vec<(String, String, String, String)>>>;
 
 impl FakeAssign {
     fn replying(outcome: WebAssignOutcome) -> Self {

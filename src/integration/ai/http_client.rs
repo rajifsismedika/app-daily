@@ -95,10 +95,10 @@ fn parse_chat_body(body: &str) -> Result<ChatCompletionResponse> {
         let Ok(chunk) = serde_json::from_str::<serde_json::Value>(payload) else {
             continue;
         };
-        if model.is_empty() {
-            if let Some(name) = chunk["model"].as_str() {
-                model = name.to_string();
-            }
+        if model.is_empty()
+            && let Some(name) = chunk["model"].as_str()
+        {
+            model = name.to_string();
         }
         let choice = &chunk["choices"][0];
         if let Some(text) = choice["delta"]["content"]

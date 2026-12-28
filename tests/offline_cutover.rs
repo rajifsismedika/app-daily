@@ -36,19 +36,6 @@ fn taskmgr() -> TaskMgr {
     }
 }
 
-async fn member() -> User {
-    sync_roles_and_permissions().await.expect("roles synced");
-
-    let user = User::factory()
-        .taskmgr("dev.user")
-        .state(|user, _| user.level("anggota"))
-        .create()
-        .await
-        .expect("user created");
-    user.assign_role("anggota").await.expect("role assigned");
-    user
-}
-
 async fn product() {
     let mut product = Product::factory().create().await.expect("product");
     update!(product {

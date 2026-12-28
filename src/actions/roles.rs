@@ -201,7 +201,10 @@ pub async fn sync_role_permissions(actor_id: i64, role_name: &str, names: Vec<St
             else {
                 continue;
             };
-            if role_permission_names(&registrar, &other_role).await?.contains(&"roles.manage".to_string()) {
+            if role_permission_names(&registrar, &other_role)
+                .await?
+                .contains(&"roles.manage".to_string())
+            {
                 keeps_access = true;
                 break;
             }

@@ -1,0 +1,39 @@
+id: integration-boundary
+language: rust
+severity: error
+message: >-
+    Only src/actions, src/console and src/integration may import src/integration. A handler or model
+    reaches TaskMgr, Documenso or the AI provider through a domain action instead.
+note: See AGENTS.md "Integration Boundaries" and docs/design/integration-architecture.md.
+rule:
+    any:
+        - pattern: crate::integration
+        # Grouped form: `use crate::{integration::.., models::..};`
+        - regex: ^integration\b
+          any:
+              - kind: identifier
+              - kind: scoped_identifier
+              - kind: scoped_use_list
+              - kind: use_as_clause
+              - kind: use_wildcard
+          inside:
+              kind: use_list
+              inside:
+                  kind: scoped_use_list
+                  has:
+                      field: path
+                      regex: ^crate$
+ignores:
+    # Sibling checkouts of other branches; their code is linted when their own branch runs this.
+    - worktrees/**
+    - src/actions/**
+    - src/console/**
+    - src/integration/**
+    - tests/**
+    # Legacy handlers that still call a client inline. Move the call into src/actions and delete the
+    # line from this list; never add a new handler here.
+    - src/http/handlers/session.rs
+    - src/http/handlers/supports.rs
+    - src/http/handlers/ai.rs
+    - src/http/handlers/tasks.rs
+    - src/http/handlers/worklogs.rs

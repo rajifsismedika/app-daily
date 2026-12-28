@@ -10,7 +10,9 @@ use laravel::console::{Console, command};
 #[command("leave:reconcile")]
 pub async fn reconcile(documenso: Section<Documenso>, console: &mut Console) -> laravel::Result<u8> {
     let (checked, finished, errors) = reconcile_all(&documenso, &DocumensoSigning).await?;
-    console.info(format!("Cuti menunggu tanda tangan: {checked} dicek, {finished} berubah status."));
+    console.info(format!(
+        "Cuti menunggu tanda tangan: {checked} dicek, {finished} berubah status."
+    ));
     for error in &errors {
         console.warn(error.clone());
     }

@@ -203,26 +203,25 @@ pub async fn carry_over(week: Date, employee_id: i64) -> Result<Vec<PlanItem>> {
         seen.push(key);
 
         // The carried row is re-planned in the new week, so its execution and done dates start empty.
-        let carried = 
-            laravel::model::create!(PlanItem {
-                week: target,
-                employee_id,
-                product_code: source.product_code,
-                title: source.title,
-                exec_date: None::<Date>,
-                priority: source.priority,
-                is_adhoc: source.is_adhoc,
-                carry_over: true,
-                first_planned: source.first_planned,
-                blocker: source.blocker,
-                status: source.status,
-                done_date: None::<Date>,
-                origin: source.origin,
-                created_by_employee_id: source.created_by_employee_id,
-                backfilled_at: None::<Timestamp>,
-                backfilled_by_employee_id: None::<i64>,
-            })
-            .await?;
+        let carried = laravel::model::create!(PlanItem {
+            week: target,
+            employee_id,
+            product_code: source.product_code,
+            title: source.title,
+            exec_date: None::<Date>,
+            priority: source.priority,
+            is_adhoc: source.is_adhoc,
+            carry_over: true,
+            first_planned: source.first_planned,
+            blocker: source.blocker,
+            status: source.status,
+            done_date: None::<Date>,
+            origin: source.origin,
+            created_by_employee_id: source.created_by_employee_id,
+            backfilled_at: None::<Timestamp>,
+            backfilled_by_employee_id: None::<i64>,
+        })
+        .await?;
 
         // The carried row stays the same piece of work, so it keeps following the same task.
         for reference in ExternalRef::query()

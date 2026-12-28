@@ -325,9 +325,7 @@ pub async fn period_summary(period: &str, employee_ids: Option<&[i64]>) -> Resul
             let hours = worklogs
                 .iter()
                 .filter(|row| row.employee_id == id)
-                .fold("0.00".parse::<Decimal>().expect("zero decimal"), |sum, row| {
-                    sum + &row.hours
-                });
+                .fold(Decimal::from(0).with_scale(2), |sum, row| sum + &row.hours);
 
             let mut note_counts: BTreeMap<String, i64> = NOTE_KINDS.iter().map(|kind| (kind.to_string(), 0)).collect();
             for note in notes.iter().filter(|note| note.employee_id == id) {

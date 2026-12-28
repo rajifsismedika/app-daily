@@ -3,8 +3,8 @@ use laravel::http::middleware::Timeout;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    ai, assessments, backfill, cutover, employee_watch, employees, home, leave, notes, periods, plans, products, roles, session,
-    supports, tasks, welcome, worklogs,
+    ai, assessments, backfill, cutover, employee_watch, employees, home, leave, notes, periods, plans, products, roles,
+    session, supports, tasks, welcome, worklogs,
 };
 use crate::routes::api::employees_list;
 

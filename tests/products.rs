@@ -383,7 +383,11 @@ async fn products_pull_master_creates_catalog_sync_run(app: Application) {
 async fn a_lead_pulls_only_the_module_master_and_a_member_cannot(app: Application) {
     let lead = create_lead_user().await;
     sync_roles_and_permissions().await.expect("roles synced");
-    let member = User::factory().taskmgr("member.user").create().await.expect("member created");
+    let member = User::factory()
+        .taskmgr("member.user")
+        .create()
+        .await
+        .expect("member created");
 
     let http = client::fake()
         .with(
@@ -402,7 +406,10 @@ async fn a_lead_pulls_only_the_module_master_and_a_member_cannot(app: Applicatio
             ]),
         );
 
-    app.post("/products/pull-modules").acting_as(&member).await.assert_status(404);
+    app.post("/products/pull-modules")
+        .acting_as(&member)
+        .await
+        .assert_status(404);
     http.assert_sent_count(0);
 
     app.post("/products/pull-modules")
@@ -462,7 +469,11 @@ async fn a_member_batch_syncs_selected_products_but_cannot_use_the_lead_only_end
         .await
         .assert_redirect_back()
         .assert_session_has("success", "Memulai sinkronisasi untuk 1 produk.");
-    assert_eq!(queue.pushed::<SyncProductJob>().len(), 1, "one sync job per selected product");
+    assert_eq!(
+        queue.pushed::<SyncProductJob>().len(),
+        1,
+        "one sync job per selected product"
+    );
 
     // The rest of the product management surface stays Lead-only.
     app.post("/products/pull").acting_as(&user).await.assert_status(404);

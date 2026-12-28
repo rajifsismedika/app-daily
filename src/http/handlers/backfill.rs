@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::actions::assessments::{ASSESSMENT_DIMENSIONS, upsert_assessment};
+use crate::actions::assessments::{ASSESSMENT_DIMENSIONS, AssessmentInput, upsert_assessment};
 use crate::actions::notes::NOTE_KINDS_LIST;
 use crate::actions::plan::{self, PlanFields, week_start};
 use crate::actions::team;
@@ -206,13 +206,15 @@ pub async fn store_assessment(
 
     let lead_id = user.id as i64;
     upsert_assessment(
-        form.employee_id,
-        form.period.trim().to_string(),
-        form.dimension.clone(),
-        form.positive_feedback,
-        form.total_feedback,
-        form.note.clone(),
-        form.source.clone(),
+        AssessmentInput {
+            employee_id: form.employee_id,
+            period: form.period.trim().to_string(),
+            dimension: form.dimension.clone(),
+            positive_feedback: form.positive_feedback,
+            total_feedback: form.total_feedback,
+            note: form.note.clone(),
+            source: form.source.clone(),
+        },
         lead_id,
         Some(lead_id),
     )

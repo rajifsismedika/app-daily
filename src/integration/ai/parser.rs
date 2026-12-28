@@ -75,22 +75,25 @@ fn extract_json_array(response: &str) -> Result<String> {
             start + 3
         };
 
-        if let Some(end) = trimmed[content_start..].find("```") {
-            let candidate = &trimmed[content_start..content_start + end].trim();
-            if candidate.starts_with('[') && candidate.ends_with(']') {
-                return Ok(candidate.to_string());
-            }
+        let fenced = trimmed[content_start..]
+            .find("```")
+            .map(|end| trimmed[content_start..content_start + end].trim());
+        if let Some(candidate) = fenced
+            && candidate.starts_with('[')
+            && candidate.ends_with(']')
+        {
+            return Ok(candidate.to_string());
         }
     }
 
     // Fallback: find first [ and last ]
-    if let (Some(first), Some(last)) = (trimmed.find('['), trimmed.rfind(']')) {
-        if first < last {
-            let candidate = &trimmed[first..=last];
-            // Quick validation - must be valid JSON array
-            if serde_json::from_str::<Vec<serde_json::Value>>(candidate).is_ok() {
-                return Ok(candidate.to_string());
-            }
+    if let (Some(first), Some(last)) = (trimmed.find('['), trimmed.rfind(']'))
+        && first < last
+    {
+        let candidate = &trimmed[first..=last];
+        // Quick validation - must be valid JSON array
+        if serde_json::from_str::<Vec<serde_json::Value>>(candidate).is_ok() {
+            return Ok(candidate.to_string());
         }
     }
 
@@ -100,10 +103,10 @@ fn extract_json_array(response: &str) -> Result<String> {
         if let Some(arr) = value.as_array() {
             return Ok(serde_json::Value::Array(arr.clone()).to_string());
         }
-        if let Some(obj) = value.as_object() {
-            if let Some(arr) = obj.values().find(|v| v.is_array()) {
-                return Ok(arr.to_string());
-            }
+        if let Some(obj) = value.as_object()
+            && let Some(arr) = obj.values().find(|v| v.is_array())
+        {
+            return Ok(arr.to_string());
         }
     }
 

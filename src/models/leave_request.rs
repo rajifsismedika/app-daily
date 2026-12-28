@@ -22,7 +22,16 @@ pub const DECLINED: &str = "declined";
 pub const CANCELLED: &str = "cancelled";
 pub const FAILED: &str = "failed";
 
-pub const STATUSES: [&str; 8] = [DRAFT, CONFIRMED, SENDING, PENDING_SIGNATURE, COMPLETED, DECLINED, CANCELLED, FAILED];
+pub const STATUSES: [&str; 8] = [
+    DRAFT,
+    CONFIRMED,
+    SENDING,
+    PENDING_SIGNATURE,
+    COMPLETED,
+    DECLINED,
+    CANCELLED,
+    FAILED,
+];
 
 pub fn leave_type_label(code: &str) -> &'static str {
     LEAVE_TYPES.iter().find(|(c, _)| *c == code).map_or("", |(_, l)| l)

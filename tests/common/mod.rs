@@ -1,6 +1,9 @@
 //! Shared fake for the TaskMgr worklog web form: it answers like the real card does, so tests
 //! exercise the proof the app reads out of the card instead of a bare "sent".
-#![allow(dead_code)]
+#![expect(
+    dead_code,
+    reason = "the shared fake exposes helpers that only some test crates call"
+)]
 
 use std::sync::{Arc, Mutex};
 

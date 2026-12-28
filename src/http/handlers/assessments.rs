@@ -1,8 +1,8 @@
 //! HTTP handlers for Assessments (Penilaian Atasan)
 
 use crate::actions::assessments::{
-    ASSESSMENT_DIMENSIONS, ASSESSMENT_SOURCES, delete_assessment, get_assessment_periods, get_assessments_for_period,
-    upsert_assessment,
+    ASSESSMENT_DIMENSIONS, ASSESSMENT_SOURCES, AssessmentInput, delete_assessment, get_assessment_periods,
+    get_assessments_for_period, upsert_assessment,
 };
 use crate::actions::team;
 use crate::models::assessment::AssessmentPolicy;
@@ -123,19 +123,21 @@ pub async fn store(user: Authenticated<User>, Valid(input): Valid<UpsertAssessme
         .authorize()?;
 
     upsert_assessment(
-        input.employee_id,
-        input.period.clone(),
-        input.dimension.clone(),
-        input.positive_feedback,
-        input.total_feedback,
-        input.note,
-        input.source,
+        AssessmentInput {
+            employee_id: input.employee_id,
+            period: input.period.clone(),
+            dimension: input.dimension.clone(),
+            positive_feedback: input.positive_feedback,
+            total_feedback: input.total_feedback,
+            note: input.note,
+            source: input.source,
+        },
         user.id as i64,
         None,
     )
     .await?;
 
-    Ok(Redirect::to(&format!("/assessments?period={}", input.period)).with("success", "Penilaian disimpan"))
+    Ok(Redirect::to(format!("/assessments?period={}", input.period)).with("success", "Penilaian disimpan"))
 }
 
 #[laravel::query]

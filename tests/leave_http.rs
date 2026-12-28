@@ -10,7 +10,11 @@ use spatie_permission::HasRoles;
 
 async fn user_with_role(name: &str, role: &'static str) -> User {
     sync_roles_and_permissions().await.expect("roles synced");
-    let user = User::factory().taskmgr(&name.to_lowercase()).create().await.expect("user");
+    let user = User::factory()
+        .taskmgr(&name.to_lowercase())
+        .create()
+        .await
+        .expect("user");
     user.assign_role(role).await.expect("role assigned");
     user
 }
@@ -49,7 +53,10 @@ fn fields() -> LeaveFields {
         notes: "Liburan".into(),
         destination: "Bali".into(),
         leave_phone: "081".into(),
-        handover: vec![HandoverRow { description: "Handle bug".into(), due_date: date(2026, 12, 28) }],
+        handover: vec![HandoverRow {
+            description: "Handle bug".into(),
+            due_date: date(2026, 12, 28),
+        }],
     }
 }
 
@@ -80,7 +87,12 @@ async fn draft_needs_profile_and_uses_team_lead_as_supervisor(_app: Application)
     let lead = user_with_role("Boss", "lead").await;
     let me = user_with_role("Me", "anggota").await;
     let id = me.id as i64;
-    create!(TeamMember { lead_id: lead.id as i64, employee_id: id }).await.unwrap();
+    create!(TeamMember {
+        lead_id: lead.id as i64,
+        employee_id: id
+    })
+    .await
+    .unwrap();
 
     assert!(leave::create_draft(id, fields()).await.is_err(), "no profile yet");
 
@@ -92,7 +104,11 @@ async fn draft_needs_profile_and_uses_team_lead_as_supervisor(_app: Application)
     blank.supervisor_name = String::new();
     blank.supervisor_email = String::new();
     let draft = leave::create_draft(id, blank).await.unwrap();
-    assert_eq!((draft.supervisor_name, draft.supervisor_email), (lead.name.clone(), lead.email.clone()), "blank falls back to Lead");
+    assert_eq!(
+        (draft.supervisor_name, draft.supervisor_email),
+        (lead.name.clone(), lead.email.clone()),
+        "blank falls back to Lead"
+    );
     assert_eq!(leave::supervisor_for(id).await.unwrap().unwrap().id, lead.id);
     assert_eq!(draft.total_days, 2);
     assert_eq!(draft.return_date, date(2026, 12, 30));
@@ -155,7 +171,9 @@ async fn only_owner_or_lead_sees_a_request_and_sent_drafts_are_locked(app: Appli
     app.get(&url).acting_as(&other).await.assert_not_found();
 
     let mut sent = LeaveRequest::find(draft.id).await.unwrap().unwrap();
-    laravel::model::update! { sent { status: "pending_signature".to_string() } }.await.unwrap();
+    laravel::model::update! { sent { status: "pending_signature".to_string() } }
+        .await
+        .unwrap();
     app.get(format!("{url}/edit")).acting_as(&me).await.assert_forbidden();
 }
 

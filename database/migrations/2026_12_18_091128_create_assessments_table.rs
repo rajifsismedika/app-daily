@@ -30,7 +30,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .comment("Sumber: manual / ai");
             table.timestamps();
 
-            table.unique(&["employee_id", "period", "dimension"]);
+            table.unique(["employee_id", "period", "dimension"]);
             table.index("period");
             table.index("dimension");
         })

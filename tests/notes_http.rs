@@ -243,7 +243,10 @@ async fn a_lead_level_staff_cannot_read_or_verify_another_employees_note(app: Ap
     let id = draft(&owner).await;
     submit_note(id, owner.id as i64).await.expect("submitted");
 
-    app.get(format!("/notes/{id}")).acting_as(&staff).await.assert_not_found();
+    app.get(format!("/notes/{id}"))
+        .acting_as(&staff)
+        .await
+        .assert_not_found();
     app.post(format!("/notes/{id}/verify"))
         .acting_as(&staff)
         .form([("note_id", id.to_string())])

@@ -114,7 +114,7 @@ pub async fn dashboard(employee_id: i64, is_lead: bool, visible: Option<&[i64]>)
         .filter(WorklogEntry::status.ne(CANCELLED))
         .get()
         .await?;
-    let zero = || "0.00".parse::<Decimal>().expect("zero decimal");
+    let zero = || Decimal::from(0).with_scale(2);
     let hours_week = worklogs.iter().fold(zero(), |sum, row| sum + &row.hours);
     let hours_today = worklogs
         .iter()

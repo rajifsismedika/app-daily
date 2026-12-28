@@ -13,10 +13,10 @@ use laravel::head::{self, Head};
 use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use serde_json::json;
 use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::Valid;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use spatie_permission::permission_to;
 
 const EXPORT_LIMIT: u64 = 10_000;
@@ -192,7 +192,7 @@ fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<
         .cloned()
         .collect();
     let search_term = filters.search();
-    let reported_from = filters.reported_from.map(|date| day_start(date)).transpose()?;
+    let reported_from = filters.reported_from.map(day_start).transpose()?;
     let reported_to_exclusive = filters
         .reported_to
         .map(|date| date.tomorrow().map_err(laravel::Error::from).and_then(day_start))
@@ -248,15 +248,15 @@ fn apply_filters(filters: &TaskFilters, tasks: &[TaskCache]) -> laravel::Result<
 
             // Date range filter (inclusive of the whole `reported_to` day)
             let reported_at = task.reported_at.unwrap_or(task.created_at);
-            if let Some(from) = reported_from {
-                if reported_at < from {
-                    return false;
-                }
+            if let Some(from) = reported_from
+                && reported_at < from
+            {
+                return false;
             }
-            if let Some(exclusive) = reported_to_exclusive {
-                if reported_at >= exclusive {
-                    return false;
-                }
+            if let Some(exclusive) = reported_to_exclusive
+                && reported_at >= exclusive
+            {
+                return false;
             }
 
             true
@@ -289,12 +289,11 @@ fn include_parent_tasks(matching: &[TaskCache], all_tasks: &[TaskCache]) -> lara
 
     // Walk up parent chain for each matching task
     while let Some(external_id) = queue.pop() {
-        if let Some(task) = task_map.get(&external_id) {
-            if let Some(parent_id) = &task.parent_external_id {
-                if included.insert(parent_id.clone()) {
-                    queue.push(parent_id.clone());
-                }
-            }
+        if let Some(task) = task_map.get(&external_id)
+            && let Some(parent_id) = &task.parent_external_id
+            && included.insert(parent_id.clone())
+        {
+            queue.push(parent_id.clone());
         }
     }
 
@@ -866,13 +865,11 @@ pub async fn detail(
                 cached_at: None,
             })))
         }
-        Ok(None) => {
-            // TaskMgr says task doesn't exist - don't fall back to cache
-            return Ok(unavailable_response(
-                "Task tidak ditemukan di TaskManager",
-                assignment_events,
-            ));
-        }
+        // TaskMgr says task doesn't exist - don't fall back to cache
+        Ok(None) => Ok(unavailable_response(
+            "Task tidak ditemukan di TaskManager",
+            assignment_events,
+        )),
         Err(error) => {
             // TaskMgr unreachable - try cache fallback
             tracing::warn!(%error, %external_id, "TaskMgr task detail could not be loaded; attempting cache fallback");

@@ -397,7 +397,7 @@ async fn apply_dev_done(external_id: &str, actor_user_id: &str, outbox_id: i64) 
     laravel::model::update! {
         cache {
             status: "DEV_DONE".to_string(),
-            dev_done_at: Some(now.clone()),
+            dev_done_at: Some(now),
             taken_by_user_id: Some(actor_user_id.to_string()),
             synced_at: Some(now),
         }

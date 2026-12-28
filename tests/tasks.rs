@@ -484,13 +484,7 @@ async fn child_tasks_appear_under_parent_in_tree(app: Application) {
     task_row(&alpha.product_code, "TSK-PARENT", "OPEN", "Parent Task").await;
     task_row_with_parent(&alpha.product_code, "TSK-CHILD", "TSK-PARENT", "OPEN", "Child Task").await;
 
-    // Debug - use a simple test to verify tree structure
     let response = app.get("/tasks").acting_as(&user).await;
-
-    // Get the raw response body for debugging
-    let text = response.text();
-    eprintln!("Raw response: {}", text);
-
     response
         .assert_inertia()
         .component("Tasks/Index")
@@ -618,7 +612,11 @@ async fn can_add_to_plan_prop_follows_the_plans_create_permission(app: Applicati
         .component("Tasks/Index")
         .equals("can_add_to_plan", false);
 
-    let lead = User::factory().taskmgr("lead.user").create().await.expect("user created");
+    let lead = User::factory()
+        .taskmgr("lead.user")
+        .create()
+        .await
+        .expect("user created");
     lead.assign_role("lead").await.expect("role assigned");
     app.get("/tasks")
         .acting_as(&lead)

@@ -4,7 +4,7 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 use spatie_permission::HasRoles;
 
-use app::actions::roles::{sync_role_permissions, sync_roles_and_permissions};
+use app::actions::roles::{AppRole, sync_role_permissions, sync_roles_and_permissions};
 use app::models::{AuditEvent, User};
 
 async fn user_with_role(name: &str, role: &'static str) -> User {
@@ -19,6 +19,13 @@ async fn user_with_role(name: &str, role: &'static str) -> User {
         .expect("user");
     user.assign_role(role).await.expect("role assigned");
     user
+}
+
+/// Permission codes in the order `permission_names` returns them.
+fn sorted_names(codes: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = codes.iter().map(|code| code.to_string()).collect();
+    names.sort();
+    names
 }
 
 /// Every grant the user ends up with, including the ones inherited from their role.
@@ -97,11 +104,17 @@ async fn a_lead_replaces_a_roles_permissions_through_the_page(app: Application) 
     app.put("/roles/anggota")
         .acting_as(&lead)
         .from("/roles")
-        .form([("permissions[]", "evidence.verify"), ("permissions[]", "tasks.takeover")])
+        .form([
+            ("permissions[]", "evidence.verify"),
+            ("permissions[]", "tasks.takeover"),
+        ])
         .await
         .assert_redirect_back();
 
-    assert_eq!(permission_names(&member).await, vec!["evidence.verify", "tasks.takeover"]);
+    assert_eq!(
+        permission_names(&member).await,
+        sorted_names(&["evidence.verify", "tasks.takeover"])
+    );
     // The Lead role is untouched.
     assert!(permission_names(&lead).await.contains(&"roles.manage".to_string()));
 
@@ -126,7 +139,33 @@ async fn an_unknown_permission_is_refused_and_the_role_is_untouched(_app: Applic
     assert!(error.to_string().contains("Izin tidak dikenal"), "{error}");
 
     let member = user_with_role("Member", "anggota").await;
-    assert_eq!(permission_names(&member).await, vec!["products.sync", "tasks.takeover"]);
+    assert_eq!(
+        permission_names(&member).await,
+        sorted_names(AppRole::Anggota.permissions())
+    );
+}
+
+/// The role seeder gives each role exactly what `AppRole::permissions` declares, so a permission
+/// added or removed there fails here first.
+#[laravel::test]
+async fn seeded_roles_carry_the_app_role_permissions(_app: Application) {
+    sync_roles_and_permissions().await.expect("roles seeded");
+
+    for role in [AppRole::Anggota, AppRole::Lead] {
+        let user = User::factory()
+            .taskmgr(&format!("seed.{}", role.name()))
+            .create()
+            .await
+            .expect("user");
+        user.assign_role(role.name()).await.expect("role assigned");
+
+        assert_eq!(
+            permission_names(&user).await,
+            sorted_names(role.permissions()),
+            "role {} seeded permissions",
+            role.name()
+        );
+    }
 }
 
 #[laravel::test]

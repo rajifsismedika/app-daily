@@ -27,7 +27,17 @@ pub struct Cells {
 }
 
 const MONTHS: [&str; 12] = [
-    "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November",
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
     "Desember",
 ];
 
@@ -92,7 +102,13 @@ pub fn cells(data: &DocumentData) -> Cells {
 
     put("G8", p.full_name.clone());
     put("O8", p.nip.clone());
-    put("O9", p.office_phone.clone().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "-".into()));
+    put(
+        "O9",
+        p.office_phone
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "-".into()),
+    );
     put("G10", p.birth_place.clone());
     put("O10", p.phone.clone());
     put("G11", short_date(p.birth_date));
@@ -171,7 +187,9 @@ fn set_cell(xml: &str, cell: &str, text: &str) -> Result<String> {
 }
 
 fn set_cells(xml: &str, values: &[(String, String)]) -> Result<String> {
-    values.iter().try_fold(xml.to_string(), |xml, (cell, text)| set_cell(&xml, cell, text))
+    values
+        .iter()
+        .try_fold(xml.to_string(), |xml, (cell, text)| set_cell(&xml, cell, text))
 }
 
 fn number_after(segment: &str, tag: &str) -> Option<u32> {
@@ -188,7 +206,10 @@ fn set_name_boxes(xml: &str, boxes: &[((u32, u32), String)]) -> String {
                 return segment.to_string();
             }
             let key = (number_after(segment, "<xdr:col>"), number_after(segment, "<xdr:row>"));
-            let text = boxes.iter().find(|((c, r), _)| key == (Some(*c), Some(*r))).map(|(_, t)| t);
+            let text = boxes
+                .iter()
+                .find(|((c, r), _)| key == (Some(*c), Some(*r)))
+                .map(|(_, t)| t);
             match text {
                 Some(text) => {
                     let run = format!("<a:r><a:rPr lang=\"en\" sz=\"1100\"/><a:t>{}</a:t></a:r>", escape(text));
@@ -217,7 +238,10 @@ fn merge_due_dates(xml: &str, values: &[(String, String)]) -> String {
     };
     let merges: String = rows.iter().map(|r| format!("<mergeCell ref=\"N{r}:R{r}\"/>")).collect();
     let mut out = format!("{}{merges}{}", &xml[..at], &xml[at..]);
-    out.replace_range(count + 19..count + 19 + old.to_string().len(), &(old + rows.len()).to_string());
+    out.replace_range(
+        count + 19..count + 19 + old.to_string().len(),
+        &(old + rows.len()).to_string(),
+    );
     out
 }
 
@@ -243,8 +267,14 @@ pub fn fill_xlsx(template: &[u8], cells: &Cells) -> Result<Vec<u8>> {
             }
             "xl/workbook.xml" => Some(
                 utf8(&bytes)?
-                    .replace("state=\"visible\" name=\"Form Cuti KMI\"", "state=\"hidden\" name=\"Form Cuti KMI\"")
-                    .replace("state=\"visible\" name=\"Form PTK KMI\"", "state=\"hidden\" name=\"Form PTK KMI\""),
+                    .replace(
+                        "state=\"visible\" name=\"Form Cuti KMI\"",
+                        "state=\"hidden\" name=\"Form Cuti KMI\"",
+                    )
+                    .replace(
+                        "state=\"visible\" name=\"Form PTK KMI\"",
+                        "state=\"hidden\" name=\"Form PTK KMI\"",
+                    ),
             ),
             "xl/drawings/drawing1.xml" => Some(set_name_boxes(&utf8(&bytes)?, &cells.name_boxes)),
             _ => None,
@@ -298,7 +328,10 @@ pub async fn generate_pdf(data: &DocumentData, out: &Path) -> Result<()> {
 
     // A private profile dir lets two conversions run at once.
     let status = tokio::process::Command::new("soffice")
-        .arg(format!("-env:UserInstallation=file://{}", work.join("profile").display()))
+        .arg(format!(
+            "-env:UserInstallation=file://{}",
+            work.join("profile").display()
+        ))
         .args(["--headless", "--convert-to", "pdf", "--outdir"])
         .arg(&work)
         .arg(work.join("form.xlsx"))

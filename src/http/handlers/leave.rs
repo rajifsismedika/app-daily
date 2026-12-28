@@ -1,8 +1,7 @@
 //! HTTP handlers for Cuti (`/leave`): list, draft form, reusable form profile.
 
 use crate::actions::leave::{
-    self, HandoverRow, LeaveFields, ProfileFields, leave_detail, leave_rows, profile_for,
-    save_profile, supervisor_json,
+    self, HandoverRow, LeaveFields, ProfileFields, leave_detail, leave_rows, profile_for, save_profile, supervisor_json,
 };
 use crate::actions::leave_signing::{queue_send, signers_of};
 use crate::actions::team;
@@ -11,8 +10,8 @@ use crate::models::leave_request::{DRAFT, LEAVE_TYPES, OFFICE_LOCATIONS, STATUSE
 use crate::models::leave_signer::PEMOHON;
 use crate::models::{LeaveRequest, LeaveRequestPolicy, User};
 use laravel::auth::Authenticated;
-use laravel::http::File;
 use laravel::head::{self, Head};
+use laravel::http::File;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
@@ -106,7 +105,10 @@ impl From<LeaveInput> for LeaveFields {
             handover: i
                 .handover_tasks
                 .into_iter()
-                .map(|r| HandoverRow { description: r.description, due_date: r.due_date })
+                .map(|r| HandoverRow {
+                    description: r.description,
+                    due_date: r.due_date,
+                })
                 .collect(),
         }
     }
@@ -186,7 +188,7 @@ pub async fn create(user: Authenticated<User>) -> laravel::Result<Page> {
 pub async fn store(user: Authenticated<User>, Valid(input): Valid<LeaveInput>) -> laravel::Result<Redirect> {
     require_request(&user).await?;
     let leave = leave::create_draft(user.id as i64, input.into()).await?;
-    Ok(Redirect::to(&format!("/leave/{}", leave.id)).with("success", "Draf cuti disimpan."))
+    Ok(Redirect::to(format!("/leave/{}", leave.id)).with("success", "Draf cuti disimpan."))
 }
 
 /// GET /leave/{leave_request}
@@ -199,7 +201,11 @@ pub async fn show(user: Authenticated<User>, leave: LeaveRequest) -> laravel::Re
         .await?
         .into_iter()
         .map(|s| {
-            let url = if owner && s.role == PEMOHON { s.signing_url.clone() } else { None };
+            let url = if owner && s.role == PEMOHON {
+                s.signing_url.clone()
+            } else {
+                None
+            };
             json!({
                 "role": s.role, "name": s.name, "email": s.email, "status": s.status,
                 "signing_order": s.signing_order, "signed_at": s.signed_at, "signing_url": url,
@@ -236,7 +242,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     user.authorize(LeaveRequestPolicy::update, &leave).await?;
     let leave = leave::update_draft(leave, input.into()).await?;
-    Ok(Redirect::to(&format!("/leave/{}", leave.id)).with("success", "Draf cuti diperbarui."))
+    Ok(Redirect::to(format!("/leave/{}", leave.id)).with("success", "Draf cuti diperbarui."))
 }
 
 /// PUT /leave/profile — create or update the caller's reusable form profile.
@@ -282,7 +288,7 @@ pub async fn confirm(user: Authenticated<User>, leave: LeaveRequest) -> laravel:
     user.authorize(LeaveRequestPolicy::update, &leave).await?;
     let id = leave.id;
     match leave::confirm(leave, user.id as i64).await {
-        Ok(_) => Ok(Redirect::to(&format!("/leave/{id}")).with("success", "Pengajuan dikonfirmasi, PDF dibuat.")),
+        Ok(_) => Ok(Redirect::to(format!("/leave/{id}")).with("success", "Pengajuan dikonfirmasi, PDF dibuat.")),
         Err(error) => Ok(Redirect::back().with("error", error.to_string())),
     }
 }
@@ -292,5 +298,8 @@ pub async fn send(user: Authenticated<User>, leave: LeaveRequest) -> laravel::Re
     user.authorize(LeaveRequestPolicy::send, &leave).await?;
     let id = leave.id;
     queue_send(leave, user.id as i64).await?;
-    Ok(Redirect::to(&format!("/leave/{id}")).with("success", "Dikirim untuk tanda tangan. Penanda tangan akan menerima email."))
+    Ok(Redirect::to(format!("/leave/{id}")).with(
+        "success",
+        "Dikirim untuk tanda tangan. Penanda tangan akan menerima email.",
+    ))
 }

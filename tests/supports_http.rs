@@ -84,7 +84,7 @@ async fn guest_blocked_on_index(app: Application) {
 #[laravel::test]
 async fn guest_blocked_on_store(app: Application) {
     app.post("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Test"),
@@ -116,7 +116,7 @@ async fn owner_submits_valid_capture_creates_rows_and_dispatches_job(app: Applic
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Printer macet di loket 2"),
@@ -177,7 +177,7 @@ async fn invalid_product_code_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "INVALID"),
             ("module_code", "MOD-1"),
             ("problem", "Test"),
@@ -202,7 +202,7 @@ async fn unknown_module_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-UNKNOWN"),
             ("problem", "Test"),
@@ -229,7 +229,7 @@ async fn module_of_another_product_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-2"),
             ("problem", "Test"),
@@ -252,7 +252,7 @@ async fn inactive_module_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-OLD"),
             ("problem", "Test"),
@@ -275,7 +275,7 @@ async fn missing_module_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("problem", "Test"),
             ("source", "qa"),
@@ -297,7 +297,7 @@ async fn blank_module_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "   "),
             ("problem", "Test"),
@@ -319,7 +319,7 @@ async fn invalid_source_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Test"),
@@ -341,7 +341,7 @@ async fn invalid_hours_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Test"),
@@ -363,7 +363,7 @@ async fn future_work_date_rejected_without_writing(app: Application) {
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Test"),
@@ -430,7 +430,7 @@ async fn lead_sees_all_captures_and_can_filter_by_employee(app: Application) {
         .has_count("captures", 2);
 
     let response = app
-        .get(&format!("/supports?employee={}", member1.id))
+        .get(format!("/supports?employee={}", member1.id))
         .acting_as(&lead)
         .await;
     assert_eq!(response.status(), 200);
@@ -451,7 +451,7 @@ async fn existing_task_id_skips_creation_links_refs_queues_worklog_marks_publish
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Printer macet di loket 2"),
@@ -514,7 +514,7 @@ async fn duplicate_correlation_returns_existing_row_idempotent(app: Application)
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Printer macet di loket 2"),
@@ -528,7 +528,7 @@ async fn duplicate_correlation_returns_existing_row_idempotent(app: Application)
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Printer  macet  di loket 2"),
@@ -559,7 +559,7 @@ async fn detail_page_shows_plan_worklog_task_links_when_published(app: Applicati
     app.post("/supports")
         .acting_as(&user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Printer macet di loket 2"),
@@ -622,7 +622,7 @@ async fn published_capture(app: &Application, user: &User) -> SupportCapture {
     app.post("/supports")
         .acting_as(user)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Printer macet di loket 2"),
@@ -844,7 +844,7 @@ async fn a_capture_still_waiting_for_its_task_is_edited_before_anything_is_creat
     app.post("/supports")
         .acting_as(&owner)
         .from("/supports")
-        .form(&[
+        .form([
             ("product_code", "PRD-1"),
             ("module_code", "MOD-1"),
             ("problem", "Printer macet di loket 2"),

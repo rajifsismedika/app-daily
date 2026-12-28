@@ -19,10 +19,10 @@ mod product;
 pub mod support_capture;
 mod sync_run;
 pub mod task_assignment_event;
-pub mod task_status_event;
 pub mod task_assignment_history;
 mod task_cache;
 mod task_detail_cache;
+pub mod task_status_event;
 pub mod team_member;
 mod user;
 pub mod worklog_entry;
@@ -56,10 +56,10 @@ pub use support_capture::{
 };
 pub use sync_run::{SyncRun, SyncRunFactory};
 pub use task_assignment_event::{TaskAssignmentEvent, TaskAssignmentEventFactory};
-pub use task_status_event::TaskStatusEvent;
 pub use task_assignment_history::{TaskAssignmentHistory, TaskAssignmentHistoryFactory};
 pub use task_cache::{TaskCache, TaskCacheFactory};
 pub use task_detail_cache::{TaskDetailCache, TaskDetailCacheFactory};
+pub use task_status_event::TaskStatusEvent;
 pub use team_member::{TeamMember, TeamMemberFactory};
 pub use user::{User, UserFactory, UserPolicy};
 pub use worklog_entry::{

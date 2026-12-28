@@ -346,7 +346,7 @@ pub async fn queue_entry(
     description: &str,
 ) -> Result<WorklogEntry> {
     ensure_date_open(work_date).await?;
-    let employee_id: i64 = user.id.try_into().expect("user id fits in i64");
+    let employee_id: i64 = user.id.try_into()?;
     let idempotency_key = compute_idempotency_key(employee_id, task_external_id, work_date, &hours, description);
 
     // Check for existing entry with the same idempotency key.
@@ -451,7 +451,7 @@ pub async fn backfill_entry(
         return Err(laravel::abort(404));
     }
 
-    let employee_id: i64 = employee.id.try_into().expect("user id fits in i64");
+    let employee_id: i64 = employee.id.try_into()?;
     let key = idempotency_key_for(employee_id, task_external_id, work_date, &hours, description);
     let already_logged = WorklogEntry::query()
         .filter(WorklogEntry::idempotency_key.eq(&key))

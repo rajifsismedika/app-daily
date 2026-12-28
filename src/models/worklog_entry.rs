@@ -81,7 +81,7 @@ impl WorklogEntryFactory {
         create!(WorklogEntry {
             employee_id: fake.number(1..=1000),
             work_date: today,
-            hours: "2.00".parse::<Decimal>().expect("valid decimal"),
+            hours: Decimal::from(2).with_scale(2),
             description: fake.sentence(),
             idempotency_key: format!("test-key-{}", fake.uuid()),
             status: QUEUED.to_string(),

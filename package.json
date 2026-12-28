@@ -11,6 +11,9 @@
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "vue-tsc --noEmit",
+        "lint": "npm run lint:rust && npm run lint:arch",
+        "lint:rust": "cargo fmt --check && cargo clippy --all-targets -- -D warnings",
+        "lint:arch": "ast-grep scan && node tools/arch-lint.mjs",
         "check": "vp check",
         "check:fix": "vp check --fix"
     },
@@ -27,6 +30,7 @@
         "vue": "^3.5.47"
     },
     "devDependencies": {
+        "@ast-grep/cli": "^0.51.4",
         "@types/node": "^22.13.5",
         "concurrently": "^10.0.6",
         "laravel-vite-plugin": "^3.2.0",

@@ -1,5 +1,9 @@
 //! Leave PDF: cell map and template patching. Conversion (`soffice`) is not exercised here;
 //! run `LEAVE_TEMPLATE_PATH=... cargo test --test leave_document -- --ignored` to try it for real.
+#![expect(
+    clippy::print_stderr,
+    reason = "the test says on stderr why it skipped when the template path is unset"
+)]
 
 use app::actions::leave_document::{DocumentData, cells, fill_xlsx, generate_pdf, long_date};
 use app::models::{EmployeeProfile, LeaveHandoverTask, LeaveRequest};
@@ -24,7 +28,11 @@ async fn data() -> DocumentData {
         .create()
         .await
         .expect("task");
-    DocumentData { profile, leave, handover: vec![task] }
+    DocumentData {
+        profile,
+        leave,
+        handover: vec![task],
+    }
 }
 
 fn value<'a>(list: &'a [(String, String)], cell: &str) -> Option<&'a str> {

@@ -1,0 +1,4 @@
+# Unwrap/expect/panic are fine inside tests; application code keeps them denied (see Cargo.toml).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

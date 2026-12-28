@@ -14,17 +14,31 @@ pub const ASSESSMENT_SOURCES: &[&str] = &["manual", "ai"];
 /// Create or update an assessment (upsert by unique key employee_id + period + dimension).
 /// `backfilled_by` stamps the row when a Lead fills in a past period; a later normal save keeps
 /// that stamp, because the row was still written late.
+pub struct AssessmentInput {
+    pub employee_id: i64,
+    pub period: String,
+    pub dimension: String,
+    pub positive_feedback: i64,
+    pub total_feedback: i64,
+    pub note: Option<String>,
+    pub source: Option<String>,
+}
+
 pub async fn upsert_assessment(
-    employee_id: i64,
-    period: String,
-    dimension: String,
-    positive_feedback: i64,
-    total_feedback: i64,
-    note: Option<String>,
-    source: Option<String>,
+    input: AssessmentInput,
     actor_employee_id: i64,
     backfilled_by: Option<i64>,
 ) -> Result<Assessment> {
+    let AssessmentInput {
+        employee_id,
+        period,
+        dimension,
+        positive_feedback,
+        total_feedback,
+        note,
+        source,
+    } = input;
+
     ensure_period_open(&period).await?;
 
     // Validate dimension
@@ -33,10 +47,10 @@ pub async fn upsert_assessment(
     }
 
     // Validate source
-    if let Some(ref s) = source {
-        if !ASSESSMENT_SOURCES.contains(&s.as_str()) {
-            invalid!(source => "Sumber tidak valid (manual atau ai)");
-        }
+    if let Some(ref s) = source
+        && !ASSESSMENT_SOURCES.contains(&s.as_str())
+    {
+        invalid!(source => "Sumber tidak valid (manual atau ai)");
     }
 
     // Validate feedback numbers
