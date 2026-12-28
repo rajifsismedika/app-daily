@@ -86,7 +86,13 @@ async fn draft_needs_profile_and_uses_team_lead_as_supervisor(_app: Application)
 
     leave::save_profile(id, profile()).await.unwrap();
     let draft = leave::create_draft(id, fields()).await.unwrap();
-    assert_eq!(draft.supervisor_name, "Rajif");
+    assert_eq!(draft.supervisor_name, "Rajif", "typed value is kept");
+
+    let mut blank = fields();
+    blank.supervisor_name = String::new();
+    blank.supervisor_email = String::new();
+    let draft = leave::create_draft(id, blank).await.unwrap();
+    assert_eq!((draft.supervisor_name, draft.supervisor_email), (lead.name.clone(), lead.email.clone()), "blank falls back to Lead");
     assert_eq!(leave::supervisor_for(id).await.unwrap().unwrap().id, lead.id);
     assert_eq!(draft.total_days, 2);
     assert_eq!(draft.return_date, date(2026, 12, 30));

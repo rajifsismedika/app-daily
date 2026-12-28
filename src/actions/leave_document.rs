@@ -200,6 +200,27 @@ fn set_name_boxes(xml: &str, boxes: &[((u32, u32), String)]) -> String {
         .collect()
 }
 
+/// The due-date cell (N) is one narrow column; centered text spills left over the divider.
+/// Merge N:R on each filled row so it centers inside the JATUH TEMPO column like its header.
+fn merge_due_dates(xml: &str, values: &[(String, String)]) -> String {
+    let rows: Vec<usize> = values
+        .iter()
+        .filter_map(|(cell, _)| cell.strip_prefix('N')?.parse().ok())
+        .filter(|r| *r >= PTK_FIRST_ROW)
+        .collect();
+    let (Some(at), Some(count)) = (xml.find("</mergeCells>"), xml.find("<mergeCells count=\"")) else {
+        return xml.to_string();
+    };
+    let digits = &xml[count + 19..];
+    let Some(old) = digits[..digits.find('"').unwrap_or(0)].parse::<usize>().ok() else {
+        return xml.to_string();
+    };
+    let merges: String = rows.iter().map(|r| format!("<mergeCell ref=\"N{r}:R{r}\"/>")).collect();
+    let mut out = format!("{}{merges}{}", &xml[..at], &xml[at..]);
+    out.replace_range(count + 19..count + 19 + old.to_string().len(), &(old + rows.len()).to_string());
+    out
+}
+
 /// Patch the template: values, only the two SIM sheets visible, both forms fit to one A4 page.
 pub fn fill_xlsx(template: &[u8], cells: &Cells) -> Result<Vec<u8>> {
     let msg = |e: &dyn std::fmt::Display| Error::msg(format!("Template cuti tidak bisa diproses: {e}"));
@@ -216,7 +237,10 @@ pub fn fill_xlsx(template: &[u8], cells: &Cells) -> Result<Vec<u8>> {
 
         let patched = match name.as_str() {
             "xl/worksheets/sheet1.xml" => Some(fit_to_page(&set_cells(&utf8(&bytes)?, &cells.leave_form)?)),
-            "xl/worksheets/sheet2.xml" => Some(fit_to_page(&set_cells(&utf8(&bytes)?, &cells.handover_form)?)),
+            "xl/worksheets/sheet2.xml" => {
+                let xml = merge_due_dates(&utf8(&bytes)?, &cells.handover_form);
+                Some(fit_to_page(&set_cells(&xml, &cells.handover_form)?))
+            }
             "xl/workbook.xml" => Some(
                 utf8(&bytes)?
                     .replace("state=\"visible\" name=\"Form Cuti KMI\"", "state=\"hidden\" name=\"Form Cuti KMI\"")

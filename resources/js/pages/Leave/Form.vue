@@ -98,7 +98,7 @@ const form = reactive({
     replacement_department_code: props.leave?.replacement_department_code ?? '',
     replacement_position_code: props.leave?.replacement_position_code ?? '',
     office_location: props.leave?.office_location ?? 'head_office',
-    // Auto-filled from the team Lead; plain text, so the user may type over it.
+    // Server overwrites these with the team Lead when one exists.
     supervisor_name: props.leave?.supervisor_name ?? props.supervisor?.name ?? '',
     supervisor_email: props.leave?.supervisor_email ?? props.supervisor?.email ?? '',
     notes: props.leave?.notes ?? '',
@@ -112,6 +112,18 @@ const handover = ref<HandoverTask[]>(
 );
 const errors = reactive<Record<string, string>>({});
 const saving = ref(false);
+
+// Input terbuka hanya bila kosong; setelah disimpan ringkas, "Ubah" membukanya lagi.
+const supervisorOpen = ref(!form.supervisor_name || !form.supervisor_email);
+const supervisorEditing = computed(
+    () => supervisorOpen.value || !!errors.supervisor_name || !!errors.supervisor_email,
+);
+
+function resetSupervisor() {
+    form.supervisor_name = props.supervisor?.name ?? '';
+    form.supervisor_email = props.supervisor?.email ?? '';
+    supervisorOpen.value = false;
+}
 
 function parse(date: string): Date | null {
     return /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00`) : null;
@@ -295,10 +307,22 @@ function submit() {
         </section>
 
         <form class="flex flex-col gap-4" @submit.prevent="submit">
-            <!-- Pengajuan -->
+            <!-- Atasan: default dari Lead, bisa diubah; ringkas seperti kartu profil -->
             <section :class="card">
-                <h2 class="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Pengajuan Cuti</h2>
-                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div class="flex items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Atasan</h2>
+                        <p class="text-xs text-zinc-500">Terisi otomatis dari Lead tim; bisa diubah.</p>
+                    </div>
+                    <button v-if="!supervisorEditing" type="button" :class="btnSecondary" @click="supervisorOpen = true">
+                        Ubah
+                    </button>
+                </div>
+                <dl v-if="!supervisorEditing" class="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                    <div><dt class="text-xs text-zinc-500">Nama</dt><dd>{{ form.supervisor_name }}</dd></div>
+                    <div><dt class="text-xs text-zinc-500">Email</dt><dd>{{ form.supervisor_email }}</dd></div>
+                </dl>
+                <div v-else class="mt-3 grid gap-3 sm:grid-cols-2">
                     <div>
                         <label :class="label" for="l-sup">Nama Atasan</label>
                         <input id="l-sup" v-model="form.supervisor_name" :class="inputClass" />
@@ -309,7 +333,26 @@ function submit() {
                         <input id="l-supmail" v-model="form.supervisor_email" type="email" :class="inputClass" />
                         <p v-if="errors.supervisor_email" class="mt-1 text-xs text-red-600">{{ errors.supervisor_email }}</p>
                     </div>
+                    <div class="flex gap-2 sm:col-span-2">
+                        <button
+                            type="button"
+                            :class="btnPrimary"
+                            :disabled="!form.supervisor_name.trim() || !form.supervisor_email.trim()"
+                            @click="supervisorOpen = false"
+                        >
+                            Simpan
+                        </button>
+                        <button v-if="supervisor" type="button" :class="btnSecondary" @click="resetSupervisor">
+                            Batal
+                        </button>
+                    </div>
+                </div>
+            </section>
 
+            <!-- Pengajuan -->
+            <section :class="card">
+                <h2 class="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Pengajuan Cuti</h2>
+                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <div>
                         <label :class="label" for="l-office">Lokasi kerja</label>
                         <select id="l-office" v-model="form.office_location" :class="inputClass">

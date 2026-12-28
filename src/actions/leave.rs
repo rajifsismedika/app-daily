@@ -267,7 +267,20 @@ async fn replace_handover(leave_request_id: i64, rows: Vec<HandoverRow>) -> Resu
     Ok(())
 }
 
+/// Blank supervisor fields fall back to the team Lead; typed values are kept.
+async fn with_lead(employee_id: i64, mut f: LeaveFields) -> Result<LeaveFields> {
+    let Some(lead) = supervisor_for(employee_id).await? else { return Ok(f) };
+    if f.supervisor_name.trim().is_empty() {
+        f.supervisor_name = lead.name;
+    }
+    if f.supervisor_email.trim().is_empty() {
+        f.supervisor_email = lead.email;
+    }
+    Ok(f)
+}
+
 pub async fn create_draft(employee_id: i64, f: LeaveFields) -> Result<LeaveRequest> {
+    let f = with_lead(employee_id, f).await?;
     let c = check(employee_id, &f).await?;
     let leave_other = if f.leave_type == "other" { f.leave_type_other.clone() } else { None };
 
@@ -311,6 +324,7 @@ pub async fn create_draft(employee_id: i64, f: LeaveFields) -> Result<LeaveReque
 /// Caller has already authorized `LeaveRequestPolicy::update` (owner + draft).
 pub async fn update_draft(mut leave: LeaveRequest, f: LeaveFields) -> Result<LeaveRequest> {
     let employee_id = leave.employee_id;
+    let f = with_lead(employee_id, f).await?;
     let c = check(employee_id, &f).await?;
     let leave_other = if f.leave_type == "other" { f.leave_type_other.clone() } else { None };
     let id = leave.id;
@@ -393,7 +407,7 @@ pub async fn handover_rows(leave_request_id: i64) -> Result<Vec<LeaveHandoverTas
         .await
 }
 
-/// Auto-filled supervisor suggestion for the form: `{ name, email }` or `null`. The user may overwrite it.
+/// Team Lead as the default supervisor: `{ name, email }` or `null`. The user may overwrite it.
 pub async fn supervisor_json(employee_id: i64) -> Result<Value> {
     Ok(match supervisor_for(employee_id).await? {
         Some(u) => json!({ "name": u.name, "email": u.email }),
