@@ -3,7 +3,7 @@ use laravel::http::middleware::Timeout;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    ai, assessments, backfill, cutover, employee_watch, employees, home, notes, periods, plans, products, roles, session,
+    ai, assessments, backfill, cutover, employee_watch, employees, home, leave, notes, periods, plans, products, roles, session,
     supports, tasks, welcome, worklogs,
 };
 use crate::routes::api::employees_list;
@@ -66,6 +66,19 @@ pub fn routes(route: &mut Router) {
             route.put("/{user}", employees::update);
             route.post("/{user}/watch", employee_watch::store);
             route.delete("/{user}/watch", employee_watch::destroy);
+        });
+
+        route.prefix("/leave").group(|route| {
+            route.get("", leave::index);
+            route.get("/new", leave::create);
+            route.post("", leave::store);
+            route.put("/profile", leave::update_profile);
+            route.get("/{leave_request}", leave::show);
+            route.get("/{leave_request}/edit", leave::edit);
+            route.get("/{leave_request}/document", leave::document);
+            route.post("/{leave_request}/confirm", leave::confirm);
+            route.post("/{leave_request}/send", leave::send);
+            route.put("/{leave_request}", leave::update);
         });
 
         route.prefix("/roles").group(|route| {

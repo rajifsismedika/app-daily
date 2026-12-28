@@ -18,6 +18,19 @@ pub struct TaskMgr {
     pub service_password: Option<String>,
 }
 
+/// Documenso (digital signing). Every value is optional so a missing key never breaks boot; sending
+/// reports "belum dikonfigurasi" instead.
+#[derive(Debug, Clone, Section)]
+pub struct Documenso {
+    /// e.g. `https://sign.example.com/api/v2`
+    #[env("DOCUMENSO_API_BASE")]
+    pub api_base: Option<String>,
+    #[env("DOCUMENSO_API_TOKEN")]
+    pub api_token: Option<String>,
+    #[env("DOCUMENSO_WEBHOOK_SECRET")]
+    pub webhook_secret: Option<String>,
+}
+
 /// Reverse proxies whose `X-Forwarded-*` headers are trusted (Nginx on the same host in production).
 #[derive(Debug, Clone, Section)]
 pub struct TrustedProxies {

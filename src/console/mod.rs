@@ -1,4 +1,5 @@
 pub mod cutover;
+pub mod leave;
 mod inspire;
 pub mod master;
 
@@ -11,5 +12,6 @@ pub mod taskmgr;
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
     schedule.job(SyncAllProductsJob).hourly();
+    schedule.command("leave:reconcile").every_fifteen_minutes().without_overlapping();
     // schedule.command("users:role").every_minute(); // not a scheduled command
 }

@@ -33,6 +33,7 @@ const primaryLinks: NavLink[] = [
     { label: 'Worklog', href: '/worklogs' },
     { label: 'Support', href: '/supports' },
     { label: 'Catatan', href: '/notes' },
+    { label: 'Cuti', href: '/leave', permission: 'leave.request' },
 ];
 
 const adminGroups: NavGroup[] = [

@@ -116,6 +116,28 @@ Env file tidak pernah dicetak oleh skrip. Nilai env terkait server: `SERVER_SHUT
 ## Perubahan kode untuk produksi
 `src/app.rs` + `src/config/services.rs`: `middleware.try_trust_proxies(TRUSTED_PROXIES)` dengan default loopback (`127.0.0.1/32,::1/128`) supaya `request.ip()` dan URL https benar di belakang Nginx. Tidak melemahkan auth/CSRF; header `X-Forwarded-*` dari selain proxy tepercaya tetap dibuang. Nginx menimpa `X-Forwarded-For` dengan `$remote_addr` (IP klien asli, dan diganti `CF-Connecting-IP` bila real-ip Cloudflare aktif).
 
+## 10. Fitur Cuti (PDF + tanda tangan Documenso)
+Satu kali di server, sebelum rilis yang memuat fitur ini:
+```
+sudo apt install -y libreoffice-calc fonts-liberation fonts-crosextra-carlito   # soffice + font (Calibri -> Carlito)
+sudo install -d -m 0750 -o kpi -g kpi /opt/kpi/shared/templates /opt/kpi/shared/storage/leave
+sudo install -m 0640 -o kpi -g kpi "Form Cuti.xlsx" /opt/kpi/shared/templates/
+```
+Isi `DOCUMENSO_*` dan `LEAVE_*` di `/etc/kpi/kpi.env` (lihat `deploy/env.production.example`), lalu rilis.
+
+Uji dengan sandbox yang sama dengan service (unit memakai `ProtectHome`, `ProtectSystem=strict`, `PrivateTmp`):
+```
+sudo systemd-run --quiet --wait --pipe -p User=kpi -p ProtectHome=true -p ProtectSystem=strict -p PrivateTmp=true \
+  -p ReadWritePaths=/opt/kpi/shared/storage -p WorkingDirectory=/opt/kpi/shared/storage/leave \
+  soffice -env:UserInstallation=file:///opt/kpi/shared/storage/leave/probe --headless --convert-to pdf \
+  --outdir /opt/kpi/shared/storage/leave "/opt/kpi/shared/templates/Form Cuti.xlsx"
+```
+Gagal di sini berarti PDF akan gagal di aplikasi. Perbaiki (mis. `Environment=HOME=/opt/kpi/shared/storage` di unit) sebelum lanjut.
+
+Webhook: di Documenso (Settings -> Webhooks) daftarkan `https://team.sebelahwc.my.id/api/v1/webhooks/documenso`, event `DOCUMENT_COMPLETED`, `DOCUMENT_REJECTED`, `DOCUMENT_CANCELLED`, dan secret yang sama dengan `DOCUMENSO_WEBHOOK_SECRET`. Webhook hanya pemicu: aplikasi lalu menanyakan status asli ke Documenso, jadi event ganda atau terlewat tidak merusak data. Jaring pengaman: `leave:reconcile` jalan tiap 15 menit lewat `kpi-schedule` (jalankan manual: `kpi leave:reconcile`).
+
+Backup: `pg_dump` tidak mencakup PDF. Salin `/opt/kpi/shared/storage/leave` bersama backup DB (PDF bertanda tangan juga bisa diunduh ulang dari Documenso selama envelope-nya ada).
+
 ## Hal yang belum dilakukan (sengaja manual)
 - Mengisi `/etc/kpi/kpi.env`: `APP_KEY` baru, password DB, `TASKMGR_SERVICE_USER/PASSWORD`.
 - Membuat role/database Postgres (SQL dicetak oleh `install-server.sh`, tidak dijalankan).
