@@ -32,3 +32,6 @@ dist/
 /storage/framework/sessions/
 /storage/framework/cache/
 /storage/framework/views/
+
+# Generated leave PDFs (personal data)
+/storage/leave/

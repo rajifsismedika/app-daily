@@ -1,0 +1,63 @@
+export const STATUS_LABELS: Record<string, string> = {
+    draft: 'Draf',
+    confirmed: 'Terkonfirmasi',
+    sending: 'Mengirim',
+    pending_signature: 'Menunggu tanda tangan',
+    completed: 'Selesai',
+    declined: 'Ditolak',
+    cancelled: 'Dibatalkan',
+    failed: 'Gagal kirim',
+};
+
+const STATUS_CLASSES: Record<string, string> = {
+    draft: 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+    confirmed: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300',
+    sending: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+    pending_signature: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+    completed: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
+    declined: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+    cancelled: 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400',
+    failed: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+};
+
+export function statusBadgeClass(status: string): string {
+    return `inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_CLASSES[status] ?? STATUS_CLASSES.draft}`;
+}
+
+export interface HandoverTask {
+    id?: number;
+    description: string;
+    due_date: string;
+}
+
+export interface LeaveDetail {
+    id: number;
+    employee_name: string;
+    supervisor_name: string;
+    supervisor_email: string;
+    replacement_name: string;
+    replacement_email: string;
+    replacement_department_code: string;
+    replacement_position_code: string;
+    office_location: string;
+    document_path: string | null;
+    last_error: string | null;
+    leave_type: string;
+    leave_type_label: string;
+    leave_type_other: string | null;
+    start_date: string;
+    end_date: string;
+    total_days: number;
+    return_date: string;
+    notes: string;
+    destination: string;
+    leave_phone: string;
+    status: string;
+    handover_tasks: HandoverTask[];
+}
+
+/** `2026-12-21` -> `21/12/2026` */
+export function formatDate(iso: string): string {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}

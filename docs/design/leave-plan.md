@@ -174,11 +174,44 @@ Total ±14 orang-hari. Urutan kerja satu orang: L0 → L1 → L2 → L3 → L4 �
 6. **Notifikasi** — email/chat ke atasan dan HR saat diajukan/selesai (F2 menyebut notifikasi; belum dirancang).
 7. Webhook Documenso: nama event dan header secret yang dipakai instans `sign.sebelahwc.my.id` (cek di L0).
 
-## 9. Catatan kontrak Documenso (diisi di L0)
+## 9. Catatan kontrak Documenso (diverifikasi 24 Des 2026, instans `sign.sebelahwc.my.id`)
 
-Belum diverifikasi: bentuk respons `envelope/create`, field `externalId` pada payload webhook, nama header
-secret, nama event (`DOCUMENT_COMPLETED` / `DOCUMENT_REJECTED` dll.), API pembatalan/penghapusan envelope.
-Jangan menebak; salin contoh respons asli ke sini.
+Uji nyata dengan PDF hasil `leave_document` (envelope uji sudah dibatalkan + dihapus):
+
+- `POST {base}/envelope/create` (multipart: `payload` JSON + `files`) -> `200 {"id":"envelope_..."}`. Recipient dan field bisa
+  dikirim sekaligus di `payload.recipients[].fields[]` (`identifier`, `type:"SIGNATURE"`, `page`, `positionX/Y`, `width`,
+  `height` dalam **persen halaman**, asal kiri-atas). Status awal `DRAFT`, `sendStatus: NOT_SENT`.
+- `payload.meta.distributionMethod: "NONE"` **mematikan email**: setelah `distribute`, semua recipient tetap `NOT_SENT`.
+  Aplikasi sendiri yang menampilkan/mengirim tautan. `meta.signingOrder: "SEQUENTIAL"` + `recipients[].signingOrder` didukung.
+- `POST {base}/envelope/distribute {"envelopeId"}` -> `200 {"success":true,"id":..., "recipients":[{id,name,email,token,role,
+  signingOrder,signingUrl}]}`; `signingUrl = https://sign.sebelahwc.my.id/sign/<token>`. Status envelope jadi `PENDING`.
+  `GET /envelope/{id}` juga mengembalikan `recipients[].token` (jadi tautan bisa dibangun ulang bila respons hilang).
+- Tautan `/sign/<token>` bertipe bearer. Tautan penanda tangan ke-2 sudah terbuka (HTTP 200) sebelum ke-1 menandatangani;
+  urutan dijaga di sisi tanda-tangan, bukan di akses halaman. Tampilkan tautan hanya ke pemiliknya.
+- `POST /envelope/cancel {"envelopeId","reason"}` -> `{"success":true}` (status `CANCELLED`); `POST /envelope/delete` ->
+  `{"success":true}` (soft: `GET` masih mengembalikan envelope berstatus `CANCELLED`).
+- `documentMeta` memuat: `signingOrder, distributionMethod, subject, message, timezone, dateFormat, redirectUrl,
+  typedSignatureEnabled, uploadSignatureEnabled, drawSignatureEnabled, allowDictateNextSigner, emailSettings, ...`.
+- Setelah semua menandatangani, envelope tetap `PENDING` sampai Documenso selesai menyegel dokumen (job di server
+  Documenso). `GET /envelope/item/{itemId}/download?version=signed` hanya valid saat `COMPLETED`; `version=pending`
+  sudah memuat tanda tangan (diverifikasi: kotak jatuh di frame yang benar).
+- Webhook (dokumentasi resmi): `POST` JSON `{ "event": "DOCUMENT_COMPLETED", "payload": { "envelopeId": "envelope_...",
+  "status", "recipients": [...] }, "createdAt", "webhookEndpoint" }`; header `X-Documenso-Secret` berisi secret polos
+  (tanpa HMAC). Event: `DOCUMENT_CREATED/SENT/OPENED/SIGNED/COMPLETED/REJECTED/CANCELLED`. Implementasi kami memakai
+  webhook hanya sebagai pemicu lalu mengambil status asli lewat API (`actions::leave_signing::reconcile`).
+- Email penanda tangan boleh sama pada dua peran (diuji); pencocokan penanda tangan memakai urutan tanda tangan /
+  id recipient, bukan email.
+
+### Peta kotak tanda tangan (persen halaman, A4 hasil `fit_to_page`; diukur dari PDF contoh, +-2 pt)
+
+| Penanda tangan | Hal. | positionX | positionY | width | height |
+| --- | --- | --- | --- | --- | --- |
+| Atasan Langsung (Form Cuti) | 1 | 5.4 | 70.7 | 14.6 | 5.1 |
+| Pemohon Cuti (Form Cuti) | 1 | 26.4 | 70.7 | 14.6 | 5.1 |
+| Karyawan Cuti (Form PTK) | 2 | 8.4 | 75.4 | 18.1 | 7.7 |
+| Karyawan yang Didelegasikan (Form PTK) | 2 | 28.0 | 75.4 | 20.2 | 7.7 |
+
+Ukur ulang bila template atau skala cetak berubah.
 
 ## 10. Serah-terima: cara memulai
 

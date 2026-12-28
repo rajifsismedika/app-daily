@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::http::handlers::webhooks;
 use crate::models::User;
 
 #[derive(Serialize)]
@@ -41,4 +42,5 @@ pub async fn employees_list(_user: Authenticated<User>) -> laravel::Result<Json<
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
+    route.post("/v1/webhooks/documenso", webhooks::documenso);
 }
