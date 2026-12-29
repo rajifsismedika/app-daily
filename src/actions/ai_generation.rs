@@ -44,6 +44,7 @@ pub async fn approve_generation(
     .await?;
 
     let reported_at = format!("{}T00:00:00Z", laravel::time::today().format("%Y-%m-%d"));
+    let reporter_name = User::find(user_id as i64).await?.map(|user| user.name);
     let mut queued = 0;
 
     for (index, proposal) in edited_proposals.iter().enumerate() {
@@ -57,6 +58,7 @@ pub async fn approve_generation(
             priority_code: proposal.priority_code.clone(),
             assignee_user_id: proposal.assignee_user_id.clone().filter(|id| !id.trim().is_empty()),
             reported_at: reported_at.clone(),
+            reporter_name: reporter_name.clone(),
         };
 
         let outbox = create!(IntegrationOutbox {

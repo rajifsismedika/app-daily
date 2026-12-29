@@ -44,6 +44,10 @@ pub struct GeneralTaskInput {
     pub assignee_user_id: Option<String>,
     /// `reportedAt`, RFC 3339.
     pub reported_at: String,
+    /// `reporterName`: who raised the task; TaskMgr otherwise leaves its Reporter empty.
+    /// Defaulted so outbox rows queued before this field still deliver.
+    #[serde(default)]
+    pub reporter_name: Option<String>,
 }
 
 /// What a create attempt tells us. `Unknown` is the dangerous one: the task may already exist.
@@ -122,6 +126,8 @@ struct CreateTaskRequest<'a> {
     assignee_user_id: Option<&'a str>,
     #[serde(rename = "reportedAt")]
     reported_at: &'a str,
+    #[serde(rename = "reporterName", skip_serializing_if = "Option::is_none")]
+    reporter_name: Option<&'a str>,
 }
 
 /// Take the first ~200 chars of a response body for the error message.
@@ -151,6 +157,7 @@ impl TaskCreator for TaskMgrCreate {
             reason: &task.reason,
             assignee_user_id: task.assignee_user_id.as_deref(),
             reported_at: &task.reported_at,
+            reporter_name: None,
         };
 
         let response = match client::post(&url).token(&token).json(body).await {
@@ -211,6 +218,7 @@ impl TaskCreator for TaskMgrGeneralCreate {
             reason: &input.description,
             assignee_user_id: input.assignee_user_id.as_deref(),
             reported_at: &input.reported_at,
+            reporter_name: input.reporter_name.as_deref(),
         };
 
         let response = match client::post(&url).token(&token).json(body).await {

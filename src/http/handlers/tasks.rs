@@ -523,11 +523,11 @@ async fn resolve_assignee_names(tasks: &[TaskCache]) -> laravel::Result<Vec<serd
             .and_then(|id| name_map.get(id).cloned());
 
         let assignee_name = taken_name.clone().or_else(|| pre_name.clone());
-        let reported_by_name = task
-            .reported_by_user_id
-            .as_ref()
-            .and_then(|id| name_map.get(id).cloned())
-            .or_else(|| task.reported_by_name.clone());
+        let reported_by_name = task.reported_by_name.clone().or_else(|| {
+            task.reported_by_user_id
+                .as_ref()
+                .and_then(|id| name_map.get(id).cloned())
+        });
 
         enriched.push(serde_json::json!({
             "id": task.id,
@@ -1033,11 +1033,17 @@ fn task_detail(task: &TaskMgrTask, names: &std::collections::HashMap<String, Str
         jam_links: labelled_links(&task.jam_urls, &task.jam_labels),
         attachments: task.attachments.iter().map(attachment_row).collect(),
         reported_at: task.reported_at.clone(),
-        reported_by_name: resolve_name(
-            names,
-            task.reported_by_user_id.as_deref(),
-            task.reported_by_display_name.as_deref(),
-        ),
+        reported_by_name: task
+            .reporter_name
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                resolve_name(
+                    names,
+                    task.reported_by_user_id.as_deref(),
+                    task.reported_by_display_name.as_deref(),
+                )
+            }),
         taken_at: task.taken_at.clone(),
         taken_by_user_id: task.taken_by_user_id.clone().filter(|id| !id.trim().is_empty()),
         taken_by_name: resolve_name(names, task.taken_by_user_id.as_deref(), None),

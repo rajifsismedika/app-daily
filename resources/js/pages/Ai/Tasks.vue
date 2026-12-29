@@ -275,7 +275,9 @@ function stopPolling() {
 }
 
 async function handleApprove() {
-    if (proposals.value.length === 0) return;
+    // Only the ticked proposals become tasks.
+    const chosen = proposals.value.filter((_, index) => selectedIndices.value.has(index));
+    if (chosen.length === 0) return;
 
     approving.value = true;
 
@@ -290,7 +292,7 @@ async function handleApprove() {
             body: JSON.stringify({
                 text: lastGenerateForm.text,
                 product_codes: lastGenerateForm.product_codes,
-                edited_proposals: proposals.value.map((p) => ({
+                edited_proposals: chosen.map((p) => ({
                     ...p,
                     assignee_user_id: p.assignee_user_id || null,
                     lead_estimate_hours: p.lead_estimate_hours === '' ? null : p.lead_estimate_hours,
@@ -303,6 +305,10 @@ async function handleApprove() {
 
         if (data.ok) {
             generationId.value = data.generation_id;
+            // The server numbers results by position in what was sent, so show exactly that list.
+            proposals.value = chosen;
+            selectedIndices.value = new Set(chosen.map((_, index) => index));
+            editingIndex.value = null;
             // Mark all as pending
             proposals.value.forEach((_, idx) => {
                 approveResults.value[idx] = { success: true, taskId: 'Menunggu TaskMgr...' };

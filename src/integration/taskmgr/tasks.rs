@@ -78,6 +78,8 @@ pub struct TaskMgrTask {
     pub reported_at: Option<String>,
     #[serde(rename = "reportedByUserID", default)]
     pub reported_by_user_id: Option<String>,
+    #[serde(rename = "reporterName", default)]
+    pub reporter_name: Option<String>,
     #[serde(rename = "reportedByDisplayName", default)]
     pub reported_by_display_name: Option<String>,
     #[serde(rename = "takenAt", default)]
@@ -196,9 +198,12 @@ pub async fn upsert_tasks(tasks: Vec<TaskMgrTask>) -> Result<i64> {
             .reported_by_user_id
             .clone()
             .filter(|value| !value.trim().is_empty());
+        // A named reporter beats the account that filed the task; the list API only sends the former.
         let reported_by_name = task
-            .reported_by_display_name
+            .reporter_name
             .clone()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| task.reported_by_display_name.clone())
             .filter(|value| !value.trim().is_empty());
         // TaskMgr sends an empty string for root tasks; keep only real parent references.
         let parent_external_id = task.parent_task_id.clone().filter(|value| !value.trim().is_empty());

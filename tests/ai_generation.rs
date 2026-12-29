@@ -541,6 +541,13 @@ async fn approve_creates_generation_and_outbox_entries(_app: Application) -> lar
     // Verify jobs dispatched
     queue.assert_pushed_times::<ApproveAiTaskJob>(2);
 
+    // The approver is sent to TaskMgr as the reporter.
+    let rows = IntegrationOutbox::query()
+        .filter(IntegrationOutbox::entity_id.eq(gen_id))
+        .get()
+        .await?;
+    assert!(rows.iter().all(|row| row.payload["input"]["reporter_name"] == user.name.as_str()));
+
     Ok(())
 }
 
