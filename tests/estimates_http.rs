@@ -286,14 +286,14 @@ async fn plan_rows_hide_the_lead_estimate_from_the_developer(app: Application) {
         .component("Plans/Index")
         .equals("can_manage_estimates", false)
         .equals("plan.0.task_external_id", TASK)
-        .equals("plan.0.estimate", json!({ "developer_hours": null }));
+        .equals("plan.0.estimate", json!({ "developers": [] }));
 
     app.get(format!("{url}&employee={}", developer.id))
         .acting_as(&lead)
         .await
         .assert_inertia()
         .equals("can_manage_estimates", true)
-        .equals("plan.0.estimate", json!({ "developer_hours": null, "lead_hours": "4" }));
+        .equals("plan.0.estimate", json!({ "developers": [], "lead_hours": "4" }));
 }
 
 #[laravel::test]
@@ -358,4 +358,73 @@ async fn a_reassigned_task_takes_a_new_developer_estimate_and_keeps_the_old(app:
         .json();
     assert_eq!(body["own"]["hours"], json!("4"));
     assert_eq!(body["can_estimate"], json!(false));
+}
+
+async fn planned_task(employee: &User) {
+    let item = create!(PlanItem::factory() {
+        employee_id: employee.id as i64,
+        week: WEEK.parse::<laravel::time::civil::Date>().expect("date"),
+    })
+    .await
+    .expect("plan item");
+    create!(ExternalRef::factory() {
+        entity_type: "plan_item",
+        entity_id: item.id,
+        external_id: TASK,
+    })
+    .await
+    .expect("ref");
+}
+
+async fn developer_estimate(developer: &User) {
+    create!(TaskEstimate::factory() { external_id: TASK, developer_id: developer.id as i64 })
+        .await
+        .expect("developer estimate");
+}
+
+#[laravel::test]
+async fn a_lead_sees_named_developer_estimates_on_their_own_plan_row(app: Application) {
+    let first = user_with_role("first", "anggota").await;
+    let second = user_with_role("second", "anggota").await;
+    let lead = user_with_role("lead", "lead").await;
+    planned_task(&lead).await;
+    developer_estimate(&first).await;
+    developer_estimate(&second).await;
+
+    app.get(format!("/plans?week={WEEK}"))
+        .acting_as(&lead)
+        .await
+        .assert_inertia()
+        .equals(
+            "plan.0.estimate",
+            json!({
+                "developers": [
+                    { "name": first.name, "hours": "4" },
+                    { "name": second.name, "hours": "4" },
+                ],
+                "lead_hours": null,
+            }),
+        );
+}
+
+#[laravel::test]
+async fn a_member_never_receives_another_developers_plan_estimate(app: Application) {
+    let member = user_with_role("member", "anggota").await;
+    let other = user_with_role("other", "anggota").await;
+    planned_task(&member).await;
+    developer_estimate(&other).await;
+    let url = format!("/plans?week={WEEK}");
+
+    app.get(url.as_str())
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .equals("plan.0.estimate", json!({ "developers": [] }));
+
+    developer_estimate(&member).await;
+
+    app.get(url.as_str()).acting_as(&member).await.assert_inertia().equals(
+        "plan.0.estimate",
+        json!({ "developers": [{ "name": member.name, "hours": "4" }] }),
+    );
 }

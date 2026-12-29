@@ -17,7 +17,7 @@ interface PlanRow {
     done_date: string | null;
     task_external_id: string | null;
     // `lead_hours` is only sent to users who manage estimates.
-    estimate: { developer_hours: string | null; lead_hours?: string | null } | null;
+    estimate: { developers: { name: string; hours: string }[]; lead_hours?: string | null } | null;
 }
 
 interface UnplannedDone {
@@ -412,14 +412,20 @@ function carryOver() {
                                                 >belum diestimasi Lead</span
                                             >
                                         </span>
-                                        <span class="block text-zinc-500">
+                                        <template v-if="row.estimate?.developers.length">
+                                            <span
+                                                v-for="(developer, index) in row.estimate.developers"
+                                                :key="index"
+                                                class="block text-zinc-500"
+                                            >
+                                                Dev
+                                                <template v-if="can_manage_estimates">{{ developer.name }}</template>
+                                                {{ developer.hours }} jam
+                                            </span>
+                                        </template>
+                                        <span v-else class="block text-zinc-500">
                                             Dev
-                                            <template v-if="row.estimate?.developer_hours"
-                                                >{{ row.estimate.developer_hours }} jam</template
-                                            >
-                                            <span v-else class="text-amber-700 dark:text-amber-400"
-                                                >belum diestimasi</span
-                                            >
+                                            <span class="text-amber-700 dark:text-amber-400">belum diestimasi</span>
                                         </span>
                                     </button>
                                     <span v-else class="text-zinc-500" title="Baris ini tidak terhubung ke task TaskMgr"

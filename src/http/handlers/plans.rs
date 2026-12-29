@@ -374,7 +374,7 @@ async fn plan_rows(
             .collect()
     };
     let external_ids: Vec<String> = tasks.values().cloned().collect();
-    let estimates = estimates::for_plan(&external_ids, employee_id, viewer_id, can_manage_estimates).await?;
+    let estimates = estimates::for_plan(&external_ids, viewer_id, can_manage_estimates).await?;
 
     Ok(rows
         .iter()

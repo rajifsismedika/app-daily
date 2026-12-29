@@ -19,6 +19,7 @@
 - Developer hanya melihat estimasi dan worklog miliknya. Estimasi Lead, riwayat, dan saran AI tidak dikirim ke props/JSON-nya (ditegakkan server).
 - Developer hanya boleh mengestimasi task yang ia pegang (`taken_by_user_id` atau `pre_assigned_user_id` = id TaskMgr-nya).
 - **Reassignment:** estimasi milik developer, bukan task-holder. Developer baru mengisi estimasinya sendiri; estimasi developer lama tetap tersimpan, tetap terlihat olehnya dan oleh Lead, dan tetap dapat direvisi Lead.
+- Kolom estimasi di Plan mengikuti task, bukan pemilik baris: Lead melihat estimasi semua developer beserta namanya; developer hanya miliknya.
 - Baris plan tanpa link task TaskMgr tidak bisa diestimasi.
 - Total worklog = worklog yang tertaut ke task dan tidak `cancelled` (Lead: semua orang; developer: miliknya).
 

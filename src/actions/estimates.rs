@@ -70,9 +70,16 @@ pub struct TaskEstimateView {
 /// Estimates shown beside one plan line. `lead_hours` is absent from the JSON for non-leads.
 #[derive(Debug, Default, Serialize)]
 pub struct PlanEstimate {
-    pub developer_hours: Option<String>,
+    /// Every developer's estimate for `estimates.manage`, otherwise only the viewer's.
+    pub developers: Vec<PlanDeveloperEstimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lead_hours: Option<Option<String>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanDeveloperEstimate {
+    pub name: String,
+    pub hours: String,
 }
 
 fn text(hours: &Decimal) -> String {
@@ -198,6 +205,21 @@ async fn worklog_total(external_id: &str, employee_id: Option<i64>) -> Result<De
     Ok(query.get().await?.iter().fold(zero, |sum, entry| sum + &entry.hours))
 }
 
+async fn user_names(ids: impl Iterator<Item = i64>) -> Result<HashMap<i64, String>> {
+    let ids: Vec<u64> = ids.filter(|id| *id != LEAD_SLOT).map(|id| id as u64).collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    Ok(User::query()
+        .filter(User::id.is_in(ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|user| (user.id as i64, user.name))
+        .collect())
+}
+
 async fn lead_view(external_id: &str) -> Result<LeadView> {
     let estimates = TaskEstimate::query()
         .filter(TaskEstimate::system.eq(SYSTEM))
@@ -216,24 +238,13 @@ async fn lead_view(external_id: &str) -> Result<LeadView> {
             .await?
     };
 
-    let user_ids: Vec<u64> = estimates
-        .iter()
-        .map(|row| row.developer_id)
-        .chain(revisions.iter().map(|row| row.changed_by_employee_id))
-        .filter(|id| *id != LEAD_SLOT)
-        .map(|id| id as u64)
-        .collect();
-    let names: HashMap<i64, String> = if user_ids.is_empty() {
-        HashMap::new()
-    } else {
-        User::query()
-            .filter(User::id.is_in(user_ids))
-            .get()
-            .await?
-            .into_iter()
-            .map(|user| (user.id as i64, user.name))
-            .collect()
-    };
+    let names = user_names(
+        estimates
+            .iter()
+            .map(|row| row.developer_id)
+            .chain(revisions.iter().map(|row| row.changed_by_employee_id)),
+    )
+    .await?;
     let name = |id: i64| names.get(&id).cloned().unwrap_or_else(|| format!("#{id}"));
     let subject = |estimate_id: i64| {
         estimates
@@ -280,11 +291,10 @@ async fn lead_view(external_id: &str) -> Result<LeadView> {
     })
 }
 
-/// Estimates for the tasks on one employee's plan, keyed by task id. The developer number is that
-/// employee's; only the employee and `estimates.manage` may see it.
+/// Estimates for the tasks on a plan, keyed by task id. Developer numbers belong to the task, not
+/// to the plan's owner.
 pub async fn for_plan(
     external_ids: &[String],
-    employee_id: i64,
     viewer_id: i64,
     can_manage: bool,
 ) -> Result<HashMap<String, PlanEstimate>> {
@@ -292,7 +302,7 @@ pub async fn for_plan(
         .iter()
         .map(|id| {
             let estimate = PlanEstimate {
-                developer_hours: None,
+                developers: Vec::new(),
                 lead_hours: can_manage.then_some(None),
             };
             (id.clone(), estimate)
@@ -302,11 +312,14 @@ pub async fn for_plan(
         return Ok(result);
     }
 
-    let rows = TaskEstimate::query()
+    let mut query = TaskEstimate::query()
         .filter(TaskEstimate::system.eq(SYSTEM))
-        .filter(TaskEstimate::external_id.is_in(external_ids))
-        .get()
-        .await?;
+        .filter(TaskEstimate::external_id.is_in(external_ids));
+    if !can_manage {
+        query = query.filter(TaskEstimate::developer_id.eq(viewer_id));
+    }
+    let rows = query.order_by(TaskEstimate::id).get().await?;
+    let names = user_names(rows.iter().map(|row| row.developer_id)).await?;
 
     for row in rows {
         let Some(entry) = result.get_mut(&row.external_id) else {
@@ -316,8 +329,14 @@ pub async fn for_plan(
             if can_manage {
                 entry.lead_hours = Some(Some(text(&row.hours)));
             }
-        } else if row.developer_id == employee_id && (can_manage || employee_id == viewer_id) {
-            entry.developer_hours = Some(text(&row.hours));
+        } else {
+            entry.developers.push(PlanDeveloperEstimate {
+                name: names
+                    .get(&row.developer_id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("#{}", row.developer_id)),
+                hours: text(&row.hours),
+            });
         }
     }
 
