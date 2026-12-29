@@ -172,7 +172,13 @@ pub struct ProposedTask {
     pub type_code: String,
     pub severity_code: String,
     pub priority_code: String,
+    /// The AI's suggestion. Never sent to TaskMgr.
+    #[validate(between(0.0, 200.0))]
     pub estimated_hours: Option<f32>,
+    /// The Lead estimate the approver settled on; stored locally once the task exists.
+    #[serde(default)]
+    #[validate(min_value(0.01), max_value(200), decimal(0, 2), label = "estimasi Lead")]
+    pub lead_estimate_hours: Option<laravel::numeric::Decimal>,
     /// TaskMgr user id proposed by the AI; only ids from the mirrored users are kept.
     pub assignee_user_id: Option<String>,
 }

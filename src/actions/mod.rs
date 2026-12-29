@@ -3,6 +3,7 @@ pub mod ai_generation;
 pub mod assessments;
 pub mod cutover;
 pub mod dashboard;
+pub mod estimates;
 pub mod leave;
 pub mod leave_document;
 pub mod leave_signing;

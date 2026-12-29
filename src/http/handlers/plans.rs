@@ -1,7 +1,8 @@
+use crate::actions::estimates;
 use crate::actions::plan::{self, PlanFields, week_start};
 use crate::models::external_ref;
 use crate::models::plan_item::{PRIORITIES, STATUSES};
-use crate::models::{ExternalRef, PlanItem, Product, TaskCache, User};
+use crate::models::{ExternalRef, PlanItem, Product, TaskCache, TaskEstimatePolicy, User};
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
@@ -11,6 +12,7 @@ use laravel::time::civil::Date;
 use laravel::validation::{Valid, invalid};
 use serde::Serialize;
 use spatie_permission::permission_to;
+use std::collections::HashMap;
 
 pub struct PlanItemPolicy;
 
@@ -106,7 +108,8 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<PlanScope>) ->
     let can_manage_team = can_manage(&user).await?;
     let employee_id = planned_employee(&user, scope.employee).await?;
 
-    let plan = plan_rows(week, employee_id).await?;
+    let can_manage_estimates = user.can(TaskEstimatePolicy::manage, ()).await?;
+    let plan = plan_rows(week, employee_id, user.id as i64, can_manage_estimates).await?;
     let unplanned = plan::unplanned_done(week, employee_id).await?;
     let products = product_options().await?;
     let employees = if can_manage_team {
@@ -123,6 +126,7 @@ pub async fn index(user: Authenticated<User>, Query(scope): Query<PlanScope>) ->
             week => week.to_string(),
             employee_id,
             can_manage => can_manage_team,
+            can_manage_estimates,
             employees,
             plan,
             unplanned_done => unplanned,
@@ -341,7 +345,12 @@ fn plan_fields(form: &PlanItemInput) -> PlanFields {
     }
 }
 
-async fn plan_rows(week: Date, employee_id: i64) -> laravel::Result<Vec<serde_json::Value>> {
+async fn plan_rows(
+    week: Date,
+    employee_id: i64,
+    viewer_id: i64,
+    can_manage_estimates: bool,
+) -> laravel::Result<Vec<serde_json::Value>> {
     let rows = PlanItem::query()
         .filter(PlanItem::week.eq(week))
         .filter(PlanItem::employee_id.eq(employee_id))
@@ -350,7 +359,33 @@ async fn plan_rows(week: Date, employee_id: i64) -> laravel::Result<Vec<serde_js
         .get()
         .await?;
 
-    Ok(rows.iter().map(row_json).collect())
+    let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+    let tasks: HashMap<i64, String> = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        ExternalRef::query()
+            .filter(ExternalRef::system.eq("taskmgr"))
+            .filter(ExternalRef::entity_type.eq("plan_item"))
+            .filter(ExternalRef::entity_id.is_in(&ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|reference| (reference.entity_id, reference.external_id))
+            .collect()
+    };
+    let external_ids: Vec<String> = tasks.values().cloned().collect();
+    let estimates = estimates::for_plan(&external_ids, employee_id, viewer_id, can_manage_estimates).await?;
+
+    Ok(rows
+        .iter()
+        .map(|item| {
+            let mut row = row_json(item);
+            let task = tasks.get(&item.id);
+            row["task_external_id"] = serde_json::json!(task);
+            row["estimate"] = serde_json::json!(task.and_then(|id| estimates.get(id)));
+            row
+        })
+        .collect())
 }
 
 fn row_json(item: &PlanItem) -> serde_json::Value {

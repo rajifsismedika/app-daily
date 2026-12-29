@@ -5,6 +5,7 @@ import { router } from '@inertiajs/vue3';
 import TaskFilterBar from '@/components/tasks/TaskFilterBar.vue';
 import WorklogPanel from '@/components/worklogs/WorklogPanel.vue';
 import AddToPlanModal from '@/components/tasks/AddToPlanModal.vue';
+import TaskEstimatePanel from '@/components/tasks/TaskEstimatePanel.vue';
 import type { WorklogEntryRow } from '@/components/worklogs/worklog';
 import type { AuthUser } from '@/types/inertia';
 import {
@@ -1055,6 +1056,11 @@ function handleKeydown(event: KeyboardEvent) {
                         @close="showAddToPlan = false"
                     />
                 </div>
+
+                <TaskEstimatePanel
+                    :external-id="selectedTask.external_id"
+                    class="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800"
+                />
 
                 <div class="mt-4 space-y-4 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
                     <div v-if="detailLoading" class="flex items-center gap-2 text-zinc-500">

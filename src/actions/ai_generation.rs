@@ -1,11 +1,13 @@
+use crate::actions::estimates;
 use crate::config::services::TaskMgr;
 use crate::integration::ai::ProposedTask;
 use crate::integration::taskmgr::{AssignOutcome, CreateOutcome, GeneralTaskInput, TaskCreator, upsert_tasks};
 use crate::models::{
-    APPROVAL_FAILED, APPROVED, AiGeneration, IntegrationOutbox, PARTIAL, PENDING_APPROVAL, QUEUED as OUTBOX_QUEUED,
-    User, link,
+    APPROVAL_FAILED, APPROVED, AiGeneration, IntegrationOutbox, LEAD_SLOT, PARTIAL, PENDING_APPROVAL,
+    QUEUED as OUTBOX_QUEUED, User, link,
 };
 use laravel::model::{create, update};
+use laravel::numeric::Decimal;
 use laravel::queue::job;
 use laravel::time::{Dates, ToSpan};
 use laravel::{Error, Result};
@@ -66,6 +68,10 @@ pub async fn approve_generation(
                 "generation_id": generation.id,
                 "proposal_index": index,
                 "input": input,
+                "lead_estimate": proposal.lead_estimate_hours.as_ref().map(|hours| LeadEstimate {
+                    hours: hours.clone(),
+                    ai_suggested: proposal.estimated_hours.and_then(|value| format!("{value:.2}").parse().ok()),
+                }),
             }),
             status: OUTBOX_QUEUED.to_string(),
             attempts: 0,
@@ -80,6 +86,35 @@ pub async fn approve_generation(
     }
 
     Ok((generation.id, edited_proposals.len(), queued))
+}
+
+/// Carried in the outbox payload until TaskMgr has given the task an id.
+#[derive(Debug, Serialize, Deserialize)]
+struct LeadEstimate {
+    hours: Decimal,
+    ai_suggested: Option<Decimal>,
+}
+
+/// Safe to repeat: the Lead slot of a task is filled at most once.
+async fn store_lead_estimate(outbox: &IntegrationOutbox, task_id: &str) -> Result<()> {
+    let Some(estimate) = serde_json::from_value::<Option<LeadEstimate>>(outbox.payload["lead_estimate"].clone())?
+    else {
+        return Ok(());
+    };
+    let approver = AiGeneration::find(outbox.entity_id)
+        .await?
+        .ok_or_else(|| Error::msg("AI generation not found"))?;
+
+    estimates::record_initial(
+        task_id,
+        LEAD_SLOT,
+        estimate.hours,
+        approver.user_id as i64,
+        estimate.ai_suggested,
+    )
+    .await?;
+
+    Ok(())
 }
 
 /// Result of approving a single proposal.
@@ -164,7 +199,8 @@ pub async fn deliver_approval_create<C: TaskCreator>(outbox_id: i64, taskmgr: &T
     // A task id already in the payload means a previous attempt created the task:
     // this should not happen for the CREATE job (only for assign job).
     // If it does, just dispatch the assign job and return.
-    if outbox.payload["task_id"].as_str().is_some() {
+    if let Some(task_id) = outbox.payload["task_id"].as_str() {
+        store_lead_estimate(&outbox, task_id).await?;
         AssignAiTaskJob { outbox_id }.dispatch().await?;
         return Ok(());
     }
@@ -184,6 +220,7 @@ pub async fn deliver_approval_create<C: TaskCreator>(outbox_id: i64, taskmgr: &T
             let mut payload = outbox.payload.clone();
             payload["task_id"] = json!(task_id);
             update! { outbox { payload } }.await?;
+            store_lead_estimate(&outbox, &task_id).await?;
 
             AssignAiTaskJob { outbox_id }.dispatch().await?;
         }

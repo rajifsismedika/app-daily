@@ -3,7 +3,7 @@
 use crate::actions::ai::{generate_tasks, get_or_create_ai_config, save_ai_config, test_connection};
 use crate::actions::ai_generation::approve_generation;
 use crate::integration::ai::ProposedTask;
-use crate::models::{AiGeneration, IntegrationOutbox, Module, Product, User};
+use crate::models::{AiGeneration, IntegrationOutbox, Module, Product, TaskEstimatePolicy, User};
 use laravel::auth::{Access, Authenticated, policy};
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
@@ -115,7 +115,10 @@ pub async fn generate_tasks_handler(
     form: Valid<GenerateAiTasksInput>,
 ) -> laravel::Result<Json<serde_json::Value>> {
     let input = form.into_inner();
-    let proposals = generate_tasks(user.id, input.text, input.product_codes).await?;
+    let mut proposals = generate_tasks(user.id, input.text, input.product_codes).await?;
+    if !user.can(TaskEstimatePolicy::manage, ()).await? {
+        strip_estimates(&mut proposals);
+    }
 
     Ok(Json(serde_json::json!({ "ok": true, "proposals": proposals })))
 }
@@ -138,6 +141,16 @@ pub async fn generation_status(
         .order_by(IntegrationOutbox::id)
         .get()
         .await?;
+    let can_estimate = user.can(TaskEstimatePolicy::manage, ()).await?;
+    let visible = |mut proposals: Option<serde_json::Value>| {
+        if !can_estimate && let Some(rows) = proposals.as_mut().and_then(serde_json::Value::as_array_mut) {
+            for row in rows.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+                row.remove("estimated_hours");
+                row.remove("lead_estimate_hours");
+            }
+        }
+        proposals
+    };
     let items = outbox
         .iter()
         .map(|o| {
@@ -154,8 +167,8 @@ pub async fn generation_status(
         "id": generation.id,
         "status": generation.status,
         "approval_status": generation.approval_status,
-        "proposals": generation.proposals,
-        "approved_proposals": generation.approved_proposals,
+        "proposals": visible(generation.proposals),
+        "approved_proposals": visible(generation.approved_proposals),
         "items": items,
         "error": generation.error,
         "created_at": generation.created_at,
@@ -181,7 +194,10 @@ pub async fn approve_generation_handler(
     user: Authenticated<User>,
     form: Valid<ApproveGenerationInput>,
 ) -> laravel::Result<Json<serde_json::Value>> {
-    let input = form.into_inner();
+    let mut input = form.into_inner();
+    if !user.can(TaskEstimatePolicy::manage, ()).await? {
+        strip_estimates(&mut input.edited_proposals);
+    }
     let (generation_id, approved, queued) =
         approve_generation(user.id, input.text, input.product_codes, input.edited_proposals).await?;
 
@@ -191,6 +207,13 @@ pub async fn approve_generation_handler(
         "approved": approved,
         "queued": queued,
     })))
+}
+
+fn strip_estimates(proposals: &mut [ProposedTask]) {
+    for proposal in proposals {
+        proposal.estimated_hours = None;
+        proposal.lead_estimate_hours = None;
+    }
 }
 
 /// GET /ai/tasks - Show AI Task Builder page (Lead only).
@@ -230,11 +253,14 @@ pub async fn tasks_page(user: Authenticated<User>) -> laravel::Result<Page> {
         .get()
         .await?;
 
+    let can_manage_estimates = user.can(TaskEstimatePolicy::manage, ()).await?;
+
     head::merge(Head::new().title("AI Task Builder"));
 
     Ok(inertia::render(
         "Ai/Tasks",
         props! {
+            can_manage_estimates,
             products => products
                 .into_iter()
                 .map(|p| serde_json::json!({

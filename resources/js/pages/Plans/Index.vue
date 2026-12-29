@@ -2,6 +2,8 @@
 import { computed, reactive, ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 
+import TaskEstimatePanel from '@/components/tasks/TaskEstimatePanel.vue';
+
 interface PlanRow {
     id: number;
     product_code: string;
@@ -13,6 +15,9 @@ interface PlanRow {
     blocker: string | null;
     status: string;
     done_date: string | null;
+    task_external_id: string | null;
+    // `lead_hours` is only sent to users who manage estimates.
+    estimate: { developer_hours: string | null; lead_hours?: string | null } | null;
 }
 
 interface UnplannedDone {
@@ -36,6 +41,7 @@ const props = defineProps<{
     week: string;
     employee_id: number;
     can_manage: boolean;
+    can_manage_estimates: boolean;
     employees: EmployeeOption[];
     plan: PlanRow[];
     unplanned_done: UnplannedDone[];
@@ -112,6 +118,7 @@ function clearErrors() {
 }
 
 const editing = ref<number | null>(null);
+const estimating = ref<number | null>(null);
 const form = reactive({
     product_code: '',
     title: '',
@@ -283,149 +290,203 @@ function carryOver() {
                             <th class="px-2 py-1.5">Eksekusi</th>
                             <th class="px-2 py-1.5">Prioritas</th>
                             <th class="px-2 py-1.5">Status</th>
+                            <th class="px-2 py-1.5">Estimasi</th>
                             <th class="px-2 py-1.5">Blocker</th>
                             <th class="px-2 py-1.5">Selesai</th>
                             <th class="px-2 py-1.5"></th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
-                        <tr v-for="row in plan" :key="row.id" class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
-                            <td class="max-w-xs px-2 py-1.5">
-                                <input
-                                    v-if="editing === row.id"
-                                    v-model="form.title"
-                                    type="text"
-                                    class="w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                />
-                                <template v-else>
-                                    <span class="text-zinc-900 dark:text-zinc-100">{{ row.title }}</span>
-                                    <span
-                                        v-if="row.carry_over"
-                                        class="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-                                        title="Dibawa dari minggu lalu"
+                        <template v-for="row in plan" :key="row.id">
+                            <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+                                <td class="max-w-xs px-2 py-1.5">
+                                    <input
+                                        v-if="editing === row.id"
+                                        v-model="form.title"
+                                        type="text"
+                                        class="w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                    />
+                                    <template v-else>
+                                        <span class="text-zinc-900 dark:text-zinc-100">{{ row.title }}</span>
+                                        <span
+                                            v-if="row.carry_over"
+                                            class="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                                            title="Dibawa dari minggu lalu"
+                                        >
+                                            carry over
+                                        </span>
+                                        <span
+                                            v-if="row.is_adhoc"
+                                            class="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300"
+                                        >
+                                            adhoc
+                                        </span>
+                                    </template>
+                                </td>
+                                <td class="px-2 py-1.5">
+                                    <select
+                                        v-if="editing === row.id"
+                                        v-model="form.product_code"
+                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                                     >
-                                        carry over
-                                    </span>
+                                        <option v-for="product in products" :key="product.code" :value="product.code">
+                                            {{ product.code }} · {{ product.name }}
+                                        </option>
+                                        <option
+                                            v-if="!products.some((product) => product.code === row.product_code)"
+                                            :value="row.product_code"
+                                        >
+                                            {{ row.product_code }}
+                                        </option>
+                                    </select>
                                     <span
-                                        v-if="row.is_adhoc"
-                                        class="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300"
-                                    >
-                                        adhoc
-                                    </span>
-                                </template>
-                            </td>
-                            <td class="px-2 py-1.5">
-                                <select
-                                    v-if="editing === row.id"
-                                    v-model="form.product_code"
-                                    class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                >
-                                    <option v-for="product in products" :key="product.code" :value="product.code">
-                                        {{ product.code }} · {{ product.name }}
-                                    </option>
-                                    <option
-                                        v-if="!products.some((product) => product.code === row.product_code)"
-                                        :value="row.product_code"
+                                        v-else
+                                        class="font-mono text-zinc-700 dark:text-zinc-300"
+                                        :title="productLabel(row.product_code)"
                                     >
                                         {{ row.product_code }}
-                                    </option>
-                                </select>
-                                <span
-                                    v-else
-                                    class="font-mono text-zinc-700 dark:text-zinc-300"
-                                    :title="productLabel(row.product_code)"
-                                >
-                                    {{ row.product_code }}
-                                </span>
-                            </td>
-                            <td class="px-2 py-1.5">
-                                <input
-                                    v-if="editing === row.id"
-                                    v-model="form.exec_date"
-                                    type="date"
-                                    class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                />
-                                <span v-else class="text-zinc-500">{{ row.exec_date ?? '—' }}</span>
-                            </td>
-                            <td class="px-2 py-1.5">
-                                <select
-                                    v-if="editing === row.id"
-                                    v-model="form.priority"
-                                    class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                >
-                                    <option v-for="option in priorityOptions" :key="option.value" :value="option.value">
-                                        {{ option.label }}
-                                    </option>
-                                </select>
-                                <span v-else class="text-zinc-700 dark:text-zinc-300">{{
-                                    priorityLabel(row.priority)
-                                }}</span>
-                            </td>
-                            <td class="px-2 py-1.5">
-                                <select
-                                    v-if="editing === row.id"
-                                    v-model="form.status"
-                                    class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                >
-                                    <option v-for="option in statusOptions" :key="option.value" :value="option.value">
-                                        {{ option.label }}
-                                    </option>
-                                </select>
-                                <span
-                                    v-else
-                                    class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
-                                    :class="statusClass(row.status)"
-                                >
-                                    {{ statusLabel(row.status) }}
-                                </span>
-                            </td>
-                            <td class="max-w-[14rem] px-2 py-1.5">
-                                <input
-                                    v-if="editing === row.id"
-                                    v-model="form.blocker"
-                                    type="text"
-                                    class="w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                />
-                                <span v-else class="text-zinc-500">{{ row.blocker || '—' }}</span>
-                            </td>
-                            <td class="px-2 py-1.5">
-                                <input
-                                    v-if="editing === row.id"
-                                    v-model="form.done_date"
-                                    type="date"
-                                    class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                />
-                                <span v-else class="text-zinc-500">{{ row.done_date ?? '—' }}</span>
-                            </td>
-                            <td class="whitespace-nowrap px-2 py-1.5 text-right">
-                                <template v-if="editing === row.id">
-                                    <button
-                                        type="button"
-                                        class="mr-2 font-medium text-emerald-600 hover:text-emerald-900"
-                                        @click="save(row)"
+                                    </span>
+                                </td>
+                                <td class="px-2 py-1.5">
+                                    <input
+                                        v-if="editing === row.id"
+                                        v-model="form.exec_date"
+                                        type="date"
+                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                    />
+                                    <span v-else class="text-zinc-500">{{ row.exec_date ?? '—' }}</span>
+                                </td>
+                                <td class="px-2 py-1.5">
+                                    <select
+                                        v-if="editing === row.id"
+                                        v-model="form.priority"
+                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                                     >
-                                        Simpan
-                                    </button>
-                                    <button type="button" class="text-zinc-500 hover:text-zinc-900" @click="cancelEdit">
-                                        Batal
-                                    </button>
-                                </template>
-                                <template v-else>
-                                    <button
-                                        type="button"
-                                        class="mr-2 font-medium text-indigo-600 hover:text-indigo-900"
-                                        @click="startEdit(row)"
+                                        <option
+                                            v-for="option in priorityOptions"
+                                            :key="option.value"
+                                            :value="option.value"
+                                        >
+                                            {{ option.label }}
+                                        </option>
+                                    </select>
+                                    <span v-else class="text-zinc-700 dark:text-zinc-300">{{
+                                        priorityLabel(row.priority)
+                                    }}</span>
+                                </td>
+                                <td class="px-2 py-1.5">
+                                    <select
+                                        v-if="editing === row.id"
+                                        v-model="form.status"
+                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                                     >
-                                        Ubah
+                                        <option
+                                            v-for="option in statusOptions"
+                                            :key="option.value"
+                                            :value="option.value"
+                                        >
+                                            {{ option.label }}
+                                        </option>
+                                    </select>
+                                    <span
+                                        v-else
+                                        class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                        :class="statusClass(row.status)"
+                                    >
+                                        {{ statusLabel(row.status) }}
+                                    </span>
+                                </td>
+                                <td class="whitespace-nowrap px-2 py-1.5">
+                                    <button
+                                        v-if="row.task_external_id"
+                                        type="button"
+                                        class="text-left hover:underline"
+                                        :aria-expanded="estimating === row.id"
+                                        @click="estimating = estimating === row.id ? null : row.id"
+                                    >
+                                        <span v-if="can_manage_estimates" class="block">
+                                            <span v-if="row.estimate?.lead_hours"
+                                                >Lead {{ row.estimate.lead_hours }} jam</span
+                                            >
+                                            <span v-else class="text-amber-700 dark:text-amber-400"
+                                                >belum diestimasi Lead</span
+                                            >
+                                        </span>
+                                        <span class="block text-zinc-500">
+                                            Dev
+                                            <template v-if="row.estimate?.developer_hours"
+                                                >{{ row.estimate.developer_hours }} jam</template
+                                            >
+                                            <span v-else class="text-amber-700 dark:text-amber-400"
+                                                >belum diestimasi</span
+                                            >
+                                        </span>
                                     </button>
-                                    <button type="button" class="text-red-600 hover:text-red-900" @click="remove(row)">
-                                        Hapus
-                                    </button>
-                                </template>
-                            </td>
-                        </tr>
+                                    <span v-else class="text-zinc-500" title="Baris ini tidak terhubung ke task TaskMgr"
+                                        >—</span
+                                    >
+                                </td>
+                                <td class="max-w-[14rem] px-2 py-1.5">
+                                    <input
+                                        v-if="editing === row.id"
+                                        v-model="form.blocker"
+                                        type="text"
+                                        class="w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                    />
+                                    <span v-else class="text-zinc-500">{{ row.blocker || '—' }}</span>
+                                </td>
+                                <td class="px-2 py-1.5">
+                                    <input
+                                        v-if="editing === row.id"
+                                        v-model="form.done_date"
+                                        type="date"
+                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                    />
+                                    <span v-else class="text-zinc-500">{{ row.done_date ?? '—' }}</span>
+                                </td>
+                                <td class="whitespace-nowrap px-2 py-1.5 text-right">
+                                    <template v-if="editing === row.id">
+                                        <button
+                                            type="button"
+                                            class="mr-2 font-medium text-emerald-600 hover:text-emerald-900"
+                                            @click="save(row)"
+                                        >
+                                            Simpan
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="text-zinc-500 hover:text-zinc-900"
+                                            @click="cancelEdit"
+                                        >
+                                            Batal
+                                        </button>
+                                    </template>
+                                    <template v-else>
+                                        <button
+                                            type="button"
+                                            class="mr-2 font-medium text-indigo-600 hover:text-indigo-900"
+                                            @click="startEdit(row)"
+                                        >
+                                            Ubah
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="text-red-600 hover:text-red-900"
+                                            @click="remove(row)"
+                                        >
+                                            Hapus
+                                        </button>
+                                    </template>
+                                </td>
+                            </tr>
+                            <tr v-if="estimating === row.id && row.task_external_id">
+                                <td colspan="9" class="bg-zinc-50 px-3 py-2 dark:bg-zinc-800/50">
+                                    <TaskEstimatePanel :external-id="row.task_external_id" />
+                                </td>
+                            </tr>
+                        </template>
                         <tr v-if="plan.length === 0">
-                            <td colspan="8" class="px-2 py-6 text-center text-sm text-zinc-500">
+                            <td colspan="9" class="px-2 py-6 text-center text-sm text-zinc-500">
                                 Belum ada rencana untuk minggu ini.
                             </td>
                         </tr>

@@ -17,6 +17,7 @@ import WorklogPanel from '@/components/worklogs/WorklogPanel.vue';
 import AddToPlanModal from '@/components/tasks/AddToPlanModal.vue';
 import type { WorklogEntryRow } from '@/components/worklogs/worklog';
 import MarkdownText from '@/components/ui/MarkdownText.vue';
+import TaskEstimatePanel from '@/components/tasks/TaskEstimatePanel.vue';
 
 // Type definitions
 interface Product {
@@ -1198,6 +1199,11 @@ function handleKeydown(e: KeyboardEvent) {
                                 </ul>
                             </div>
                         </div>
+
+                        <TaskEstimatePanel
+                            :external-id="uiState.selectedTask!.external_id"
+                            class="border-t border-zinc-200 pt-4 dark:border-zinc-800"
+                        />
 
                         <!-- TaskMgr Web Link & Actions -->
                         <div class="pt-4 border-t border-zinc-200 dark:border-zinc-800">

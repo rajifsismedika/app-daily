@@ -3,8 +3,8 @@ use laravel::http::middleware::Timeout;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    ai, assessments, backfill, cutover, employee_watch, employees, home, leave, leave_supervisor, notes, periods,
-    plans, products, roles, session, supports, tasks, welcome, worklogs,
+    ai, assessments, backfill, cutover, employee_watch, employees, home, lead_estimates, leave, leave_supervisor,
+    notes, periods, plans, products, roles, session, supports, task_estimates, tasks, welcome, worklogs,
 };
 use crate::routes::api::employees_list;
 
@@ -28,6 +28,10 @@ pub fn routes(route: &mut Router) {
         route.post("/tasks/{external_id}/dev-done", tasks::dev_done);
         route.get("/tasks/{external_id}/detail", tasks::detail);
         route.post("/tasks/{external_id}/worklogs", worklogs::store);
+        route.get("/tasks/{external_id}/estimate", task_estimates::show);
+        route.post("/tasks/{external_id}/estimate", task_estimates::store);
+        route.post("/tasks/{external_id}/lead-estimate", lead_estimates::store);
+        route.put("/task-estimates/{task_estimate}", task_estimates::update);
 
         route.prefix("/worklogs").group(|route| {
             route.get("", worklogs::index);

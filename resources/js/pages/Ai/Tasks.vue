@@ -25,7 +25,9 @@ interface ProposedTask {
     type_code: string;
     severity_code: string;
     priority_code: string;
-    estimated_hours?: number;
+    estimated_hours?: number | null;
+    // Empty input means no Lead estimate.
+    lead_estimate_hours?: number | string | null;
     assignee_user_id?: string | null;
 }
 
@@ -67,6 +69,7 @@ interface PageProps {
     products: ProductOption[];
     modulesByProduct: Record<string, ModuleOption[]>;
     assignees: AssigneeOption[];
+    can_manage_estimates: boolean;
     can: {
         roles: string[];
     };
@@ -153,7 +156,11 @@ const statusColor = computed(() => {
 
 // --- Section 3: Proposals Table ---
 function normalizeProposals(list: ProposedTask[]): ProposedTask[] {
-    return list.map((p) => ({ ...p, assignee_user_id: p.assignee_user_id ?? '' }));
+    return list.map((p) => ({
+        ...p,
+        assignee_user_id: p.assignee_user_id ?? '',
+        lead_estimate_hours: p.estimated_hours ? Math.round(p.estimated_hours * 100) / 100 : '',
+    }));
 }
 
 const proposals = ref<ProposedTask[]>([]);
@@ -286,6 +293,7 @@ async function handleApprove() {
                 edited_proposals: proposals.value.map((p) => ({
                     ...p,
                     assignee_user_id: p.assignee_user_id || null,
+                    lead_estimate_hours: p.lead_estimate_hours === '' ? null : p.lead_estimate_hours,
                 })),
             }),
             credentials: 'same-origin',
@@ -303,9 +311,10 @@ async function handleApprove() {
             // Start polling the generation status to see when all are done
             pollApprovalStatus();
         } else if (!response.ok) {
-            const err = await response.json();
+            // The body was already read above.
+            const err = data as unknown as { errors?: Record<string, string> };
             if (err.errors) {
-                errors.value = err.errors as unknown as Record<string, string>;
+                errors.value = err.errors;
             }
         }
     } catch (e) {
@@ -766,6 +775,31 @@ onUnmounted(() => {
                                 {{ assignee.name }}
                             </option>
                         </select>
+                    </div>
+
+                    <div v-if="can_manage_estimates" class="flex flex-wrap items-center gap-2 text-sm">
+                        <label :for="`lead-estimate-${index}`" class="text-zinc-600 dark:text-zinc-400">
+                            Estimasi Lead (jam)
+                        </label>
+                        <input
+                            :id="`lead-estimate-${index}`"
+                            v-model="proposal.lead_estimate_hours"
+                            type="number"
+                            min="0.01"
+                            max="200"
+                            step="0.01"
+                            class="w-24 rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                            :disabled="isApproved(index)"
+                        />
+                        <span v-if="proposal.estimated_hours" class="text-xs text-zinc-500">
+                            saran AI {{ proposal.estimated_hours }} jam
+                        </span>
+                        <span
+                            v-if="errors[`edited_proposals.${index}.lead_estimate_hours`]"
+                            class="text-xs text-red-600 dark:text-red-400"
+                        >
+                            {{ String(errors[`edited_proposals.${index}.lead_estimate_hours`]) }}
+                        </span>
                     </div>
 
                     <!-- Deskripsi -->

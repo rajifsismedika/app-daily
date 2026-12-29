@@ -22,6 +22,7 @@ pub mod task_assignment_event;
 pub mod task_assignment_history;
 mod task_cache;
 mod task_detail_cache;
+pub mod task_estimate;
 pub mod task_status_event;
 pub mod team_member;
 mod user;
@@ -59,6 +60,10 @@ pub use task_assignment_event::{TaskAssignmentEvent, TaskAssignmentEventFactory}
 pub use task_assignment_history::{TaskAssignmentHistory, TaskAssignmentHistoryFactory};
 pub use task_cache::{TaskCache, TaskCacheFactory};
 pub use task_detail_cache::{TaskDetailCache, TaskDetailCacheFactory};
+pub use task_estimate::{
+    LEAD_SLOT, MANAGE_ESTIMATES, MAX_ESTIMATE_HOURS, TaskEstimate, TaskEstimateFactory, TaskEstimatePolicy,
+    TaskEstimateRevision,
+};
 pub use task_status_event::TaskStatusEvent;
 pub use team_member::{TeamMember, TeamMemberFactory};
 pub use user::{User, UserFactory, UserPolicy};

@@ -42,6 +42,7 @@ impl AppRole {
                 "roles.manage",
                 "leave.request",
                 "leave.manage",
+                "estimates.manage",
             ],
         }
     }

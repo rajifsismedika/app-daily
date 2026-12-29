@@ -239,6 +239,7 @@ fn validate_and_convert_task(
         severity_code,
         priority_code,
         estimated_hours,
+        lead_estimate_hours: None,
         assignee_user_id,
     })
 }

@@ -9,7 +9,9 @@ use app::actions::ai_generation::{
 use app::actions::roles::sync_roles_and_permissions;
 use app::integration::ai::ProposedTask;
 use app::integration::taskmgr::{AssignOutcome, CreateOutcome, GeneralTaskInput, TaskCreator, TaskMgrTask};
-use app::models::{AiGeneration, IntegrationOutbox, Module, Product, User};
+use app::models::{
+    AiGeneration, IntegrationOutbox, LEAD_SLOT, Module, Product, TaskEstimate, TaskEstimateRevision, User,
+};
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::queue::fake;
@@ -488,6 +490,7 @@ async fn approve_creates_generation_and_outbox_entries(_app: Application) -> lar
             severity_code: "HIGH".to_string(),
             priority_code: "HIGH".to_string(),
             estimated_hours: Some(4.0),
+            lead_estimate_hours: None,
             assignee_user_id: None,
         },
         ProposedTask {
@@ -499,6 +502,7 @@ async fn approve_creates_generation_and_outbox_entries(_app: Application) -> lar
             severity_code: "MEDIUM".to_string(),
             priority_code: "NORMAL".to_string(),
             estimated_hours: Some(3.0),
+            lead_estimate_hours: None,
             assignee_user_id: None,
         },
     ];
@@ -564,6 +568,7 @@ async fn approve_job_created_upserts_task_and_links(app: Application) -> laravel
         severity_code: "HIGH".to_string(),
         priority_code: "HIGH".to_string(),
         estimated_hours: Some(4.0),
+        lead_estimate_hours: None,
         assignee_user_id: None,
     }];
     let (gen_id, approved, queued) = approve_generation(user.id, "Test".to_string(), vec![], proposals).await?;
@@ -623,6 +628,7 @@ async fn approve_job_rejected_marks_outbox_failed_no_retry(app: Application) -> 
         severity_code: "HIGH".to_string(),
         priority_code: "HIGH".to_string(),
         estimated_hours: Some(4.0),
+        lead_estimate_hours: None,
         assignee_user_id: None,
     }];
     let (gen_id, _, _) = approve_generation(user.id, "Test".to_string(), vec![], proposals).await?;
@@ -680,6 +686,7 @@ async fn approve_job_unknown_marks_outbox_failed_no_retry(app: Application) -> l
         severity_code: "HIGH".to_string(),
         priority_code: "HIGH".to_string(),
         estimated_hours: Some(4.0),
+        lead_estimate_hours: None,
         assignee_user_id: None,
     }];
     let (gen_id, _, _) = approve_generation(user.id, "Test".to_string(), vec![], proposals).await?;
@@ -736,6 +743,7 @@ async fn approve_job_unreachable_retries_with_backoff(app: Application) -> larav
         severity_code: "HIGH".to_string(),
         priority_code: "HIGH".to_string(),
         estimated_hours: Some(4.0),
+        lead_estimate_hours: None,
         assignee_user_id: None,
     }];
     let (gen_id, _, _) = approve_generation(user.id, "Test".to_string(), vec![], proposals).await?;
@@ -797,6 +805,7 @@ async fn approve_mixed_outcomes_updates_generation_status(app: Application) -> l
             severity_code: "HIGH".to_string(),
             priority_code: "HIGH".to_string(),
             estimated_hours: Some(4.0),
+            lead_estimate_hours: None,
             assignee_user_id: None,
         },
         ProposedTask {
@@ -808,6 +817,7 @@ async fn approve_mixed_outcomes_updates_generation_status(app: Application) -> l
             severity_code: "HIGH".to_string(),
             priority_code: "HIGH".to_string(),
             estimated_hours: Some(4.0),
+            lead_estimate_hours: None,
             assignee_user_id: None,
         },
     ];
@@ -874,6 +884,7 @@ async fn update_generation_approval_status_helper(app: Application) -> laravel::
         severity_code: "HIGH".to_string(),
         priority_code: "HIGH".to_string(),
         estimated_hours: Some(4.0),
+        lead_estimate_hours: None,
         assignee_user_id: None,
     }];
     let (gen_id, _, _) = approve_generation(user.id, "Test".to_string(), vec![], proposals).await?;
@@ -995,6 +1006,7 @@ async fn polling_endpoint_returns_correct_status(app: Application) -> laravel::R
         severity_code: "HIGH".to_string(),
         priority_code: "HIGH".to_string(),
         estimated_hours: Some(4.0),
+        lead_estimate_hours: None,
         assignee_user_id: None,
     }];
     let (gen_id, _, _) = approve_generation(user.id, "Test".to_string(), vec![], proposals).await?;
@@ -1032,6 +1044,7 @@ async fn approve_saves_edited_proposals_and_outbox_uses_edited_values(app: Appli
             severity_code: "HIGH".to_string(),
             priority_code: "HIGH".to_string(),
             estimated_hours: Some(4.0),
+            lead_estimate_hours: None,
             assignee_user_id: None,
         },
         ProposedTask {
@@ -1043,6 +1056,7 @@ async fn approve_saves_edited_proposals_and_outbox_uses_edited_values(app: Appli
             severity_code: "HIGH".to_string(),
             priority_code: "HIGH".to_string(),
             estimated_hours: Some(3.0),
+            lead_estimate_hours: None,
             assignee_user_id: None,
         },
     ];
@@ -1057,6 +1071,7 @@ async fn approve_saves_edited_proposals_and_outbox_uses_edited_values(app: Appli
         severity_code: "LOW".to_string(),
         priority_code: "LOW".to_string(),
         estimated_hours: Some(2.0),
+        lead_estimate_hours: None,
         assignee_user_id: None,
     }];
 
@@ -1186,6 +1201,7 @@ fn proposal_with_assignee(assignee: Option<&str>) -> ProposedTask {
         severity_code: "HIGH".to_string(),
         priority_code: "HIGH".to_string(),
         estimated_hours: Some(4.0),
+        lead_estimate_hours: None,
         assignee_user_id: assignee.map(str::to_string),
     }
 }
@@ -1353,5 +1369,129 @@ async fn delivery_skips_assignment_when_approver_has_no_taskmgr_id(app: Applicat
     let generation = AiGeneration::find(outbox.entity_id).await?.expect("generation exists");
     assert_eq!(generation.approval_status.as_deref(), Some("approved"));
 
+    Ok(())
+}
+
+fn estimated_proposal(estimate: Option<&str>) -> ProposedTask {
+    let mut proposal = proposal_with_assignee(None);
+    proposal.estimated_hours = Some(40.0);
+    proposal.lead_estimate_hours = estimate.map(|hours| hours.parse().expect("decimal"));
+    proposal
+}
+
+async fn lead_estimates() -> Vec<TaskEstimate> {
+    TaskEstimate::query()
+        .filter(TaskEstimate::developer_id.eq(LEAD_SLOT))
+        .get()
+        .await
+        .expect("estimates")
+}
+
+async fn outbox_for(generation_id: i64) -> IntegrationOutbox {
+    IntegrationOutbox::query()
+        .filter(IntegrationOutbox::entity_id.eq(generation_id))
+        .filter(IntegrationOutbox::event_type.eq("ai.task_created"))
+        .first()
+        .await
+        .expect("query")
+        .expect("outbox")
+}
+
+#[laravel::test]
+async fn lead_estimate_is_stored_once_and_only_after_the_task_exists(app: Application) -> laravel::Result<()> {
+    let _queue = fake();
+    let lead = create_lead_user().await;
+    let taskmgr = app
+        .config()
+        .get::<app::config::services::TaskMgr>()
+        .expect("taskmgr config");
+    let (generation_id, _, _) = approve_generation(
+        lead.id,
+        "Test".to_string(),
+        vec![],
+        vec![estimated_proposal(Some("12.5"))],
+    )
+    .await?;
+    let outbox_id = outbox_for(generation_id).await.id;
+
+    let unreachable = deliver_approval_create(outbox_id, taskmgr, &FakeCreatorUnreachable).await;
+    assert!(unreachable.is_err());
+    assert!(lead_estimates().await.is_empty());
+
+    // The queued retry creates the task; a redelivery afterwards changes nothing.
+    deliver_approval_create(outbox_id, taskmgr, &FakeCreatorCreated).await?;
+    deliver_approval_create(outbox_id, taskmgr, &FakeCreatorCreated).await?;
+
+    let estimates = lead_estimates().await;
+    assert_eq!(estimates.len(), 1);
+    assert_eq!(estimates[0].hours.normalized().to_string(), "12.5");
+    assert_eq!(
+        estimates[0]
+            .ai_suggested_hours
+            .as_ref()
+            .map(|h| h.normalized().to_string()),
+        Some("40".to_string())
+    );
+    assert_eq!(TaskEstimateRevision::query().count().await?, 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_cleared_lead_estimate_stores_nothing(app: Application) -> laravel::Result<()> {
+    let _queue = fake();
+    let lead = create_lead_user().await;
+    let taskmgr = app
+        .config()
+        .get::<app::config::services::TaskMgr>()
+        .expect("taskmgr config");
+    let (generation_id, _, _) =
+        approve_generation(lead.id, "Test".to_string(), vec![], vec![estimated_proposal(None)]).await?;
+
+    deliver_approval_create(outbox_for(generation_id).await.id, taskmgr, &FakeCreatorCreated).await?;
+
+    assert!(lead_estimates().await.is_empty());
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_approver_without_estimate_permission_cannot_store_or_read_one(app: Application) -> laravel::Result<()> {
+    let _queue = fake();
+    sync_roles_and_permissions().await?;
+    let user = User::factory().taskmgr("builder").create().await?;
+    user.give_permission_to("products.manage").await?;
+
+    let response: serde_json::Value = app
+        .post("/api/ai-generations/approve")
+        .acting_as(&user)
+        .json(json!({ "text": "Test", "edited_proposals": [estimated_proposal(Some("5"))] }))
+        .await
+        .assert_ok()
+        .json();
+    let generation_id = response["generation_id"].as_i64().expect("generation id");
+
+    let payload = outbox_for(generation_id).await.payload;
+    assert_eq!(payload["lead_estimate"], json!(null));
+
+    let status: serde_json::Value = app
+        .get(format!("/api/ai-generations/{generation_id}"))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .json();
+    assert!(!status.to_string().contains("estimate"), "{status}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_invalid_lead_estimate_is_rejected_on_approval(app: Application) -> laravel::Result<()> {
+    let _queue = fake();
+    let lead = create_lead_user().await;
+
+    app.post("/api/ai-generations/approve")
+        .acting_as(&lead)
+        .json(json!({ "text": "Test", "edited_proposals": [estimated_proposal(Some("0"))] }))
+        .await
+        .assert_invalid(&["edited_proposals.0.lead_estimate_hours"]);
+    assert_eq!(IntegrationOutbox::query().count().await?, 0);
     Ok(())
 }

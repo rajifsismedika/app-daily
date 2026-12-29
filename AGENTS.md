@@ -25,6 +25,7 @@ This is a full-stack Laravel for Rust application with an Inertia + Vue 3 + Type
 - `docs/design/integration-architecture.md` — batas sistem dan kepemilikan data: posisi aplikasi terhadap TaskMgr, aturan integrasi yang mengikat, tabel pendukung (`external_refs`, `integration_outbox`, `api_clients`), dan urutan penerapannya. Baca ini sebelum menambah integrasi atau kolom baru.
 - `docs/design/kpi-app-execution-plan.md` — rencana eksekusi Day-1: prasyarat, peta modul, skema data, aturan wajib, urutan slice + kriteria penerimaan, pembagian kerja.
 - `docs/design/leave-plan.md` — rencana realisasi fitur Cuti + tanda tangan Documenso (F2): bahan legacy, skema, slice L0–L6, keputusan terbuka, serah-terima. Baca sebelum menyentuh cuti.
+- `docs/design/estimation-plan.md` — estimasi jam per task (developer + Lead): alur, aturan visibilitas/kunci, urutan slice. Baca sebelum menyentuh estimasi atau plan.
 - `docs/progress.md` — entrypoint status untuk melanjutkan tanpa riwayat chat: fase, slice, blocker, perintah verifikasi + hasil terakhir, catatan lingkungan & kuirk.
 
 ## Integration Boundaries
