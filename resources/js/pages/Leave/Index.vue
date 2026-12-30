@@ -99,7 +99,7 @@ const filterLabel = 'mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zi
         <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div class="flex flex-col gap-3">
                 <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Cuti</h1>
-                <LeaveTabs active="list" />
+                <LeaveTabs active="list" :scope="scope" />
             </div>
             <Link
                 href="/leave/new"

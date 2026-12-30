@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Link } from '@inertiajs/vue3';
 
-defineProps<{ active: 'list' | 'calendar' }>();
+defineProps<{ active: 'list' | 'calendar'; scope: string }>();
 
 const tabs = [
     { key: 'list', label: 'Pengajuan', href: '/leave' },
@@ -14,7 +14,7 @@ const tabs = [
         <Link
             v-for="tab in tabs"
             :key="tab.key"
-            :href="tab.href"
+            :href="scope === 'all' ? `${tab.href}?scope=all` : tab.href"
             :aria-current="active === tab.key ? 'page' : undefined"
             class="rounded-full px-4 py-1.5 text-sm font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:outline-none"
             :class="

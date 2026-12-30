@@ -500,9 +500,14 @@ pub async fn leave_rows(leaves: Vec<LeaveRequest>) -> Result<Vec<Value>> {
 }
 
 /// Submitted leave touching `from..=to`, for the shared calendar. Every employee sees it, so it carries
-/// only who is away, when, and who covers; never the leave type, notes or address.
-pub async fn calendar_rows(from: Date, to: Date) -> Result<Vec<Value>> {
-    let leaves = LeaveRequest::query()
+/// only who is away, when, and who covers; never the leave type, notes or address. `employees` narrows it
+/// to those ids; `None` is all staff.
+pub async fn calendar_rows(from: Date, to: Date, employees: Option<Vec<i64>>) -> Result<Vec<Value>> {
+    let mut query = LeaveRequest::query();
+    if let Some(ids) = employees {
+        query = query.filter(LeaveRequest::employee_id.is_in(ids));
+    }
+    let leaves = query
         .filter(LeaveRequest::status.is_in(vec![
             SENDING.to_string(),
             PENDING_SIGNATURE.to_string(),

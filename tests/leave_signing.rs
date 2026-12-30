@@ -20,6 +20,7 @@ use app::actions::leave_signing::{
     remove, signers_of,
 };
 use app::actions::roles::{sync_role_permissions, sync_roles_and_permissions};
+use app::actions::team::watch;
 use app::config::services::Documenso;
 use app::integration::signing::{
     EnvelopeRequest, EnvelopeState, EnvelopeStatus, Outcome, SignerLink, SignerState, SigningProvider,
@@ -672,6 +673,35 @@ async fn the_calendar_shows_sent_leave_to_everyone_without_private_details(app: 
     page.equals("leaves.0.approved", false);
     page.missing("leaves.0.notes");
     page.missing("leaves.1");
+}
+
+#[laravel::test]
+async fn a_lead_sees_the_team_on_the_calendar_and_everyone_on_request(app: Application) {
+    let lead = user("Boss", "lead").await;
+    let member = user("Member", "anggota").await;
+    let outsider = user("Outsider", "anggota").await;
+    watch(lead.id as i64, member.id as i64).await.unwrap();
+    for owner in [&member, &outsider] {
+        let mut leave = confirmed(owner).await;
+        update! { leave { status: "completed".to_string() } }.await.unwrap();
+    }
+
+    let team = app
+        .get("/leave/calendar?month=2026-12")
+        .acting_as(&lead)
+        .await
+        .assert_inertia();
+    team.has_count("leaves", 1);
+    team.equals("leaves.0.employee_id", member.id);
+    team.equals("scope", "team");
+
+    let all = app
+        .get("/leave/calendar?month=2026-12&scope=all")
+        .acting_as(&lead)
+        .await
+        .assert_inertia();
+    all.has_count("leaves", 2);
+    all.equals("scope", "all");
 }
 
 #[laravel::test]

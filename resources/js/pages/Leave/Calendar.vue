@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 
 import LeaveTabs from '@/components/leave/LeaveTabs.vue';
 import { formatRange, initials } from '@/components/leave/leave';
+import ScopeToggle from '@/components/ui/ScopeToggle.vue';
 
 interface Away {
     id: number;
@@ -17,7 +18,14 @@ interface Away {
     approved: boolean;
 }
 
-const props = defineProps<{ month: string; today: string; leaves: Away[] }>();
+const props = defineProps<{
+    month: string;
+    today: string;
+    leaves: Away[];
+    is_lead: boolean;
+    scope: string;
+    team_size: number;
+}>();
 
 const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
@@ -31,8 +39,9 @@ function toIso(d: Date): string {
 
 const first = toDate(props.month);
 const title = first.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+const scopeQuery = computed(() => (props.scope === 'all' ? '&scope=all' : ''));
 const monthHref = (offset: number) =>
-    `/leave/calendar?month=${toIso(new Date(first.getFullYear(), first.getMonth() + offset, 1)).slice(0, 7)}`;
+    `/leave/calendar?month=${toIso(new Date(first.getFullYear(), first.getMonth() + offset, 1)).slice(0, 7)}${scopeQuery.value}`;
 const isThisMonth = props.today.slice(0, 7) === props.month.slice(0, 7);
 
 const search = ref('');
@@ -81,10 +90,12 @@ const round =
 
 <template>
     <div class="flex flex-col gap-6">
+        <ScopeToggle v-if="is_lead" :scope="scope" :team-size="team_size" />
+
         <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div class="flex flex-col gap-3">
                 <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Kalender Cuti</h1>
-                <LeaveTabs active="calendar" />
+                <LeaveTabs active="calendar" :scope="scope" />
             </div>
             <label class="block sm:w-72">
                 <span class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">Cari karyawan</span>
@@ -106,7 +117,7 @@ const round =
                     <div class="flex items-center gap-1">
                         <Link
                             v-if="!isThisMonth"
-                            href="/leave/calendar"
+                            :href="scope === 'all' ? '/leave/calendar?scope=all' : '/leave/calendar'"
                             class="inline-flex h-11 items-center rounded-full px-4 text-sm font-medium text-indigo-700 hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:outline-none dark:text-indigo-300 dark:hover:bg-indigo-950"
                         >
                             Bulan ini
