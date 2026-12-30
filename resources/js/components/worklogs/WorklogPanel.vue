@@ -11,6 +11,10 @@ import {
     worklogStatusLabel,
     type WorklogEntryRow,
 } from './worklog';
+import DateInput from '@/components/ui/DateInput.vue';
+import FormField from '@/components/ui/FormField.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
+import BaseTextarea from '@/components/ui/BaseTextarea.vue';
 
 const props = defineProps<{
     externalId: string;
@@ -114,7 +118,7 @@ function handleKeydown(e: KeyboardEvent) {
 
         <p
             v-if="!sessionReady"
-            class="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+            class="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
         >
             Sesi TaskMgr tidak ada atau sudah kedaluwarsa. Worklog tetap bisa dicatat dan akan terkirim setelah masuk
             ulang:
@@ -122,60 +126,39 @@ function handleKeydown(e: KeyboardEvent) {
         </p>
 
         <form class="mt-2 flex flex-col gap-2" @submit.prevent="() => submit(false)" @keydown="handleKeydown">
-            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                Deskripsi
-                <textarea
+            <FormField label="Deskripsi" :error="errors.description">
+                <BaseTextarea
                     v-model="form.description"
                     rows="2"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                     placeholder="Apa yang dikerjakan?"
                     :disabled="!sessionReady"
                 />
-                <span v-if="errors.description" class="text-red-600 dark:text-red-400">{{
-                    errors.description[0]
-                }}</span>
-            </label>
+            </FormField>
 
             <div class="flex gap-2">
-                <label class="flex flex-1 flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Tanggal
-                    <input
-                        v-model="form.work_date"
-                        type="date"
-                        class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                        :disabled="!sessionReady"
-                    />
-                    <span v-if="errors.work_date" class="text-red-600 dark:text-red-400">{{
-                        errors.work_date[0]
-                    }}</span>
-                </label>
+                <FormField label="Tanggal" :error="errors.work_date" class="flex-1">
+                    <DateInput v-model="form.work_date" :disabled="!sessionReady" />
+                </FormField>
 
-                <label class="flex w-24 flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Jam
-                    <input
+                <FormField label="Jam" class="w-24" :error="errors.hours">
+                    <BaseInput
                         v-model="form.hours"
                         type="number"
                         min="0.01"
                         max="24"
                         step="0.01"
-                        class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                         :disabled="!sessionReady"
                     />
-                    <span v-if="errors.hours" class="text-red-600 dark:text-red-400">{{ errors.hours[0] }}</span>
-                </label>
+                </FormField>
             </div>
 
             <div class="flex gap-2">
-                <button
-                    type="submit"
-                    class="self-start rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
-                    :disabled="!sessionReady || processing"
-                >
+                <button type="submit" class="ui-btn ui-btn-primary self-start" :disabled="!sessionReady || processing">
                     {{ processing ? 'Mengirim…' : 'Kirim worklog' }}
                 </button>
                 <button
                     type="button"
-                    class="self-start rounded-md bg-zinc-100 px-3 py-1.5 text-sm font-medium text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-800 dark:text-zinc-100"
+                    class="ui-btn ui-btn-secondary self-start"
                     :disabled="!sessionReady || processing"
                     @click="submit(true)"
                     title="Ctrl+Enter"
@@ -197,7 +180,7 @@ function handleKeydown(e: KeyboardEvent) {
                         <input
                             type="checkbox"
                             v-model="showAll"
-                            class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-500"
+                            class="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-600"
                         />
                         Lihat semua ({{ taskEntries.length }})
                     </label>
@@ -209,13 +192,13 @@ function handleKeydown(e: KeyboardEvent) {
                             type="checkbox"
                             :checked="showAll"
                             @change="showAll = ($event.target as HTMLInputElement).checked"
-                            class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-500"
+                            class="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-600"
                         />
                         Hanya milik saya ({{ myEntries.length }})
                     </label>
                 </div>
             </div>
-            <ul class="mt-1 divide-y divide-zinc-200 text-xs dark:divide-zinc-800">
+            <ul class="mt-1 divide-y divide-zinc-100 text-xs dark:divide-zinc-800">
                 <li
                     v-for="entry in displayEntries"
                     :key="entry.id"
@@ -242,7 +225,7 @@ function handleKeydown(e: KeyboardEvent) {
                     <div v-if="isMine(entry) && needsDecision(entry.status)" class="ml-2 flex shrink-0 gap-1">
                         <button
                             type="button"
-                            class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                            class="ui-btn ui-btn-sm ui-btn-secondary"
                             @click="resolveEntry(entry, 'already_exists')"
                         >
                             Sudah ada
@@ -250,7 +233,7 @@ function handleKeydown(e: KeyboardEvent) {
                         <button
                             v-if="canResend(entry.status)"
                             type="button"
-                            class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                            class="ui-btn ui-btn-sm ui-btn-secondary"
                             :disabled="!sessionReady"
                             @click="resolveEntry(entry, 'resend')"
                         >

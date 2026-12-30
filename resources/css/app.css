@@ -23,6 +23,100 @@
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 }
 
+/* Tailwind leaves the arrow cursor on buttons; everything clickable shows the pointer. */
+@layer base {
+    button:not(:disabled),
+    [role='button']:not([aria-disabled='true']),
+    summary,
+    select:not(:disabled),
+    input:is([type='checkbox'], [type='radio'], [type='file'], [type='submit'], [type='button']):not(:disabled),
+    input:is([type='checkbox'], [type='radio']):not(:disabled) + label,
+    label:has(input:is([type='checkbox'], [type='radio']):not(:disabled)) {
+        cursor: pointer;
+    }
+}
+
+/*
+ * Shared look of every page, taken from Cuti. In the components layer, so a utility on the element still wins.
+ * Fields and dialogs have a component in resources/js/components/ui; use that before these classes.
+ */
+@layer components {
+    .ui-card {
+        @apply rounded-3xl bg-white shadow-sm dark:bg-zinc-900;
+    }
+
+    .ui-menu {
+        @apply rounded-2xl bg-white shadow-xl ring-1 ring-zinc-950/10 dark:bg-zinc-900 dark:ring-white/15;
+    }
+
+    .ui-dialog {
+        @apply rounded-3xl bg-white shadow-2xl dark:bg-zinc-900;
+    }
+
+    .ui-btn {
+        @apply inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full px-5 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-offset-zinc-950;
+    }
+
+    .ui-btn-sm {
+        @apply min-h-8 px-3 text-xs;
+    }
+
+    .ui-btn-primary {
+        @apply bg-indigo-600 text-white shadow-sm hover:bg-indigo-700;
+    }
+
+    .ui-btn-secondary {
+        @apply bg-white font-medium text-zinc-700 shadow-sm ring-1 ring-zinc-200 hover:bg-zinc-100 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700 dark:hover:bg-zinc-700;
+    }
+
+    .ui-btn-danger {
+        @apply bg-red-600 text-white shadow-sm hover:bg-red-700;
+    }
+
+    .ui-btn-success {
+        @apply bg-emerald-700 text-white shadow-sm hover:bg-emerald-800;
+    }
+
+    .ui-label {
+        @apply flex flex-col gap-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300;
+    }
+
+    .ui-field {
+        @apply min-h-11 rounded-xl border border-zinc-300 bg-white px-3 text-sm font-normal text-zinc-900 placeholder:text-zinc-500 focus:ring-2 focus:ring-indigo-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100;
+    }
+
+    textarea.ui-field {
+        @apply py-2.5;
+    }
+
+    .ui-field-full {
+        @apply w-full;
+    }
+
+    /* Standing on the page background, above a list. */
+    .ui-filter {
+        @apply rounded-full border-transparent px-4 shadow-sm dark:border-zinc-700;
+    }
+
+    /* Inside a table row. */
+    .ui-field-sm {
+        @apply min-h-9 px-2.5;
+    }
+
+    .ui-field[type='number'] {
+        appearance: textfield;
+    }
+
+    .ui-field[type='number']::-webkit-inner-spin-button,
+    .ui-field[type='number']::-webkit-outer-spin-button {
+        appearance: none;
+    }
+
+    .ui-thead {
+        @apply text-left text-xs font-medium text-zinc-500 dark:text-zinc-400;
+    }
+}
+
 /*
  * Dark-mode contrast layer. Unlayered rules beat Tailwind's @layer utilities,
  * so no !important is needed. Selectors match class patterns used in resources/js.

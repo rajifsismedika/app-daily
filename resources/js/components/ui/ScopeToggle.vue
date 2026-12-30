@@ -20,9 +20,10 @@ function choose(next: 'team' | 'all') {
     );
 }
 
-const base = 'px-3 py-1 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600';
+const base =
+    'min-h-9 rounded-full px-4 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600';
 const on = 'bg-indigo-600 text-white';
-const off = 'bg-white text-zinc-700 hover:bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800';
+const off = 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800';
 </script>
 
 <template>
@@ -30,7 +31,7 @@ const off = 'bg-white text-zinc-700 hover:bg-zinc-100 dark:bg-zinc-900 dark:text
         <div
             role="group"
             aria-label="Cakupan data"
-            class="inline-flex w-fit overflow-hidden rounded-md border border-zinc-300 dark:border-zinc-700"
+            class="inline-flex w-fit gap-1 rounded-full bg-white p-1 shadow-sm dark:bg-zinc-900"
         >
             <button
                 type="button"
@@ -43,7 +44,7 @@ const off = 'bg-white text-zinc-700 hover:bg-zinc-100 dark:bg-zinc-900 dark:text
             <button
                 type="button"
                 :aria-pressed="scope === 'all'"
-                :class="[base, 'border-l border-zinc-300 dark:border-zinc-700', scope === 'all' ? on : off]"
+                :class="[base, scope === 'all' ? on : off]"
                 @click="choose('all')"
             >
                 Semua staff

@@ -6,6 +6,7 @@ import BaseInput from '@/components/ui/BaseInput.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseCheckbox from '@/components/ui/BaseCheckbox.vue';
 import MarkdownText from '@/components/ui/MarkdownText.vue';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
 
 interface ProductOption {
     code: string;
@@ -430,6 +431,14 @@ function getStatusBadgeClass(status: string): string {
 onUnmounted(() => {
     stopPolling();
 });
+
+const productOptions = computed(() =>
+    props.products.map((product) => ({ value: product.code, label: `${product.code} · ${product.name}` })),
+);
+const assigneeOptions = computed(() => [
+    { value: '', label: 'Tanpa assignee' },
+    ...props.assignees.map((assignee) => ({ value: assignee.id, label: assignee.name })),
+]);
 </script>
 
 <template>
@@ -446,20 +455,20 @@ onUnmounted(() => {
         <!-- Flash Messages -->
         <div
             v-if="$page.props.success"
-            class="rounded-lg bg-emerald-50 p-4 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
+            class="rounded-2xl bg-emerald-50 p-4 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
         >
             {{ $page.props.success }}
         </div>
         <div
             v-if="$page.props.error"
-            class="rounded-lg bg-red-50 p-4 text-red-800 dark:bg-red-900/30 dark:text-red-400"
+            class="rounded-2xl bg-red-50 p-4 text-red-800 dark:bg-red-900/30 dark:text-red-400"
         >
             {{ $page.props.error }}
         </div>
 
         <!-- Section 1: Input Form -->
-        <div class="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-            <h2 class="text-lg font-medium text-zinc-900 dark:text-zinc-100 mb-6">1. Input Deskripsi & Produk</h2>
+        <div class="ui-card p-6">
+            <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100 mb-6">1. Input Deskripsi & Produk</h2>
 
             <div class="space-y-4">
                 <div>
@@ -469,7 +478,7 @@ onUnmounted(() => {
                     <textarea
                         v-model="form.text"
                         rows="4"
-                        class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 disabled:cursor-not-allowed disabled:opacity-50"
+                        class="ui-field w-full"
                         :disabled="generating"
                         placeholder="Contoh: Buat fitur login dengan OAuth2, validasi email, dan redirect ke dashboard. Produk: CORE, AUTH. Modul: user, auth. Tipe: feature. Priority: high."
                     ></textarea>
@@ -482,11 +491,7 @@ onUnmounted(() => {
                         Produk Kandidat (kosongkan = semua produk aktif)
                     </label>
                     <div class="flex flex-wrap gap-2">
-                        <label
-                            v-for="product in products"
-                            :key="product.code"
-                            class="inline-flex items-center gap-1.5 rounded border border-zinc-300 px-3 py-1.5 text-sm cursor-pointer hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-                        >
+                        <label v-for="product in products" :key="product.code" class="ui-btn ui-btn-secondary">
                             <input
                                 type="checkbox"
                                 :value="product.code"
@@ -518,7 +523,7 @@ onUnmounted(() => {
         </div>
 
         <!-- Section 2: Status Polling (shows after approve) -->
-        <div v-if="generationId" class="rounded-lg border p-4" :class="statusColor">
+        <div v-if="generationId" class="rounded-2xl border p-4" :class="statusColor">
             <div class="flex items-center gap-3">
                 <div v-if="polling" class="flex items-center gap-2">
                     <svg class="animate-spin h-5 w-5" viewBox="0 0 24 24">
@@ -546,7 +551,7 @@ onUnmounted(() => {
         <!-- Section 2b: Generate complete, ready for approve -->
         <div
             v-else-if="proposals.length > 0 && !generationId"
-            class="rounded-lg border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-900/30 dark:bg-emerald-900/20"
+            class="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-900/30 dark:bg-emerald-900/20"
         >
             <div class="flex items-center gap-3">
                 <svg
@@ -564,13 +569,10 @@ onUnmounted(() => {
         </div>
 
         <!-- Section 3: Usulan Task -->
-        <div
-            v-if="proposals.length > 0"
-            class="rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800">
+        <div v-if="proposals.length > 0" class="ui-card">
+            <div class="px-4 pt-5 pb-1">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <h2 class="text-lg font-medium text-zinc-900 dark:text-zinc-100">
+                    <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
                         3. Usulan Task ({{ proposals.length }})
                     </h2>
                     <div class="flex items-center gap-3">
@@ -596,7 +598,7 @@ onUnmounted(() => {
                 </div>
             </div>
 
-            <ul class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <ul class="divide-y divide-zinc-100 dark:divide-zinc-800">
                 <li
                     v-for="(proposal, index) in proposals"
                     :key="index"
@@ -614,11 +616,11 @@ onUnmounted(() => {
                         />
 
                         <div class="min-w-0 flex-1 basis-56">
-                            <input
+                            <BaseInput
                                 v-if="editingIndex === index"
                                 v-model="proposal.title"
                                 type="text"
-                                class="w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800 font-medium"
+                                size="sm"
                                 @blur="cancelEdit"
                                 @keyup.enter="cancelEdit"
                             />
@@ -631,35 +633,26 @@ onUnmounted(() => {
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2">
-                            <select
+                            <SelectMenu
                                 v-model="proposal.priority_code"
-                                class="rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                                 :disabled="isApproved(index)"
-                            >
-                                <option v-for="opt in priorityOptions" :key="opt.value" :value="opt.value">
-                                    {{ opt.label }}
-                                </option>
-                            </select>
+                                :options="priorityOptions"
+                                size="sm"
+                            />
 
-                            <select
+                            <SelectMenu
                                 v-model="proposal.severity_code"
-                                class="rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                                 :disabled="isApproved(index)"
-                            >
-                                <option v-for="opt in severityOptions" :key="opt.value" :value="opt.value">
-                                    {{ opt.label }}
-                                </option>
-                            </select>
+                                :options="severityOptions"
+                                size="sm"
+                            />
 
-                            <select
+                            <SelectMenu
                                 v-model="proposal.type_code"
-                                class="rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                                 :disabled="isApproved(index)"
-                            >
-                                <option v-for="opt in typeOptions" :key="opt.value" :value="opt.value">
-                                    {{ opt.label }}
-                                </option>
-                            </select>
+                                :options="typeOptions"
+                                size="sm"
+                            />
                         </div>
 
                         <div class="sm:ml-auto flex items-center">
@@ -728,24 +721,21 @@ onUnmounted(() => {
 
                     <!-- Produk & Modul -->
                     <div class="grid gap-2 sm:grid-cols-3">
-                        <select
+                        <SelectMenu
                             v-model="proposal.product_code"
-                            class="w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                             :disabled="isApproved(index)"
-                            @change="proposal.module_code = ''"
-                        >
-                            <option v-for="product in products" :key="product.code" :value="product.code">
-                                {{ product.code }} · {{ product.name }}
-                            </option>
-                        </select>
+                            @update:model-value="proposal.module_code = ''"
+                            :options="productOptions"
+                            size="sm"
+                        />
 
                         <div>
                             <div class="relative">
-                                <input
+                                <BaseInput
                                     v-model="proposal.module_code"
                                     type="text"
                                     list="module-options"
-                                    class="w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                    size="sm"
                                     :disabled="isApproved(index)"
                                     placeholder="Ketik untuk cari..."
                                 />
@@ -771,30 +761,27 @@ onUnmounted(() => {
                             </p>
                         </div>
 
-                        <select
+                        <SelectMenu
                             v-model="proposal.assignee_user_id"
-                            class="w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                             :disabled="isApproved(index)"
-                        >
-                            <option value="">Tanpa assignee</option>
-                            <option v-for="assignee in assignees" :key="assignee.id" :value="assignee.id">
-                                {{ assignee.name }}
-                            </option>
-                        </select>
+                            :options="assigneeOptions"
+                            size="sm"
+                        />
                     </div>
 
                     <div v-if="can_manage_estimates" class="flex flex-wrap items-center gap-2 text-sm">
                         <label :for="`lead-estimate-${index}`" class="text-zinc-600 dark:text-zinc-400">
                             Estimasi Lead (jam)
                         </label>
-                        <input
+                        <BaseInput
                             :id="`lead-estimate-${index}`"
                             v-model="proposal.lead_estimate_hours"
                             type="number"
                             min="0.01"
                             max="200"
                             step="0.01"
-                            class="w-24 rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                            size="sm"
+                            class="w-24"
                             :disabled="isApproved(index)"
                         />
                         <span v-if="proposal.estimated_hours" class="text-xs text-zinc-500">
@@ -814,13 +801,13 @@ onUnmounted(() => {
                             v-if="editingIndex === index"
                             v-model="proposal.description"
                             rows="8"
-                            class="w-full rounded border border-zinc-300 bg-white px-2 py-1 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-800"
+                            class="ui-field ui-field-sm w-full font-mono"
                             @blur="cancelEdit"
                         ></textarea>
                         <div
                             v-else
                             title="Klik untuk mengedit (markdown)"
-                            class="max-h-48 w-full cursor-text overflow-y-auto rounded border border-transparent px-2 py-1 text-sm text-zinc-700 hover:border-zinc-200 dark:text-zinc-300 dark:hover:border-zinc-700"
+                            class="max-h-48 w-full cursor-text overflow-y-auto rounded-xl border border-transparent px-2 py-1 text-sm text-zinc-700 hover:border-zinc-200 dark:text-zinc-300 dark:hover:border-zinc-700"
                             @click="onDescriptionClick($event, index)"
                         >
                             <MarkdownText :source="proposal.description" />
@@ -832,7 +819,7 @@ onUnmounted(() => {
 
         <div
             v-if="!proposals.length && !generationId"
-            class="rounded-lg border border-zinc-200 bg-zinc-50 p-6 text-center dark:border-zinc-800 dark:bg-zinc-900/50"
+            class="rounded-2xl border border-zinc-200 bg-zinc-50 p-6 text-center dark:border-zinc-800 dark:bg-zinc-900/50"
         >
             <p class="text-zinc-500 dark:text-zinc-400">Belum ada usulan. Klik Generate untuk memulai.</p>
         </div>
@@ -840,7 +827,7 @@ onUnmounted(() => {
 
     <div
         v-else
-        class="rounded-lg border border-amber-200 bg-amber-50 p-6 text-center dark:border-amber-900/30 dark:bg-amber-900/20"
+        class="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center dark:border-amber-900/30 dark:bg-amber-900/20"
     >
         <svg class="mx-auto h-12 w-12 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path

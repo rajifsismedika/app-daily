@@ -4,6 +4,11 @@ import { router } from '@inertiajs/vue3';
 
 import ScopeToggle from '@/components/ui/ScopeToggle.vue';
 import type { RequestPayload } from '@inertiajs/core';
+import DateInput from '@/components/ui/DateInput.vue';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
+import FormField from '@/components/ui/FormField.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
+import BaseTextarea from '@/components/ui/BaseTextarea.vue';
 
 interface EmployeeOption {
     id: number;
@@ -189,12 +194,23 @@ const recentGroups = computed(() => [
     { key: 'assessments', title: 'Penilaian', rows: props.assessments },
 ]);
 
-const inputClass =
-    'rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100';
-const labelClass = 'flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400';
-const cardClass = 'rounded-lg border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900';
-const buttonClass =
-    'rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50';
+const cardClass = 'ui-card p-4 sm:p-6';
+const buttonClass = 'ui-btn ui-btn-primary justify-self-start';
+
+const employeeOptions = computed(() =>
+    props.employees.map((employee) => ({ value: String(employee.id), label: employee.name })),
+);
+const productOptions = computed(() => props.products.map((product) => ({ value: product.code, label: product.name })));
+const priorityOptions = computed(() =>
+    props.priorities.map((code) => ({ value: code, label: optionLabel(priorityLabels, code) })),
+);
+const statusOptions = computed(() =>
+    props.statuses.map((code) => ({ value: code, label: optionLabel(statusLabels, code) })),
+);
+const kindOptions = computed(() => props.kinds.map((kind) => ({ value: kind, label: optionLabel(kindLabels, kind) })));
+const dimensionOptions = computed(() =>
+    props.dimensions.map((dimension) => ({ value: dimension, label: optionLabel(dimensionLabels, dimension) })),
+);
 </script>
 
 <template>
@@ -211,7 +227,7 @@ const buttonClass =
 
         <div
             v-if="Object.keys(errors).length > 0"
-            class="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+            class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
         >
             <p v-for="(messages, field) in errors" :key="field">{{ messages[0] }}</p>
         </div>
@@ -219,201 +235,137 @@ const buttonClass =
         <div class="grid gap-4 lg:grid-cols-2">
             <!-- Plan item -->
             <section :class="cardClass">
-                <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Plan item</h2>
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Plan item</h2>
                 <form class="mt-3 grid gap-2 sm:grid-cols-2" @submit.prevent="submitPlan">
-                    <label :class="labelClass">
-                        Karyawan
-                        <select v-model="planForm.employee_id" required :class="inputClass">
-                            <option v-for="employee in employees" :key="employee.id" :value="String(employee.id)">
-                                {{ employee.name }}
-                            </option>
-                        </select>
-                    </label>
-                    <label :class="labelClass">
-                        Minggu (dinormalisasi ke Senin)
-                        <input v-model="planForm.week" type="date" required :class="inputClass" />
-                    </label>
-                    <label :class="labelClass">
-                        Produk
-                        <select v-model="planForm.product_code" required :class="inputClass">
-                            <option v-for="product in products" :key="product.code" :value="product.code">
-                                {{ product.name }}
-                            </option>
-                        </select>
-                    </label>
-                    <label :class="labelClass">
-                        Prioritas
-                        <select v-model="planForm.priority" :class="inputClass">
-                            <option v-for="code in priorities" :key="code" :value="code">
-                                {{ optionLabel(priorityLabels, code) }}
-                            </option>
-                        </select>
-                    </label>
-                    <label :class="[labelClass, 'sm:col-span-2']">
-                        Judul
-                        <input v-model="planForm.title" type="text" required maxlength="500" :class="inputClass" />
-                    </label>
-                    <label :class="labelClass">
-                        Tanggal eksekusi
-                        <input v-model="planForm.exec_date" type="date" :class="inputClass" />
-                    </label>
-                    <label :class="labelClass">
-                        Status
-                        <select v-model="planForm.status" :class="inputClass">
-                            <option v-for="code in statuses" :key="code" :value="code">
-                                {{ optionLabel(statusLabels, code) }}
-                            </option>
-                        </select>
-                    </label>
-                    <label :class="labelClass">
-                        Tanggal selesai
-                        <input v-model="planForm.done_date" type="date" :class="inputClass" />
-                    </label>
-                    <label :class="labelClass">
-                        Blocker
-                        <input v-model="planForm.blocker" type="text" :class="inputClass" />
-                    </label>
+                    <FormField label="Karyawan">
+                        <SelectMenu v-model="planForm.employee_id" required :options="employeeOptions" />
+                    </FormField>
+                    <FormField label="Minggu (dinormalisasi ke Senin)">
+                        <DateInput v-model="planForm.week" required />
+                    </FormField>
+                    <FormField label="Produk">
+                        <SelectMenu v-model="planForm.product_code" required :options="productOptions" />
+                    </FormField>
+                    <FormField label="Prioritas">
+                        <SelectMenu v-model="planForm.priority" :options="priorityOptions" />
+                    </FormField>
+                    <FormField label="Judul" class="sm:col-span-2">
+                        <BaseInput v-model="planForm.title" type="text" required maxlength="500" />
+                    </FormField>
+                    <FormField label="Tanggal eksekusi">
+                        <DateInput v-model="planForm.exec_date" />
+                    </FormField>
+                    <FormField label="Status">
+                        <SelectMenu v-model="planForm.status" :options="statusOptions" />
+                    </FormField>
+                    <FormField label="Tanggal selesai">
+                        <DateInput v-model="planForm.done_date" />
+                    </FormField>
+                    <FormField label="Blocker">
+                        <BaseInput v-model="planForm.blocker" type="text" />
+                    </FormField>
                     <button type="submit" :disabled="processing" :class="buttonClass">Simpan plan</button>
                 </form>
             </section>
 
             <!-- Catatan -->
             <section :class="cardClass">
-                <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Catatan</h2>
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Catatan</h2>
                 <form class="mt-3 grid gap-2" @submit.prevent="submitNote">
                     <div class="grid gap-2 sm:grid-cols-2">
-                        <label :class="labelClass">
-                            Karyawan
-                            <select v-model="noteForm.employee_id" required :class="inputClass">
-                                <option v-for="employee in employees" :key="employee.id" :value="String(employee.id)">
-                                    {{ employee.name }}
-                                </option>
-                            </select>
-                        </label>
-                        <label :class="labelClass">
-                            Jenis
-                            <select v-model="noteForm.kind" :class="inputClass">
-                                <option v-for="kind in kinds" :key="kind" :value="kind">
-                                    {{ optionLabel(kindLabels, kind) }}
-                                </option>
-                            </select>
-                        </label>
+                        <FormField label="Karyawan">
+                            <SelectMenu v-model="noteForm.employee_id" required :options="employeeOptions" />
+                        </FormField>
+                        <FormField label="Jenis">
+                            <SelectMenu v-model="noteForm.kind" :options="kindOptions" />
+                        </FormField>
                     </div>
-                    <label :class="labelClass">
-                        Judul
-                        <input v-model="noteForm.title" type="text" required maxlength="200" :class="inputClass" />
-                    </label>
-                    <label :class="labelClass">
-                        Detail
-                        <textarea v-model="noteForm.detail" rows="3" required :class="inputClass" />
-                    </label>
-                    <label :class="labelClass">
-                        Tanggal kejadian
-                        <input v-model="noteForm.occurred_at" type="date" required :class="inputClass" />
-                    </label>
+                    <FormField label="Judul">
+                        <BaseInput v-model="noteForm.title" type="text" required maxlength="200" />
+                    </FormField>
+                    <FormField label="Detail">
+                        <BaseTextarea v-model="noteForm.detail" rows="3" required />
+                    </FormField>
+                    <FormField label="Tanggal kejadian">
+                        <DateInput v-model="noteForm.occurred_at" required />
+                    </FormField>
                     <button type="submit" :disabled="processing" :class="buttonClass">Simpan catatan</button>
                 </form>
             </section>
 
             <!-- Worklog -->
             <section :class="cardClass">
-                <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Worklog</h2>
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Worklog</h2>
                 <form class="mt-3 grid gap-2 sm:grid-cols-2" @submit.prevent="submitWorklog">
-                    <label :class="labelClass">
-                        Karyawan
-                        <select v-model="worklogForm.employee_id" required :class="inputClass">
-                            <option v-for="employee in employees" :key="employee.id" :value="String(employee.id)">
-                                {{ employee.name }}
-                            </option>
-                        </select>
-                    </label>
-                    <label :class="labelClass">
-                        ID task TaskMgr
-                        <input
+                    <FormField label="Karyawan">
+                        <SelectMenu v-model="worklogForm.employee_id" required :options="employeeOptions" />
+                    </FormField>
+                    <FormField label="ID task TaskMgr">
+                        <BaseInput
                             v-model="worklogForm.task_external_id"
                             type="text"
                             required
-                            :class="inputClass"
                             placeholder="mis. 12345"
                         />
-                    </label>
-                    <label :class="labelClass">
-                        Tanggal kerja
-                        <input v-model="worklogForm.work_date" type="date" required :class="inputClass" />
-                    </label>
-                    <label :class="labelClass">
-                        Jam
-                        <input
+                    </FormField>
+                    <FormField label="Tanggal kerja">
+                        <DateInput v-model="worklogForm.work_date" required />
+                    </FormField>
+                    <FormField label="Jam">
+                        <BaseInput
                             v-model="worklogForm.hours"
                             type="text"
                             inputmode="decimal"
                             required
-                            :class="inputClass"
                             placeholder="1.50"
                         />
-                    </label>
-                    <label :class="[labelClass, 'sm:col-span-2']">
-                        Uraian
-                        <textarea v-model="worklogForm.description" rows="3" required :class="inputClass" />
-                    </label>
+                    </FormField>
+                    <FormField label="Uraian" class="sm:col-span-2">
+                        <BaseTextarea v-model="worklogForm.description" rows="3" required />
+                    </FormField>
                     <button type="submit" :disabled="processing" :class="buttonClass">Simpan worklog</button>
                 </form>
             </section>
 
             <!-- Penilaian -->
             <section :class="cardClass">
-                <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Penilaian</h2>
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Penilaian</h2>
                 <form class="mt-3 grid gap-2 sm:grid-cols-2" @submit.prevent="submitAssessment">
-                    <label :class="labelClass">
-                        Karyawan
-                        <select v-model="assessmentForm.employee_id" required :class="inputClass">
-                            <option v-for="employee in employees" :key="employee.id" :value="String(employee.id)">
-                                {{ employee.name }}
-                            </option>
-                        </select>
-                    </label>
-                    <label :class="labelClass">
-                        Periode (YYYY-MM)
-                        <input
+                    <FormField label="Karyawan">
+                        <SelectMenu v-model="assessmentForm.employee_id" required :options="employeeOptions" />
+                    </FormField>
+                    <FormField label="Periode (YYYY-MM)">
+                        <BaseInput
                             v-model="assessmentForm.period"
                             type="text"
                             required
                             maxlength="7"
-                            :class="inputClass"
                             placeholder="2026-11"
                         />
-                    </label>
-                    <label :class="labelClass">
-                        Dimensi
-                        <select v-model="assessmentForm.dimension" :class="inputClass">
-                            <option v-for="dimension in dimensions" :key="dimension" :value="dimension">
-                                {{ optionLabel(dimensionLabels, dimension) }}
-                            </option>
-                        </select>
-                    </label>
-                    <label :class="labelClass">
-                        Feedback positif
-                        <input v-model="assessmentForm.positive_feedback" type="number" min="0" :class="inputClass" />
-                    </label>
-                    <label :class="labelClass">
-                        Total feedback
-                        <input v-model="assessmentForm.total_feedback" type="number" min="0" :class="inputClass" />
-                    </label>
-                    <label :class="[labelClass, 'sm:col-span-2']">
-                        Catatan
-                        <input v-model="assessmentForm.note" type="text" :class="inputClass" />
-                    </label>
+                    </FormField>
+                    <FormField label="Dimensi">
+                        <SelectMenu v-model="assessmentForm.dimension" :options="dimensionOptions" />
+                    </FormField>
+                    <FormField label="Feedback positif">
+                        <BaseInput v-model="assessmentForm.positive_feedback" type="number" min="0" />
+                    </FormField>
+                    <FormField label="Total feedback">
+                        <BaseInput v-model="assessmentForm.total_feedback" type="number" min="0" />
+                    </FormField>
+                    <FormField label="Catatan" class="sm:col-span-2">
+                        <BaseInput v-model="assessmentForm.note" type="text" />
+                    </FormField>
                     <button type="submit" :disabled="processing" :class="buttonClass">Simpan penilaian</button>
                 </form>
             </section>
         </div>
 
         <section :class="cardClass">
-            <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Terakhir di-backfill</h2>
+            <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Terakhir di-backfill</h2>
             <div class="mt-3 grid gap-4 sm:grid-cols-2">
                 <div v-for="group in recentGroups" :key="group.key">
                     <h3 class="text-xs font-medium uppercase tracking-wide text-zinc-500">{{ group.title }}</h3>
-                    <ul class="mt-1 divide-y divide-zinc-200 text-xs dark:divide-zinc-800">
+                    <ul class="mt-1 divide-y divide-zinc-100 text-xs dark:divide-zinc-800">
                         <li v-for="row in group.rows" :key="row.id" class="flex items-center gap-2 py-1">
                             <span
                                 class="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"

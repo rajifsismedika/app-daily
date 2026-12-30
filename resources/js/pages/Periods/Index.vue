@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 
 import ScopeToggle from '@/components/ui/ScopeToggle.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
 
 interface PlanCounts {
     done: number;
@@ -87,8 +88,8 @@ function toggleLock() {
     );
 }
 
-const cell = 'px-2 py-1 text-right tabular-nums';
-const head = 'px-2 py-1 text-right font-medium';
+const cell = 'px-3 py-2.5 text-right tabular-nums';
+const head = 'px-3 py-2.5 text-right font-medium';
 </script>
 
 <template>
@@ -103,37 +104,27 @@ const head = 'px-2 py-1 text-right font-medium';
                 </p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-                <input
-                    v-model="month"
-                    type="month"
-                    class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                    @change="openMonth"
-                />
+                <BaseInput v-model="month" type="month" variant="filter" @change="openMonth" />
                 <span
                     v-if="locked"
-                    class="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                    class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-200"
                 >
                     Terkunci
                 </span>
                 <span
                     v-else
-                    class="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
+                    class="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
                 >
                     Terbuka
                 </span>
-                <button
-                    type="button"
-                    :disabled="processing"
-                    class="rounded border border-zinc-300 px-3 py-1 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                    @click="toggleLock"
-                >
+                <button type="button" :disabled="processing" class="ui-btn ui-btn-secondary" @click="toggleLock">
                     {{ locked ? 'Buka kunci' : 'Kunci periode' }}
                 </button>
                 <a
                     v-for="format in formats"
                     :key="format"
                     :href="`/periods/export?period=${period}&format=${format}${scope === 'all' ? '&scope=all' : ''}`"
-                    class="rounded bg-zinc-900 px-3 py-1 text-sm text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900"
+                    class="ui-btn ui-btn-primary"
                 >
                     Download {{ format.toUpperCase() }}
                 </a>
@@ -142,16 +133,16 @@ const head = 'px-2 py-1 text-right font-medium';
 
         <div
             v-if="errors.length > 0"
-            class="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+            class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
         >
             <p v-for="message in errors" :key="message">{{ message }}</p>
         </div>
 
-        <div class="overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800">
+        <div class="ui-card overflow-x-auto">
             <table class="w-full text-sm">
-                <thead class="bg-zinc-50 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400">
+                <thead class="ui-thead">
                     <tr>
-                        <th class="px-2 py-1 text-left font-medium">Karyawan</th>
+                        <th class="px-4 py-2.5 text-left font-medium">Karyawan</th>
                         <th :class="head" title="Plan selesai">Selesai</th>
                         <th :class="head" title="Plan ditunda">Ditunda</th>
                         <th :class="head" title="Plan dibatalkan">Batal</th>
@@ -178,7 +169,7 @@ const head = 'px-2 py-1 text-right font-medium';
                 </thead>
                 <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                     <tr v-for="row in summary" :key="row.employee_id">
-                        <td class="px-2 py-1">{{ row.employee }}</td>
+                        <td class="px-4 py-2.5">{{ row.employee }}</td>
                         <td :class="cell">{{ row.plan.done }}</td>
                         <td :class="cell">{{ row.plan.postponed }}</td>
                         <td :class="cell">{{ row.plan.cancelled }}</td>
@@ -203,7 +194,7 @@ const head = 'px-2 py-1 text-right font-medium';
         </div>
 
         <section>
-            <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Ekspor terakhir</h2>
+            <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Ekspor terakhir</h2>
             <ul class="mt-2 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
                 <li v-for="run in exports" :key="run.id" class="flex gap-3 py-1">
                     <span class="tabular-nums">{{ run.period }}</span>

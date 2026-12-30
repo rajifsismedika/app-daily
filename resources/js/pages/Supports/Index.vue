@@ -11,6 +11,12 @@ import {
     sourceLabel,
     todayIso,
 } from '@/components/supports/support';
+import DateInput from '@/components/ui/DateInput.vue';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
+import BaseDialog from '@/components/ui/BaseDialog.vue';
+import FormField from '@/components/ui/FormField.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
+import BaseTextarea from '@/components/ui/BaseTextarea.vue';
 
 interface EmployeeOptionLocal {
     id: number;
@@ -136,12 +142,12 @@ function visit(overrides: Record<string, string>) {
     );
 }
 
-function filterStatus(event: Event) {
-    visit({ status: (event.target as HTMLSelectElement).value, page: '1' });
+function filterStatus(value: string) {
+    visit({ status: value, page: '1' });
 }
 
-function filterEmployee(event: Event) {
-    visit({ employee: (event.target as HTMLSelectElement).value, page: '1' });
+function filterEmployee(value: string) {
+    visit({ employee: value, page: '1' });
 }
 
 function changePage(page: number) {
@@ -157,6 +163,26 @@ function statusBadgeClass(status: string): string {
 }
 
 const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1);
+
+const statusOptions = computed(() => [
+    { value: '', label: 'Semua status' },
+    ...props.statuses.map((status) => ({ value: status, label: supportStatusLabel(status) })),
+]);
+const employeeOptions = computed(() =>
+    props.employees.map((employee) => ({ value: String(employee.id), label: employee.name })),
+);
+const productOptions = computed(() =>
+    props.products.map((product) => ({ value: product.code, label: `${product.code} · ${product.name}` })),
+);
+const moduleOptions = computed(() =>
+    availableModules.value.map((mod) => ({ value: mod.code, label: `${mod.code} · ${mod.name}` })),
+);
+const sourceOptions = [
+    { value: 'chat_group', label: 'Chat Group' },
+    { value: 'pm', label: 'PM' },
+    { value: 'qa', label: 'QA' },
+    { value: 'client', label: 'Client' },
+];
 </script>
 
 <template>
@@ -168,35 +194,22 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-                <select
-                    :value="status_filter"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                    @change="filterStatus"
-                >
-                    <option value="">Semua status</option>
-                    <option v-for="status in statuses" :key="status" :value="status">
-                        {{ supportStatusLabel(status) }}
-                    </option>
-                </select>
+                <SelectMenu
+                    :model-value="status_filter"
+                    @update:model-value="filterStatus"
+                    :options="statusOptions"
+                    variant="filter"
+                />
 
-                <select
+                <SelectMenu
                     v-if="can_view_team"
-                    :value="String(employee_id)"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                    @change="filterEmployee"
-                >
-                    <option v-for="employee in employees" :key="employee.id" :value="String(employee.id)">
-                        {{ employee.name }}
-                    </option>
-                </select>
+                    :model-value="String(employee_id)"
+                    @update:model-value="filterEmployee"
+                    :options="employeeOptions"
+                    variant="filter"
+                />
 
-                <button
-                    type="button"
-                    class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500"
-                    @click="openModal"
-                >
-                    Catat Support
-                </button>
+                <button type="button" class="ui-btn ui-btn-primary" @click="openModal">Catat Support</button>
             </div>
         </div>
 
@@ -204,36 +217,32 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
             {{ messages[0] }}
         </p>
 
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
+        <div class="ui-card overflow-hidden">
             <div class="overflow-x-auto">
-                <table class="w-full text-xs">
-                    <thead
-                        class="bg-zinc-50 text-left font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                    >
+                <table class="w-full text-sm">
+                    <thead class="ui-thead">
                         <tr>
-                            <th class="px-2 py-1.5">Tanggal</th>
-                            <th class="px-2 py-1.5">Produk</th>
-                            <th class="px-2 py-1.5">Sumber</th>
-                            <th class="px-2 py-1.5">Jam</th>
-                            <th class="px-2 py-1.5">Masalah</th>
-                            <th v-if="can_view_team" class="px-2 py-1.5">Karyawan</th>
-                            <th class="px-2 py-1.5">Status</th>
-                            <th class="px-2 py-1.5">Task</th>
-                            <th class="whitespace-nowrap px-2 py-1.5">Aksi</th>
+                            <th class="px-4 py-3">Tanggal</th>
+                            <th class="px-4 py-3">Produk</th>
+                            <th class="px-4 py-3">Sumber</th>
+                            <th class="px-4 py-3">Jam</th>
+                            <th class="px-4 py-3">Masalah</th>
+                            <th v-if="can_view_team" class="px-4 py-3">Karyawan</th>
+                            <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3">Task</th>
+                            <th class="whitespace-nowrap px-4 py-3">Aksi</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                         <tr
                             v-for="capture in captures"
                             :key="capture.id"
                             class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                         >
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ formatDate(capture.work_date) }}
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-4 py-3">
                                 <div class="font-mono text-zinc-700 dark:text-zinc-300">{{ capture.product_code }}</div>
                                 <div v-if="capture.product_name" class="text-[11px] text-zinc-500">
                                     {{ capture.product_name }}
@@ -242,25 +251,25 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                                     Modul: {{ capture.module_code }}
                                 </div>
                             </td>
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ sourceLabel(capture.source) }}
                             </td>
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ Number(capture.hours) }} jam
                             </td>
                             <td
-                                class="max-w-[20rem] px-2 py-1.5 text-zinc-700 dark:text-zinc-300 line-clamp-2"
+                                class="max-w-[20rem] px-4 py-3 text-zinc-700 dark:text-zinc-300 line-clamp-2"
                                 :title="capture.problem"
                             >
                                 {{ capture.problem }}
                             </td>
                             <td
                                 v-if="can_view_team"
-                                class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400"
+                                class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400"
                             >
                                 {{ employeeName(capture.employee_id) }}
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-4 py-3">
                                 <span :class="statusBadgeClass(capture.status)">{{
                                     supportStatusLabel(capture.status)
                                 }}</span>
@@ -268,13 +277,13 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                                     {{ capture.last_error }}
                                 </p>
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-4 py-3">
                                 <div v-if="capture.task_external_id" class="flex flex-col gap-0.5">
                                     <a
                                         :href="`https://taskmanager.apps.sismedika.com/tasks/${capture.task_external_id}`"
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        class="font-mono text-[11px] text-indigo-600 hover:text-indigo-900 underline"
+                                        class="font-mono text-[11px] text-indigo-600 hover:text-indigo-800 underline"
                                     >
                                         {{ capture.task_external_id }}
                                     </a>
@@ -284,10 +293,10 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                                 </div>
                                 <span v-else class="text-zinc-400 text-[11px]">—</span>
                             </td>
-                            <td class="whitespace-nowrap px-2 py-1.5 text-right">
+                            <td class="whitespace-nowrap px-4 py-3 text-right">
                                 <button
                                     type="button"
-                                    class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                                    class="ui-btn ui-btn-sm ui-btn-secondary"
                                     @click="$page.url = `/supports/${capture.id}`"
                                 >
                                     Detail
@@ -315,7 +324,7 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                         type="button"
                         :disabled="page === 1"
                         @click="changePage(page - 1)"
-                        class="rounded border border-zinc-300 px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700"
+                        class="ui-btn ui-btn-sm ui-btn-secondary"
                     >
                         Sebelumnya
                     </button>
@@ -323,7 +332,7 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                         type="button"
                         :disabled="page === totalPages"
                         @click="changePage(page + 1)"
-                        class="rounded border border-zinc-300 px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700"
+                        class="ui-btn ui-btn-sm ui-btn-secondary"
                     >
                         Selanjutnya
                     </button>
@@ -332,186 +341,83 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
         </div>
 
         <!-- Modal -->
-        <Teleport to="body">
-            <div v-if="showModal" class="fixed inset-0 z-50 overflow-y-auto">
-                <div class="flex min-h-full items-center justify-center p-4">
-                    <div class="fixed inset-0 bg-black/50 transition-opacity" @click="closeModal" />
-                    <div class="relative w-full max-w-2xl rounded-lg bg-white shadow-xl dark:bg-zinc-900">
-                        <div
-                            class="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800"
-                        >
-                            <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Catat Support</h2>
-                            <button
-                                type="button"
-                                class="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                                @click="closeModal"
-                            >
-                                ✕
-                            </button>
-                        </div>
+        <BaseDialog :open="showModal" title="Catat Support" size="lg" @close="closeModal">
+            <form class="space-y-4" @submit.prevent="submit">
+                <p v-for="(messages, field) in errors" :key="field" class="text-sm text-red-600 dark:text-red-400">
+                    {{ messages[0] }}
+                </p>
 
-                        <form class="p-4 space-y-4" @submit.prevent="submit">
-                            <p
-                                v-for="(messages, field) in errors"
-                                :key="field"
-                                class="text-sm text-red-600 dark:text-red-400"
-                            >
-                                {{ messages[0] }}
-                            </p>
+                <FormField label="Produk" required :error="errors.product_code">
+                    <SelectMenu
+                        v-model="form.product_code"
+                        required
+                        @update:model-value="form.module_code = ''"
+                        :options="productOptions"
+                        placeholder="Pilih produk"
+                    />
+                </FormField>
 
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Produk <span class="text-red-500">*</span>
-                                <select
-                                    v-model="form.product_code"
-                                    required
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    @change="form.module_code = ''"
-                                >
-                                    <option value="" disabled>Pilih produk</option>
-                                    <option v-for="product in products" :key="product.code" :value="product.code">
-                                        {{ product.code }} · {{ product.name }}
-                                    </option>
-                                </select>
-                                <span v-if="errors.product_code" class="text-red-600 dark:text-red-400">{{
-                                    errors.product_code[0]
-                                }}</span>
-                            </label>
+                <FormField label="Modul" required :error="errors.module_code">
+                    <SelectMenu
+                        v-model="form.module_code"
+                        required
+                        :disabled="!form.product_code"
+                        :options="moduleOptions"
+                        :placeholder="form.product_code ? 'Pilih modul' : 'Pilih produk dulu'"
+                    />
+                </FormField>
 
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Modul <span class="text-red-500">*</span>
-                                <select
-                                    v-model="form.module_code"
-                                    required
-                                    :disabled="!form.product_code"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm disabled:cursor-not-allowed disabled:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:disabled:bg-zinc-800/50"
-                                >
-                                    <option value="" disabled>
-                                        {{ form.product_code ? 'Pilih modul' : 'Pilih produk dulu' }}
-                                    </option>
-                                    <option v-for="mod in availableModules" :key="mod.code" :value="mod.code">
-                                        {{ mod.code }} · {{ mod.name }}
-                                    </option>
-                                </select>
-                                <span v-if="errors.module_code" class="text-red-600 dark:text-red-400">{{
-                                    errors.module_code[0]
-                                }}</span>
-                            </label>
+                <FormField label="Masalah" required :error="errors.problem">
+                    <BaseTextarea
+                        v-model="form.problem"
+                        rows="3"
+                        required
+                        minlength="3"
+                        maxlength="5000"
+                        placeholder="Deskripsi masalah yang dihadapi..."
+                    />
+                </FormField>
 
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Masalah <span class="text-red-500">*</span>
-                                <textarea
-                                    v-model="form.problem"
-                                    rows="3"
-                                    required
-                                    minlength="3"
-                                    maxlength="5000"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    placeholder="Deskripsi masalah yang dihadapi..."
-                                />
-                                <span v-if="errors.problem" class="text-red-600 dark:text-red-400">{{
-                                    errors.problem[0]
-                                }}</span>
-                            </label>
+                <FormField label="Sumber" required :error="errors.source">
+                    <SelectMenu v-model="form.source" required :options="sourceOptions" />
+                </FormField>
 
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Sumber <span class="text-red-500">*</span>
-                                <select
-                                    v-model="form.source"
-                                    required
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                >
-                                    <option value="chat_group">Chat Group</option>
-                                    <option value="pm">PM</option>
-                                    <option value="qa">QA</option>
-                                    <option value="client">Client</option>
-                                </select>
-                                <span v-if="errors.source" class="text-red-600 dark:text-red-400">{{
-                                    errors.source[0]
-                                }}</span>
-                            </label>
+                <div class="flex flex-col gap-4 sm:flex-row sm:gap-2">
+                    <FormField
+                        label="Jam pengerjaan"
+                        required
+                        hint="Durasi waktu pengerjaan support ini (dikirim sebagai worklog ke TaskMgr)."
+                        :error="errors.hours"
+                        class="flex-1"
+                    >
+                        <BaseInput v-model="form.hours" type="number" min="0.01" max="24" step="0.01" required />
+                    </FormField>
 
-                            <div class="flex gap-2">
-                                <label class="flex flex-1 flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                    Jam pengerjaan <span class="text-red-500">*</span>
-                                    <input
-                                        v-model="form.hours"
-                                        type="number"
-                                        min="0.01"
-                                        max="24"
-                                        step="0.01"
-                                        required
-                                        class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    />
-                                    <span class="text-[11px] text-zinc-500 dark:text-zinc-400">
-                                        Durasi waktu pengerjaan support ini (dikirim sebagai worklog ke TaskMgr).
-                                    </span>
-                                    <span v-if="errors.hours" class="text-red-600 dark:text-red-400">{{
-                                        errors.hours[0]
-                                    }}</span>
-                                </label>
-
-                                <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                    Tanggal <span class="text-red-500">*</span>
-                                    <input
-                                        v-model="form.work_date"
-                                        type="date"
-                                        required
-                                        class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    />
-                                    <span v-if="errors.work_date" class="text-red-600 dark:text-red-400">{{
-                                        errors.work_date[0]
-                                    }}</span>
-                                </label>
-                            </div>
-
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Dilaporkan oleh (opsional)
-                                <input
-                                    v-model="form.reported_by"
-                                    type="text"
-                                    maxlength="200"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    placeholder="Nama pelapor"
-                                />
-                                <span v-if="errors.reported_by" class="text-red-600 dark:text-red-400">{{
-                                    errors.reported_by[0]
-                                }}</span>
-                            </label>
-
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                ID Task existing (opsional)
-                                <input
-                                    v-model="form.existing_task_id"
-                                    type="text"
-                                    maxlength="100"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    placeholder="Jika sudah ada task di TaskMgr, isi ID-nya di sini"
-                                />
-                                <span v-if="errors.existing_task_id" class="text-red-600 dark:text-red-400">{{
-                                    errors.existing_task_id[0]
-                                }}</span>
-                            </label>
-
-                            <div class="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-                                <button
-                                    type="button"
-                                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                                    @click="closeModal"
-                                >
-                                    Batal
-                                </button>
-                                <button
-                                    type="submit"
-                                    class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                    :disabled="processing"
-                                >
-                                    {{ processing ? 'Menyimpan…' : 'Simpan' }}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
+                    <FormField label="Tanggal" required :error="errors.work_date">
+                        <DateInput v-model="form.work_date" required />
+                    </FormField>
                 </div>
-            </div>
-        </Teleport>
+
+                <FormField label="Dilaporkan oleh (opsional)" :error="errors.reported_by">
+                    <BaseInput v-model="form.reported_by" type="text" maxlength="200" placeholder="Nama pelapor" />
+                </FormField>
+
+                <FormField label="ID Task existing (opsional)" :error="errors.existing_task_id">
+                    <BaseInput
+                        v-model="form.existing_task_id"
+                        type="text"
+                        maxlength="100"
+                        placeholder="Jika sudah ada task di TaskMgr, isi ID-nya di sini"
+                    />
+                </FormField>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" class="ui-btn ui-btn-secondary" @click="closeModal">Batal</button>
+                    <button type="submit" class="ui-btn ui-btn-primary" :disabled="processing">
+                        {{ processing ? 'Menyimpan…' : 'Simpan' }}
+                    </button>
+                </div>
+            </form>
+        </BaseDialog>
     </div>
 </template>

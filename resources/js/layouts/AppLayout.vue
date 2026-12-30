@@ -150,7 +150,7 @@ onBeforeUnmount(stopNavigate);
 
                     <button
                         type="button"
-                        class="rounded border border-zinc-300 p-1.5 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+                        class="inline-flex size-10 items-center justify-center rounded-full text-zinc-700 transition-colors hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
                         :aria-label="isDark ? 'Ganti ke mode terang' : 'Ganti ke mode gelap'"
                         :aria-pressed="isDark"
                         :title="isDark ? 'Mode gelap aktif' : 'Mode terang aktif'"
@@ -168,18 +168,13 @@ onBeforeUnmount(stopNavigate);
                         </svg>
                     </button>
 
-                    <Link
-                        href="/logout"
-                        method="post"
-                        as="button"
-                        class="rounded border border-zinc-300 px-3 py-1.5 text-sm text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
-                    >
+                    <Link href="/logout" method="post" as="button" class="ui-btn ui-btn-secondary min-h-10 px-4">
                         Keluar
                     </Link>
 
                     <button
                         type="button"
-                        class="rounded border border-zinc-300 p-1.5 text-zinc-700 md:hidden dark:border-zinc-700 dark:text-zinc-300"
+                        class="inline-flex size-10 items-center justify-center rounded-full text-zinc-700 transition-colors hover:bg-zinc-100 md:hidden dark:text-zinc-300 dark:hover:bg-zinc-800"
                         :aria-expanded="mobileOpen"
                         aria-controls="mobile-nav"
                         aria-label="Menu"
@@ -229,19 +224,19 @@ onBeforeUnmount(stopNavigate);
         <main class="mx-auto max-w-6xl px-6 py-8">
             <div
                 v-if="page.props.error"
-                class="mb-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+                class="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
             >
                 {{ page.props.error }}
             </div>
             <div
                 v-if="page.props.success"
-                class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300"
+                class="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300"
             >
                 {{ page.props.success }}
             </div>
             <div
                 v-if="page.props.status"
-                class="mb-4 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-700 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-300"
+                class="mb-4 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-700 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-300"
             >
                 {{ page.props.status }}
             </div>

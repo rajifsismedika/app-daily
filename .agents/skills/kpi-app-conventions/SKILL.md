@@ -123,6 +123,23 @@ Weekly POA patterns (week normalization, carry-over idempotency, unplanned-done 
 - `vue-tsc` pinned to `~3.3` because of Vite Plus peer; `vp check` needs `types/vue-shims.d.ts` for `.vue` imports from `.ts`.
 - `@inertiajs/vite` and `@inertiajs/vue3` must be the same version; if `@inertiajs/core` duplicates, `InertiaConfig` augmentation is not read (props type `{}`). Check `npm ls @inertiajs/core`.
 
+### Form and page components
+
+Every page shares one look. Build new pages from `resources/js/components/ui/`; the components carry their own style, so pass no styling classes (only layout ones such as `w-40` or `flex-1`). Never use a native `<select>` or `<input type="date">`.
+
+| Need | Use |
+| --- | --- |
+| Label, required star, hint, error | `<FormField label="Produk" required :error="errors.product_code">` around the control |
+| Select | `<SelectMenu v-model="form.x" :options="[{ value, label }]" placeholder="Pilih produk" required />` |
+| Date (model is ISO `YYYY-MM-DD`) | `<DateInput v-model="form.x" required />` |
+| Text, number, month | `<BaseInput v-model="form.x" type="number" />` |
+| Long text | `<BaseTextarea v-model="form.x" rows="3" />` |
+| Dialog with a form | `<BaseDialog :open="show" title="Tambah" size="lg" @close="show = false">` |
+| Button | `<BaseButton variant="secondary">`; for a link, `class="ui-btn ui-btn-secondary"` |
+| Card, table head | `class="ui-card"`, `class="ui-thead"` |
+
+`variant="filter"` (above a list) and `size="sm"` (inside a table row) work on SelectMenu, DateInput and BaseInput. To change the look everywhere, edit the `ui-*` classes in `resources/css/app.css`.
+
 **Reusable Vue patterns** (localStorage persistence, computed "selected first" sort, backend enrichment → frontend interface sync, reactive Set multi-select, chip+popover filter bar) are collected in `references/inertia-vue-patterns.md`.
 
 ## Project-specific pitfalls

@@ -176,12 +176,7 @@ function getStatusBadgeClass(status: string): string {
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Produk</h1>
             <div v-if="isLead" class="flex gap-2">
-                <button
-                    type="button"
-                    :disabled="pullingCatalog"
-                    @click="pullMaster"
-                    class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:pointer-events-none disabled:opacity-50"
-                >
+                <button type="button" :disabled="pullingCatalog" @click="pullMaster" class="ui-btn ui-btn-primary">
                     {{ pullingCatalog ? 'Mengambil…' : 'Tarik produk + modul dari TaskMgr' }}
                 </button>
                 <button
@@ -189,7 +184,7 @@ function getStatusBadgeClass(status: string): string {
                     :disabled="pullingModules"
                     title="Menarik semua modul (semua produk) dari master TaskMgr"
                     @click="pullModules"
-                    class="inline-flex items-center justify-center rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:pointer-events-none disabled:opacity-50"
+                    class="ui-btn ui-btn-secondary"
                 >
                     {{ pullingModules ? 'Mengambil modul…' : 'Tarik modul dari TaskMgr' }}
                 </button>
@@ -197,7 +192,7 @@ function getStatusBadgeClass(status: string): string {
                     type="button"
                     :disabled="batchSyncing || !hasSelection"
                     @click="batchSync"
-                    class="inline-flex items-center justify-center rounded-md bg-amber-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-amber-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 disabled:pointer-events-none disabled:opacity-50"
+                    class="ui-btn ui-btn-secondary"
                 >
                     {{
                         batchSyncing
@@ -209,7 +204,7 @@ function getStatusBadgeClass(status: string): string {
         </div>
 
         <!-- Last Catalog Sync Banner -->
-        <div v-if="last_catalog_sync" class="rounded-lg border p-4 bg-zinc-50 dark:bg-zinc-900/50">
+        <div v-if="last_catalog_sync" class="ui-card p-4">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div class="flex items-center gap-3">
                     <span
@@ -233,13 +228,9 @@ function getStatusBadgeClass(status: string): string {
             </div>
         </div>
 
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
+        <div class="ui-card overflow-hidden">
             <BaseTable>
-                <thead
-                    class="bg-zinc-50 text-left text-xs font-medium tracking-wider text-zinc-500 uppercase dark:bg-zinc-800"
-                >
+                <thead class="ui-thead">
                     <tr>
                         <th class="w-10 px-4 py-3">
                             <BaseCheckbox
@@ -258,7 +249,7 @@ function getStatusBadgeClass(status: string): string {
                         <th class="w-36 px-4 py-3">Aksi</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                     <tr
                         v-for="(product, index) in sortedProducts"
                         :key="product.id"
@@ -294,7 +285,7 @@ function getStatusBadgeClass(status: string): string {
                                 <button
                                     type="button"
                                     :disabled="syncing.has(product.product_code) || !product.is_synced"
-                                    class="font-medium text-indigo-600 hover:text-indigo-900 disabled:cursor-not-allowed disabled:text-zinc-300"
+                                    class="font-medium text-indigo-600 hover:text-indigo-800 disabled:cursor-not-allowed disabled:text-zinc-300"
                                     @click="sync(product.product_code)"
                                 >
                                     {{ syncing.has(product.product_code) ? 'Menyinkronkan…' : 'Sinkronkan sekarang' }}

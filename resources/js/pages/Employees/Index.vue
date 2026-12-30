@@ -3,6 +3,8 @@ import { router, usePage } from '@inertiajs/vue3';
 import { reactive, ref, computed } from 'vue';
 
 import BaseTable from '@/components/ui/BaseTable.vue';
+import DateInput from '@/components/ui/DateInput.vue';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
 
 interface Employee {
     id: number;
@@ -25,7 +27,7 @@ const viewerId = computed(() => page.props.auth?.id);
 
 const canManageEmployees = computed(() => page.props.can.permissions.includes('employees.manage'));
 
-const levelOptions = ['junior', 'senior', 'lead'];
+const levelOptions = ['junior', 'senior', 'lead'].map((level) => ({ value: level, label: level }));
 const roleOptions = [
     { value: 'anggota', label: 'Anggota' },
     { value: 'lead', label: 'Lead' },
@@ -112,12 +114,7 @@ function isActive(employee: Employee): boolean {
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Karyawan</h1>
             <div v-if="canManageEmployees" class="flex gap-2">
-                <button
-                    type="button"
-                    :disabled="pullingMaster"
-                    @click="pullMaster"
-                    class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:pointer-events-none disabled:opacity-50"
-                >
+                <button type="button" :disabled="pullingMaster" @click="pullMaster" class="ui-btn ui-btn-primary">
                     {{ pullingMaster ? 'Mengambil…' : 'Tarik daftar karyawan dari TaskMgr' }}
                 </button>
             </div>
@@ -127,13 +124,9 @@ function isActive(employee: Employee): boolean {
             Memantau {{ team_size }} dari {{ employees.length }} karyawan
         </p>
 
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
+        <div class="ui-card overflow-hidden">
             <BaseTable>
-                <thead
-                    class="bg-zinc-50 text-left text-xs font-medium tracking-wider text-zinc-500 uppercase dark:bg-zinc-800"
-                >
+                <thead class="ui-thead">
                     <tr>
                         <th class="px-4 py-3">Nama</th>
                         <th class="px-4 py-3">Level</th>
@@ -146,7 +139,7 @@ function isActive(employee: Employee): boolean {
                         <th class="px-4 py-3"></th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                     <tr
                         v-for="employee in employees"
                         :key="employee.id"
@@ -157,25 +150,21 @@ function isActive(employee: Employee): boolean {
                             }}<span v-if="employee.id === viewerId" class="ml-1 text-xs text-zinc-500">(Anda)</span>
                         </td>
                         <td class="px-4 py-3">
-                            <select
+                            <SelectMenu
                                 v-if="editing === employee.id"
                                 v-model="form.level"
-                                class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                            >
-                                <option v-for="level in levelOptions" :key="level" :value="level">{{ level }}</option>
-                            </select>
+                                :options="levelOptions"
+                                size="sm"
+                            />
                             <span v-else class="text-zinc-900 dark:text-zinc-100">{{ employee.level }}</span>
                         </td>
                         <td class="px-4 py-3">
-                            <select
+                            <SelectMenu
                                 v-if="editing === employee.id"
                                 v-model="form.role"
-                                class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                            >
-                                <option v-for="role in roleOptions" :key="role.value" :value="role.value">
-                                    {{ role.label }}
-                                </option>
-                            </select>
+                                :options="roleOptions"
+                                size="sm"
+                            />
                             <span
                                 v-else
                                 :class="
@@ -188,21 +177,11 @@ function isActive(employee: Employee): boolean {
                             </span>
                         </td>
                         <td class="px-4 py-3">
-                            <input
-                                v-if="editing === employee.id"
-                                v-model="form.joined_at"
-                                type="date"
-                                class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                            />
+                            <DateInput v-if="editing === employee.id" v-model="form.joined_at" size="sm" class="w-36" />
                             <span v-else class="text-zinc-500">{{ employee.joined_at ?? '—' }}</span>
                         </td>
                         <td class="px-4 py-3">
-                            <input
-                                v-if="editing === employee.id"
-                                v-model="form.left_at"
-                                type="date"
-                                class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                            />
+                            <DateInput v-if="editing === employee.id" v-model="form.left_at" size="sm" class="w-36" />
                             <span v-else class="text-zinc-500">{{ employee.left_at ?? '—' }}</span>
                         </td>
                         <td class="px-4 py-3">
@@ -245,7 +224,7 @@ function isActive(employee: Employee): boolean {
                             <button
                                 v-else
                                 type="button"
-                                class="font-medium text-indigo-600 hover:text-indigo-900"
+                                class="font-medium text-indigo-600 hover:text-indigo-800"
                                 @click="startEdit(employee)"
                             >
                                 Ubah

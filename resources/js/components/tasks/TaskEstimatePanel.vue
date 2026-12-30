@@ -100,11 +100,9 @@ watch(
     },
 );
 
-const inputClass =
-    'rounded border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100';
-const buttonClass =
-    'rounded-md bg-indigo-600 px-3 py-1 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50';
-const linkClass = 'text-xs font-medium text-indigo-600 hover:text-indigo-900 dark:text-indigo-400';
+const inputClass = 'ui-field ui-field-sm';
+const buttonClass = 'ui-btn ui-btn-primary min-h-9 px-4';
+const linkClass = 'text-xs font-medium text-indigo-600 hover:text-indigo-800 dark:text-indigo-400';
 </script>
 
 <template>

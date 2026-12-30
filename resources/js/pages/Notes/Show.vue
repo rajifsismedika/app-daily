@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
+import BaseDialog from '@/components/ui/BaseDialog.vue';
+import FormField from '@/components/ui/FormField.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
 
 interface EvidenceRow {
     id: number;
@@ -196,6 +200,11 @@ function deleteEvidence(evidenceId: number) {
         router.delete(`/notes/${props.note.id}/evidences/${evidenceId}`, { preserveScroll: true });
     }
 }
+
+const evidenceKinds = [
+    { value: 'link', label: 'Link' },
+    { value: 'file', label: 'File' },
+];
 </script>
 
 <template>
@@ -212,23 +221,14 @@ function deleteEvidence(evidenceId: number) {
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-                <Link
-                    href="/notes"
-                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                >
-                    Kembali ke daftar
-                </Link>
+                <Link href="/notes" class="ui-btn ui-btn-secondary"> Kembali ke daftar </Link>
             </div>
         </div>
 
         <!-- Note Info -->
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800">
-                <h2 class="text-sm font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Informasi Catatan
-                </h2>
+        <div class="ui-card overflow-hidden">
+            <div class="px-4 pt-5 pb-1">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Informasi Catatan</h2>
             </div>
             <div class="p-4 space-y-3">
                 <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -286,18 +286,13 @@ function deleteEvidence(evidenceId: number) {
 
         <!-- Actions for draft/submitted notes -->
         <div v-if="can_submit || can_verify" class="flex flex-wrap gap-2">
-            <button
-                v-if="can_submit"
-                type="button"
-                class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500"
-                @click="submitNote"
-            >
+            <button v-if="can_submit" type="button" class="ui-btn ui-btn-primary" @click="submitNote">
                 Submit untuk Verifikasi
             </button>
             <button
                 v-if="can_verify && note.status === 'submitted'"
                 type="button"
-                class="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
+                class="ui-btn ui-btn-success"
                 @click="verifyNote"
             >
                 Verifikasi
@@ -305,7 +300,7 @@ function deleteEvidence(evidenceId: number) {
             <button
                 v-if="can_verify && note.status === 'submitted'"
                 type="button"
-                class="rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-red-500"
+                class="ui-btn ui-btn-danger"
                 @click="showRejectModal"
             >
                 Tolak
@@ -313,19 +308,13 @@ function deleteEvidence(evidenceId: number) {
         </div>
 
         <!-- Evidences -->
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div
-                class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800 flex items-center justify-between"
-            >
-                <h2 class="text-sm font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Bukti ({{ evidences.length }})
-                </h2>
+        <div class="ui-card overflow-hidden">
+            <div class="px-4 pt-5 pb-1 flex items-center justify-between">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Bukti ({{ evidences.length }})</h2>
                 <button
                     v-if="can_edit_evidence"
                     type="button"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    class="ui-btn ui-btn-sm ui-btn-secondary"
                     @click="openEvidenceModal"
                 >
                     Tambah Bukti
@@ -339,7 +328,7 @@ function deleteEvidence(evidenceId: number) {
                     <div
                         v-for="evidence in evidences"
                         :key="evidence.id"
-                        class="flex flex-col sm:flex-row sm:items-center gap-3 rounded border border-zinc-200 p-3 dark:border-zinc-800"
+                        class="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800"
                     >
                         <div class="flex items-center gap-3 flex-1 min-w-0">
                             <span
@@ -388,54 +377,50 @@ function deleteEvidence(evidenceId: number) {
         </div>
 
         <!-- Audit Events -->
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800">
-                <h2 class="text-sm font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+        <div class="ui-card overflow-hidden">
+            <div class="px-4 pt-5 pb-1">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
                     Riwayat Audit ({{ audit_events.length }})
                 </h2>
             </div>
             <div class="overflow-x-auto">
-                <table class="w-full text-xs">
-                    <thead
-                        class="bg-zinc-50 text-left font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                    >
+                <table class="w-full text-sm">
+                    <thead class="ui-thead">
                         <tr>
-                            <th class="px-2 py-1.5">Waktu</th>
-                            <th class="px-2 py-1.5">Aktor</th>
-                            <th class="px-2 py-1.5">Aksi</th>
-                            <th class="px-2 py-1.5">Target</th>
-                            <th class="px-2 py-1.5">Sebelum</th>
-                            <th class="px-2 py-1.5">Sesudah</th>
+                            <th class="px-4 py-3">Waktu</th>
+                            <th class="px-4 py-3">Aktor</th>
+                            <th class="px-4 py-3">Aksi</th>
+                            <th class="px-4 py-3">Target</th>
+                            <th class="px-4 py-3">Sebelum</th>
+                            <th class="px-4 py-3">Sesudah</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                         <tr
                             v-for="event in audit_events"
                             :key="event.id"
                             class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                         >
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ formatDate(event.created_at) }}
                             </td>
-                            <td class="px-2 py-1.5">{{ event.actor_name }}</td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-4 py-3">{{ event.actor_name }}</td>
+                            <td class="px-4 py-3">
                                 <span
                                     class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
                                 >
                                     {{ actionLabel(event.action) }}
                                 </span>
                             </td>
-                            <td class="px-2 py-1.5 font-mono">{{ event.target_type }} #{{ event.target_id }}</td>
-                            <td class="max-w-[16rem] px-2 py-1.5">
+                            <td class="px-4 py-3 font-mono">{{ event.target_type }} #{{ event.target_id }}</td>
+                            <td class="max-w-[16rem] px-4 py-3">
                                 <pre
                                     v-if="event.before"
                                     class="text-[10px] text-zinc-600 dark:text-zinc-400 overflow-auto max-h-16"
                                     >{{ JSON.stringify(event.before, null, 2) }}</pre>
                                 <span v-else class="text-zinc-400">—</span>
                             </td>
-                            <td class="max-w-[16rem] px-2 py-1.5">
+                            <td class="max-w-[16rem] px-4 py-3">
                                 <pre
                                     v-if="event.after"
                                     class="text-[10px] text-zinc-600 dark:text-zinc-400 overflow-auto max-h-16"
@@ -454,91 +439,41 @@ function deleteEvidence(evidenceId: number) {
         </div>
 
         <!-- Modal Tambah Bukti -->
-        <Teleport to="body">
-            <div v-if="showEvidenceModal" class="fixed inset-0 z-50 overflow-y-auto">
-                <div class="flex min-h-full items-center justify-center p-4">
-                    <div class="fixed inset-0 bg-black/50" @click="closeEvidenceModal" />
-                    <div class="relative w-full max-w-md rounded-lg bg-white shadow-xl dark:bg-zinc-900">
-                        <div
-                            class="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800"
-                        >
-                            <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Tambah Bukti</h2>
-                            <button
-                                type="button"
-                                class="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                                @click="closeEvidenceModal"
-                            >
-                                ✕
-                            </button>
-                        </div>
-                        <form class="space-y-4 p-4" @submit.prevent="submitEvidence">
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Jenis <span class="text-red-500">*</span>
-                                <select
-                                    v-model="evidenceForm.kind"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                >
-                                    <option value="link">Link</option>
-                                    <option value="file">File</option>
-                                </select>
-                                <span v-if="evidenceErrors.kind" class="text-red-600 dark:text-red-400">{{
-                                    evidenceErrors.kind[0]
-                                }}</span>
-                            </label>
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                {{ evidenceForm.kind === 'link' ? 'URL' : 'Lokasi/URL berkas' }}
-                                <span class="text-red-500">*</span>
-                                <input
-                                    v-model="evidenceForm.path_or_url"
-                                    :type="evidenceForm.kind === 'link' ? 'url' : 'text'"
-                                    required
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    :placeholder="evidenceForm.kind === 'link' ? 'https://…' : 'Lokasi atau URL berkas'"
-                                />
-                                <span v-if="evidenceErrors.path_or_url" class="text-red-600 dark:text-red-400">{{
-                                    evidenceErrors.path_or_url[0]
-                                }}</span>
-                            </label>
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Label (opsional)
-                                <input
-                                    v-model="evidenceForm.label"
-                                    type="text"
-                                    maxlength="200"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                />
-                                <span v-if="evidenceErrors.label" class="text-red-600 dark:text-red-400">{{
-                                    evidenceErrors.label[0]
-                                }}</span>
-                            </label>
-                            <p
-                                v-for="(messages, field) in evidenceErrors"
-                                v-show="!['kind', 'path_or_url', 'label'].includes(String(field))"
-                                :key="field"
-                                class="text-sm text-red-600 dark:text-red-400"
-                            >
-                                {{ messages[0] }}
-                            </p>
-                            <div class="flex justify-end gap-2 border-t border-zinc-200 pt-2 dark:border-zinc-800">
-                                <button
-                                    type="button"
-                                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                                    @click="closeEvidenceModal"
-                                >
-                                    Batal
-                                </button>
-                                <button
-                                    type="submit"
-                                    class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                    :disabled="processing"
-                                >
-                                    {{ processing ? 'Menyimpan…' : 'Simpan' }}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
+        <BaseDialog :open="showEvidenceModal" title="Tambah Bukti" @close="closeEvidenceModal">
+            <form class="space-y-4" @submit.prevent="submitEvidence">
+                <FormField label="Jenis" required :error="evidenceErrors.kind">
+                    <SelectMenu v-model="evidenceForm.kind" :options="evidenceKinds" />
+                </FormField>
+                <FormField
+                    :label="evidenceForm.kind === 'link' ? 'URL' : 'Lokasi/URL berkas'"
+                    required
+                    :error="evidenceErrors.path_or_url"
+                >
+                    <BaseInput
+                        v-model="evidenceForm.path_or_url"
+                        :type="evidenceForm.kind === 'link' ? 'url' : 'text'"
+                        required
+                        :placeholder="evidenceForm.kind === 'link' ? 'https://…' : 'Lokasi atau URL berkas'"
+                    />
+                </FormField>
+                <FormField label="Label (opsional)" :error="evidenceErrors.label">
+                    <BaseInput v-model="evidenceForm.label" type="text" maxlength="200" />
+                </FormField>
+                <p
+                    v-for="(messages, field) in evidenceErrors"
+                    v-show="!['kind', 'path_or_url', 'label'].includes(String(field))"
+                    :key="field"
+                    class="text-sm text-red-600 dark:text-red-400"
+                >
+                    {{ messages[0] }}
+                </p>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" class="ui-btn ui-btn-secondary" @click="closeEvidenceModal">Batal</button>
+                    <button type="submit" class="ui-btn ui-btn-primary" :disabled="processing">
+                        {{ processing ? 'Menyimpan…' : 'Simpan' }}
+                    </button>
                 </div>
-            </div>
-        </Teleport>
+            </form>
+        </BaseDialog>
     </div>
 </template>

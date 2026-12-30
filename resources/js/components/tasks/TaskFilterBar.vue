@@ -22,6 +22,8 @@ import {
     QUICK_FILTERS,
     resolveQuickFilterStatuses,
 } from './filters';
+import DateInput from '@/components/ui/DateInput.vue';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
 
 /** The synced catalogue is already ~70 products and keeps growing; the list stays scrollable. */
 const PRODUCT_RENDER_LIMIT = 200;
@@ -57,22 +59,19 @@ const CHIP_LABELS: Record<ChipKey, string> = {
 };
 
 const CHIP_BASE =
-    'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500';
+    'inline-flex h-11 items-center gap-1.5 rounded-full px-4 text-sm shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600';
 const CHIP_IDLE =
-    'border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800';
+    'bg-white text-zinc-700 hover:bg-zinc-100 dark:bg-neutral-900 dark:text-zinc-300 dark:hover:bg-zinc-800';
 const CHIP_ACTIVE =
-    'border-indigo-300 bg-indigo-50 text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-200';
+    'bg-indigo-50 text-indigo-900 ring-1 ring-indigo-200 dark:bg-indigo-950 dark:text-indigo-200 dark:ring-indigo-800';
 const BADGE = 'rounded-full bg-indigo-600 px-1.5 text-[10px] font-semibold text-white dark:bg-indigo-500';
-const PANEL =
-    'absolute left-0 top-full z-30 mt-1 w-72 rounded-lg border border-zinc-200 bg-white p-2 shadow-lg dark:border-zinc-700 dark:bg-zinc-900';
-const SEARCH_INPUT =
-    'h-8 w-full rounded-md border border-zinc-300 bg-white px-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500';
+const PANEL = 'ui-menu absolute left-0 top-full z-30 mt-1.5 w-80 max-w-[calc(100vw-3rem)] p-3';
+const SEARCH_INPUT = 'ui-field w-full';
 const LIST = 'max-h-64 overflow-y-auto';
-const ROW = 'rounded px-1 hover:bg-zinc-50 dark:hover:bg-zinc-800';
-const LINK = 'text-xs text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300';
+const ROW = 'rounded-xl px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800';
+const LINK = 'text-xs text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300';
 const MUTED = 'text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100';
-const PRIMARY =
-    'rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300';
+const PRIMARY = 'ui-btn ui-btn-primary';
 
 const selected = reactive({
     product: [] as string[],
@@ -554,23 +553,20 @@ onMounted(() => {
 </script>
 
 <template>
-    <div
-        ref="root"
-        class="flex flex-col gap-2 rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900"
-    >
+    <div ref="root" class="ui-card flex flex-col gap-2 p-3">
         <div class="flex flex-wrap items-center gap-2">
             <input
                 :value="selected.q"
                 type="search"
                 placeholder="Cari ID, judul, assignee"
                 aria-label="Cari task"
-                class="h-8 w-full min-w-40 flex-1 rounded-md border border-zinc-300 bg-white px-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:w-auto dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                class="ui-field h-8 w-full min-w-40 flex-1 sm:w-auto"
                 @input="onSearchInput(($event.target as HTMLInputElement).value)"
             />
 
             <span
                 v-if="lockedProduct"
-                class="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 text-sm text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300"
+                class="inline-flex h-8 items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 text-sm text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300"
             >
                 Produk
                 <span class="font-mono text-xs">{{ lockedProduct }}</span>
@@ -797,19 +793,11 @@ onMounted(() => {
                         <div class="grid grid-cols-2 gap-2">
                             <label class="block text-[11px] text-zinc-500 dark:text-zinc-400">
                                 Dari
-                                <input
-                                    v-model="dateDraft[field.key].from"
-                                    type="date"
-                                    class="mt-0.5 w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                                />
+                                <DateInput v-model="dateDraft[field.key].from" size="sm" class="mt-0.5" />
                             </label>
                             <label class="block text-[11px] text-zinc-500 dark:text-zinc-400">
                                 Sampai
-                                <input
-                                    v-model="dateDraft[field.key].to"
-                                    type="date"
-                                    class="mt-0.5 w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                                />
+                                <DateInput v-model="dateDraft[field.key].to" size="sm" class="mt-0.5" />
                             </label>
                         </div>
                     </div>
@@ -830,7 +818,7 @@ onMounted(() => {
                 <button
                     type="button"
                     :aria-expanded="openAdvanced"
-                    class="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    class="ui-btn ui-btn-secondary"
                     @click="openAdvanced = !openAdvanced"
                 >
                     <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -852,7 +840,7 @@ onMounted(() => {
 
                 <div
                     v-if="openAdvanced"
-                    class="absolute right-0 top-full z-30 mt-1 w-80 rounded-lg border border-zinc-200 bg-white p-3 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+                    class="ui-menu absolute right-0 top-full z-30 mt-1 w-80 p-3"
                     role="dialog"
                     aria-label="Filter lanjutan"
                 >
@@ -874,7 +862,7 @@ onMounted(() => {
                             v-for="qf in QUICK_FILTERS"
                             :key="qf.key"
                             type="button"
-                            class="w-full text-left rounded-md border px-3 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                            class="w-full rounded-xl px-3 py-2 text-left text-sm text-zinc-700 transition-colors hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:text-zinc-300 dark:hover:bg-zinc-800"
                             @click="applyQuickFilter(qf)"
                         >
                             <div class="font-medium">{{ qf.label }}</div>
@@ -890,15 +878,15 @@ onMounted(() => {
                 </div>
             </div>
 
-            <select
+            <SelectMenu
                 v-if="sortable"
                 v-model="selected.sort"
                 aria-label="Urutkan task"
-                class="h-8 rounded-md border border-zinc-300 bg-white px-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:ml-auto dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                @change="apply"
-            >
-                <option v-for="option in SORTS" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
+                @update:model-value="apply"
+                :options="SORTS"
+                variant="filter"
+                class="sm:ml-auto"
+            />
         </div>
 
         <div

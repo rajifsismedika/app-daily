@@ -54,27 +54,18 @@ function hoursText(hours: string): string {
                 <Link
                     v-if="detail.can_edit"
                     :href="`/supports/${detail.capture.id}/edit`"
-                    class="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                    class="ui-btn ui-btn-primary"
                 >
                     Edit
                 </Link>
-                <Link
-                    href="/supports"
-                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                >
-                    Kembali ke daftar
-                </Link>
+                <Link href="/supports" class="ui-btn ui-btn-secondary"> Kembali ke daftar </Link>
             </div>
         </div>
 
         <!-- Capture Info -->
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800">
-                <h2 class="text-sm font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Informasi Capture
-                </h2>
+        <div class="ui-card overflow-hidden">
+            <div class="px-4 pt-5 pb-1">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Informasi Capture</h2>
             </div>
             <div class="p-4 space-y-3">
                 <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -143,14 +134,9 @@ function hoursText(hours: string): string {
         </div>
 
         <!-- Plan Item -->
-        <div
-            v-if="detail.plan_item"
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800">
-                <h2 class="text-sm font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Item Plan Terkait
-                </h2>
+        <div v-if="detail.plan_item" class="ui-card overflow-hidden">
+            <div class="px-4 pt-5 pb-1">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Item Plan Terkait</h2>
             </div>
             <div class="p-4 space-y-3">
                 <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -191,14 +177,9 @@ function hoursText(hours: string): string {
         </div>
 
         <!-- Worklog -->
-        <div
-            v-if="detail.worklog"
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800">
-                <h2 class="text-sm font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Worklog Terkait
-                </h2>
+        <div v-if="detail.worklog" class="ui-card overflow-hidden">
+            <div class="px-4 pt-5 pb-1">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Worklog Terkait</h2>
             </div>
             <div class="p-4 space-y-3">
                 <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -243,14 +224,9 @@ function hoursText(hours: string): string {
         </div>
 
         <!-- Task Link -->
-        <div
-            v-if="detail.capture.task_external_id"
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800">
-                <h2 class="text-sm font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Task TaskMgr
-                </h2>
+        <div v-if="detail.capture.task_external_id" class="ui-card overflow-hidden">
+            <div class="px-4 pt-5 pb-1">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Task TaskMgr</h2>
             </div>
             <div class="p-4 space-y-3">
                 <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -261,7 +237,7 @@ function hoursText(hours: string): string {
                                 :href="`https://taskmanager.apps.sismedika.com/tasks/${detail.capture.task_external_id}`"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                class="font-mono text-indigo-600 hover:text-indigo-900 underline"
+                                class="font-mono text-indigo-600 hover:text-indigo-800 underline"
                             >
                                 {{ detail.capture.task_external_id }}
                             </a>
@@ -280,52 +256,45 @@ function hoursText(hours: string): string {
         </div>
 
         <!-- Status History -->
-        <div
-            v-if="detail.status_history.length"
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800">
-                <h2 class="text-sm font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Riwayat Status (Outbox)
-                </h2>
+        <div v-if="detail.status_history.length" class="ui-card overflow-hidden">
+            <div class="px-4 pt-5 pb-1">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Riwayat Status (Outbox)</h2>
             </div>
             <div class="overflow-x-auto">
-                <table class="w-full text-xs">
-                    <thead
-                        class="bg-zinc-50 text-left font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                    >
+                <table class="w-full text-sm">
+                    <thead class="ui-thead">
                         <tr>
-                            <th class="px-2 py-1.5">Waktu</th>
-                            <th class="px-2 py-1.5">Event</th>
-                            <th class="px-2 py-1.5">Status</th>
-                            <th class="px-2 py-1.5">Percobaan</th>
-                            <th class="px-2 py-1.5">Error</th>
-                            <th class="px-2 py-1.5">Next Attempt</th>
+                            <th class="px-4 py-3">Waktu</th>
+                            <th class="px-4 py-3">Event</th>
+                            <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3">Percobaan</th>
+                            <th class="px-4 py-3">Error</th>
+                            <th class="px-4 py-3">Next Attempt</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                         <tr
                             v-for="row in detail.status_history"
                             :key="row.id"
                             class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                         >
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ row.created_at }}
                             </td>
-                            <td class="px-2 py-1.5 font-mono text-zinc-700 dark:text-zinc-300">{{ row.event_type }}</td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-4 py-3 font-mono text-zinc-700 dark:text-zinc-300">{{ row.event_type }}</td>
+                            <td class="px-4 py-3">
                                 <span :class="statusBadgeClass(row.status)">{{ supportStatusLabel(row.status) }}</span>
                             </td>
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ row.attempts }}
                             </td>
-                            <td class="max-w-[16rem] px-2 py-1.5">
+                            <td class="max-w-[16rem] px-4 py-3">
                                 <span v-if="row.last_error" class="text-red-600 dark:text-red-400 line-clamp-1">{{
                                     row.last_error
                                 }}</span>
                                 <span v-else class="text-zinc-400">—</span>
                             </td>
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ row.next_attempt_at ?? '—' }}
                             </td>
                         </tr>

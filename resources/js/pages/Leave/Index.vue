@@ -90,9 +90,6 @@ function remove() {
 }
 
 const filterLabel = 'mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300';
-// `neutral`, because app.css inverts every button whose class contains `bg-zinc-900` in dark mode.
-const filterField =
-    'h-11 w-full rounded-full border-0 bg-white px-4 text-sm text-zinc-900 shadow-sm focus:ring-2 focus:ring-indigo-600 focus:outline-none dark:bg-neutral-900 dark:text-zinc-100';
 </script>
 
 <template>
@@ -115,11 +112,11 @@ const filterField =
         <div class="flex flex-wrap items-end gap-3" role="group" aria-label="Saring pengajuan">
             <div class="w-full sm:w-44">
                 <label for="filter-from" :class="filterLabel">Dari tanggal</label>
-                <DateInput id="filter-from" v-model="from" :class="filterField" />
+                <DateInput id="filter-from" v-model="from" variant="filter" class="w-full" />
             </div>
             <div class="w-full sm:w-44">
                 <label for="filter-to" :class="filterLabel">Sampai tanggal</label>
-                <DateInput id="filter-to" v-model="to" :class="filterField" />
+                <DateInput id="filter-to" v-model="to" variant="filter" class="w-full" />
             </div>
             <div class="w-full sm:w-56">
                 <span :class="filterLabel">Status</span>
@@ -127,7 +124,8 @@ const filterField =
                     v-model="status"
                     :aria-label="`Status: ${statusOptions.find((o) => o.code === status)?.label}`"
                     :options="statusOptions"
-                    :class="filterField"
+                    variant="filter"
+                    class="w-full"
                 />
             </div>
             <button

@@ -4,16 +4,19 @@
 import { ref, watch } from 'vue';
 
 import CalendarPanel from '@/components/ui/CalendarPanel.vue';
+import { fieldClass, type FieldLook } from '@/components/ui/field';
 import { popoverClass, usePopover } from '@/components/ui/popover';
 
 defineOptions({ inheritAttrs: false });
 
-const props = defineProps<{
-    modelValue: string;
-    id?: string;
-    /** ISO date -> name, shown in red. */
-    holidays?: Record<string, string>;
-}>();
+const props = defineProps<
+    FieldLook & {
+        modelValue: string;
+        id?: string;
+        /** ISO date -> name, shown in red. */
+        holidays?: Record<string, string>;
+    }
+>();
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 
 function toDisplay(iso: string): string {
@@ -85,6 +88,7 @@ function onInput(event: Event) {
             maxlength="10"
             autocomplete="off"
             class="pr-10"
+            :class="fieldClass(props)"
             :value="text"
             @input="onInput"
             @click="onFieldClick"
@@ -112,6 +116,7 @@ function onInput(event: Event) {
             aria-label="Pilih tanggal"
             :class="popoverClass"
             @beforetoggle="onToggle"
+            @keydown.esc.stop
         >
             <CalendarPanel ref="calendar" :model-value="modelValue" :holidays="holidays" @select="onPick" />
         </div>

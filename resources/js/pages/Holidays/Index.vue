@@ -109,6 +109,7 @@ const errorText = 'mt-1.5 text-sm text-red-700 dark:text-red-400';
                 <div>
                     <label for="holiday-date" :class="label">Tanggal</label>
                     <DateInput
+                        variant="plain"
                         id="holiday-date"
                         v-model="form.date"
                         :class="field(!!form.errors.date)"

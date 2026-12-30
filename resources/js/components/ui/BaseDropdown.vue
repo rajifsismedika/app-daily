@@ -99,18 +99,16 @@ const linkClass = (href: string) =>
             </svg>
         </button>
 
-        <div
-            v-show="open"
-            :id="menuId"
-            role="menu"
-            class="absolute left-0 z-20 mt-2 min-w-40 rounded border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
-        >
+        <div v-show="open" :id="menuId" role="menu" class="absolute left-0 z-20 ui-menu mt-2 min-w-44 p-2">
             <Link
                 v-for="item in items"
                 :key="item.href"
                 :href="item.href"
                 v-bind="{ role: 'menuitem' }"
-                :class="['block px-3 py-1.5 hover:bg-zinc-50 dark:hover:bg-zinc-800', linkClass(item.href)]"
+                :class="[
+                    'block rounded-xl px-3 py-2 whitespace-nowrap hover:bg-zinc-100 dark:hover:bg-zinc-800',
+                    linkClass(item.href),
+                ]"
             >
                 {{ item.label }}
             </Link>

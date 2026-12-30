@@ -144,20 +144,20 @@ function getTestResultIcon(): string {
         <!-- Flash Messages -->
         <div
             v-if="$page.props.success"
-            class="rounded-lg bg-emerald-50 p-4 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
+            class="rounded-2xl bg-emerald-50 p-4 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
         >
             {{ $page.props.success }}
         </div>
         <div
             v-if="$page.props.error"
-            class="rounded-lg bg-red-50 p-4 text-red-800 dark:bg-red-900/30 dark:text-red-400"
+            class="rounded-2xl bg-red-50 p-4 text-red-800 dark:bg-red-900/30 dark:text-red-400"
         >
             {{ $page.props.error }}
         </div>
 
         <!-- Configuration Form -->
-        <div class="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-            <h2 class="text-lg font-medium text-zinc-900 dark:text-zinc-100 mb-6">Konfigurasi AI</h2>
+        <div class="ui-card p-6">
+            <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100 mb-6">Konfigurasi AI</h2>
 
             <div class="space-y-4">
                 <div>
@@ -219,7 +219,7 @@ function getTestResultIcon(): string {
         </div>
 
         <!-- Test Result -->
-        <div v-if="testResult" :class="['rounded-lg border p-4', getTestResultClass()]">
+        <div v-if="testResult" :class="['rounded-2xl border p-4', getTestResultClass()]">
             <div class="flex items-center gap-3">
                 <div v-html="getTestResultIcon()"></div>
                 <div>
@@ -248,7 +248,7 @@ function getTestResultIcon(): string {
         </div>
 
         <!-- Current Config Display (read-only) -->
-        <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-900/50">
+        <div class="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-900/50">
             <h3 class="text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-3">Konfigurasi Saat Ini</h3>
             <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
                 <div>
@@ -283,7 +283,7 @@ function getTestResultIcon(): string {
 
         <div
             v-if="!isLead"
-            class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-800 dark:border-amber-900/30 dark:bg-amber-900/20 dark:text-amber-400"
+            class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-800 dark:border-amber-900/30 dark:bg-amber-900/20 dark:text-amber-400"
         >
             <p class="text-sm">
                 Hanya Lead yang dapat mengubah pengaturan AI. Anggota hanya dapat melihat konfigurasi saat ini.

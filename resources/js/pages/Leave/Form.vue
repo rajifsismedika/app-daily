@@ -442,6 +442,7 @@ const signName = 'truncate border-t border-neutral-300 pt-1.5 text-xs';
                     /></PaperRow>
                     <PaperRow label="Tanggal Lahir" field="birth_date" :error="errors.birth_date"
                         ><DateInput
+                            variant="plain"
                             v-model="profile.birth_date"
                             v-bind="describe('birth_date')"
                             :class="input('birth_date')"
@@ -507,6 +508,7 @@ const signName = 'truncate border-t border-neutral-300 pt-1.5 text-xs';
                 <div class="mt-3 grid gap-x-8 gap-y-1.5 lg:grid-cols-2">
                     <PaperRow label="Tanggal Mulai Cuti" field="start_date" :error="errors.start_date"
                         ><DateInput
+                            variant="plain"
                             v-model="form.start_date"
                             :holidays="holidays"
                             v-bind="describe('start_date')"
@@ -530,6 +532,7 @@ const signName = 'truncate border-t border-neutral-300 pt-1.5 text-xs';
                     /></PaperRow>
                     <PaperRow label="Cuti sampai Tanggal" field="end_date" :error="errors.end_date"
                         ><DateInput
+                            variant="plain"
                             v-model="form.end_date"
                             :holidays="holidays"
                             v-bind="describe('end_date')"
@@ -537,6 +540,7 @@ const signName = 'truncate border-t border-neutral-300 pt-1.5 text-xs';
                     /></PaperRow>
                     <PaperRow label="Tgl Kembali Kerja" field="return_date" :error="errors.return_date"
                         ><DateInput
+                            variant="plain"
                             v-model="returnValue"
                             :holidays="holidays"
                             v-bind="describe('return_date')"
@@ -635,6 +639,7 @@ const signName = 'truncate border-t border-neutral-300 pt-1.5 text-xs';
                                 field="replacement_department_code"
                                 :error="errors.replacement_department_code"
                                 ><SelectMenu
+                                    variant="plain"
                                     v-model="form.replacement_department_code"
                                     v-bind="describe('replacement_department_code')"
                                     :options="departments"
@@ -645,6 +650,7 @@ const signName = 'truncate border-t border-neutral-300 pt-1.5 text-xs';
                                 field="replacement_position_code"
                                 :error="errors.replacement_position_code"
                                 ><SelectMenu
+                                    variant="plain"
                                     v-model="form.replacement_position_code"
                                     v-bind="describe('replacement_position_code')"
                                     :options="positions"
@@ -700,6 +706,7 @@ const signName = 'truncate border-t border-neutral-300 pt-1.5 text-xs';
                                 </td>
                                 <td class="border-l border-neutral-300">
                                     <DateInput
+                                        variant="plain"
                                         v-model="task.due_date"
                                         v-bind="{
                                             ...describe(`task-${i}-due_date`),

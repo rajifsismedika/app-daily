@@ -3,6 +3,12 @@ import { computed, reactive, ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 
 import ScopeToggle from '@/components/ui/ScopeToggle.vue';
+import DateInput from '@/components/ui/DateInput.vue';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
+import BaseDialog from '@/components/ui/BaseDialog.vue';
+import FormField from '@/components/ui/FormField.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
+import BaseTextarea from '@/components/ui/BaseTextarea.vue';
 
 interface NoteRow {
     id: number;
@@ -145,16 +151,16 @@ function visit(overrides: Record<string, string>) {
     );
 }
 
-function filterStatus(event: Event) {
-    visit({ status: (event.target as HTMLSelectElement).value, page: '1' });
+function filterStatus(value: string) {
+    visit({ status: value, page: '1' });
 }
 
-function filterKind(event: Event) {
-    visit({ kind: (event.target as HTMLSelectElement).value, page: '1' });
+function filterKind(value: string) {
+    visit({ kind: value, page: '1' });
 }
 
-function filterEmployee(event: Event) {
-    visit({ employee_id: (event.target as HTMLSelectElement).value, page: '1' });
+function filterEmployee(value: string) {
+    visit({ employee_id: value, page: '1' });
 }
 
 function changePage(page: number) {
@@ -166,6 +172,17 @@ function goToDetail(id: number) {
 }
 
 const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1);
+
+const statusOptions = computed(() => [
+    { value: '', label: 'Semua status' },
+    ...props.statuses.map((status) => ({ value: status, label: statusLabel(status) })),
+]);
+const kindOptions = computed(() => props.kinds.map((kind) => ({ value: kind, label: kindLabel(kind) })));
+const kindFilterOptions = computed(() => [{ value: '', label: 'Semua jenis' }, ...kindOptions.value]);
+const employeeOptions = computed(() => [
+    { value: '0', label: 'Semua karyawan' },
+    ...props.employees.map((employee) => ({ value: String(employee.id), label: employee.name })),
+]);
 </script>
 
 <template>
@@ -179,47 +196,29 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-                <select
-                    :value="status_filter"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                    @change="filterStatus"
-                >
-                    <option value="">Semua status</option>
-                    <option v-for="status in statuses" :key="status" :value="status">
-                        {{ statusLabel(status) }}
-                    </option>
-                </select>
+                <SelectMenu
+                    :model-value="status_filter"
+                    @update:model-value="filterStatus"
+                    :options="statusOptions"
+                    variant="filter"
+                />
 
-                <select
-                    :value="kind_filter"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                    @change="filterKind"
-                >
-                    <option value="">Semua jenis</option>
-                    <option v-for="kind in kinds" :key="kind" :value="kind">
-                        {{ kindLabel(kind) }}
-                    </option>
-                </select>
+                <SelectMenu
+                    :model-value="kind_filter"
+                    @update:model-value="filterKind"
+                    :options="kindFilterOptions"
+                    variant="filter"
+                />
 
-                <select
+                <SelectMenu
                     v-if="can_manage"
-                    :value="String(employee_id)"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                    @change="filterEmployee"
-                >
-                    <option value="0">Semua karyawan</option>
-                    <option v-for="employee in employees" :key="employee.id" :value="String(employee.id)">
-                        {{ employee.name }}
-                    </option>
-                </select>
+                    :model-value="String(employee_id)"
+                    @update:model-value="filterEmployee"
+                    :options="employeeOptions"
+                    variant="filter"
+                />
 
-                <button
-                    type="button"
-                    class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500"
-                    @click="openModal"
-                >
-                    Tambah Catatan
-                </button>
+                <button type="button" class="ui-btn ui-btn-primary" @click="openModal">Tambah Catatan</button>
             </div>
         </div>
 
@@ -227,30 +226,26 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
             {{ messages[0] }}
         </p>
 
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
+        <div class="ui-card overflow-hidden">
             <div class="overflow-x-auto">
-                <table class="w-full text-xs">
-                    <thead
-                        class="bg-zinc-50 text-left font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                    >
+                <table class="w-full text-sm">
+                    <thead class="ui-thead">
                         <tr>
-                            <th class="px-2 py-1.5">Tanggal</th>
-                            <th class="px-2 py-1.5">Jenis</th>
-                            <th class="px-2 py-1.5">Judul</th>
-                            <th class="px-2 py-1.5">Detail</th>
-                            <th v-if="can_manage" class="px-2 py-1.5">Karyawan</th>
-                            <th class="px-2 py-1.5">Status</th>
-                            <th class="whitespace-nowrap px-2 py-1.5">Aksi</th>
+                            <th class="px-4 py-3">Tanggal</th>
+                            <th class="px-4 py-3">Jenis</th>
+                            <th class="px-4 py-3">Judul</th>
+                            <th class="px-4 py-3">Detail</th>
+                            <th v-if="can_manage" class="px-4 py-3">Karyawan</th>
+                            <th class="px-4 py-3">Status</th>
+                            <th class="whitespace-nowrap px-4 py-3">Aksi</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                         <tr v-for="note in notes" :key="note.id" class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ formatDate(note.occurred_at) }}
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-4 py-3">
                                 <span
                                     class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
                                 >
@@ -258,30 +253,27 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                                 </span>
                             </td>
                             <td
-                                class="px-2 py-1.5 font-medium text-zinc-900 dark:text-zinc-100 max-w-[12rem] truncate"
+                                class="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100 max-w-[12rem] truncate"
                                 :title="note.title"
                             >
                                 {{ note.title }}
                             </td>
                             <td
-                                class="max-w-[20rem] px-2 py-1.5 text-zinc-700 dark:text-zinc-300 line-clamp-2"
+                                class="max-w-[20rem] px-4 py-3 text-zinc-700 dark:text-zinc-300 line-clamp-2"
                                 :title="note.detail"
                             >
                                 {{ note.detail }}
                             </td>
-                            <td
-                                v-if="can_manage"
-                                class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400"
-                            >
+                            <td v-if="can_manage" class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ note.employee_name }}
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-4 py-3">
                                 <span :class="statusBadgeClass(note.status)">{{ statusLabel(note.status) }}</span>
                             </td>
-                            <td class="whitespace-nowrap px-2 py-1.5 text-right">
+                            <td class="whitespace-nowrap px-4 py-3 text-right">
                                 <button
                                     type="button"
-                                    class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                                    class="ui-btn ui-btn-sm ui-btn-secondary"
                                     @click="goToDetail(note.id)"
                                 >
                                     Detail
@@ -309,7 +301,7 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                         type="button"
                         :disabled="page === 1"
                         @click="changePage(page - 1)"
-                        class="rounded border border-zinc-300 px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700"
+                        class="ui-btn ui-btn-sm ui-btn-secondary"
                     >
                         Sebelumnya
                     </button>
@@ -317,7 +309,7 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
                         type="button"
                         :disabled="page === totalPages"
                         @click="changePage(page + 1)"
-                        class="rounded border border-zinc-300 px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700"
+                        class="ui-btn ui-btn-sm ui-btn-secondary"
                     >
                         Selanjutnya
                     </button>
@@ -326,114 +318,48 @@ const totalPages = computed(() => Math.ceil(props.total / props.page_size) || 1)
         </div>
 
         <!-- Modal Create -->
-        <Teleport to="body">
-            <div v-if="showModal" class="fixed inset-0 z-50 overflow-y-auto">
-                <div class="flex min-h-full items-center justify-center p-4">
-                    <div class="fixed inset-0 bg-black/50 transition-opacity" @click="closeModal" />
-                    <div class="relative w-full max-w-2xl rounded-lg bg-white shadow-xl dark:bg-zinc-900">
-                        <div
-                            class="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800"
-                        >
-                            <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Tambah Catatan</h2>
-                            <button
-                                type="button"
-                                class="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                                @click="closeModal"
-                            >
-                                ✕
-                            </button>
-                        </div>
+        <BaseDialog :open="showModal" title="Tambah Catatan" size="lg" @close="closeModal">
+            <form class="space-y-4" @submit.prevent="submit">
+                <p v-for="(messages, field) in errors" :key="field" class="text-sm text-red-600 dark:text-red-400">
+                    {{ messages[0] }}
+                </p>
 
-                        <form class="p-4 space-y-4" @submit.prevent="submit">
-                            <p
-                                v-for="(messages, field) in errors"
-                                :key="field"
-                                class="text-sm text-red-600 dark:text-red-400"
-                            >
-                                {{ messages[0] }}
-                            </p>
+                <FormField label="Jenis" required :error="errors.kind">
+                    <SelectMenu v-model="form.kind" required :options="kindOptions" placeholder="Pilih jenis" />
+                </FormField>
 
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Jenis <span class="text-red-500">*</span>
-                                <select
-                                    v-model="form.kind"
-                                    required
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                >
-                                    <option value="" disabled>Pilih jenis</option>
-                                    <option v-for="kind in props.kinds" :key="kind" :value="kind">
-                                        {{ kindLabel(kind) }}
-                                    </option>
-                                </select>
-                                <span v-if="errors.kind" class="text-red-600 dark:text-red-400">{{
-                                    errors.kind[0]
-                                }}</span>
-                            </label>
+                <FormField label="Judul" required :error="errors.title">
+                    <BaseInput
+                        v-model="form.title"
+                        type="text"
+                        required
+                        maxlength="200"
+                        placeholder="Judul singkat catatan"
+                    />
+                </FormField>
 
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Judul <span class="text-red-500">*</span>
-                                <input
-                                    v-model="form.title"
-                                    type="text"
-                                    required
-                                    maxlength="200"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    placeholder="Judul singkat catatan"
-                                />
-                                <span v-if="errors.title" class="text-red-600 dark:text-red-400">{{
-                                    errors.title[0]
-                                }}</span>
-                            </label>
+                <FormField label="Detail" required :error="errors.detail">
+                    <BaseTextarea
+                        v-model="form.detail"
+                        rows="4"
+                        required
+                        minlength="3"
+                        maxlength="5000"
+                        placeholder="Deskripsi lengkap kegiatan..."
+                    />
+                </FormField>
 
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Detail <span class="text-red-500">*</span>
-                                <textarea
-                                    v-model="form.detail"
-                                    rows="4"
-                                    required
-                                    minlength="3"
-                                    maxlength="5000"
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                    placeholder="Deskripsi lengkap kegiatan..."
-                                />
-                                <span v-if="errors.detail" class="text-red-600 dark:text-red-400">{{
-                                    errors.detail[0]
-                                }}</span>
-                            </label>
+                <FormField label="Tanggal" required :error="errors.occurred_at">
+                    <DateInput v-model="form.occurred_at" required />
+                </FormField>
 
-                            <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                Tanggal <span class="text-red-500">*</span>
-                                <input
-                                    v-model="form.occurred_at"
-                                    type="date"
-                                    required
-                                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                                />
-                                <span v-if="errors.occurred_at" class="text-red-600 dark:text-red-400">{{
-                                    errors.occurred_at[0]
-                                }}</span>
-                            </label>
-
-                            <div class="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-                                <button
-                                    type="button"
-                                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                                    @click="closeModal"
-                                >
-                                    Batal
-                                </button>
-                                <button
-                                    type="submit"
-                                    class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-                                    :disabled="processing"
-                                >
-                                    {{ processing ? 'Menyimpan…' : 'Simpan' }}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" class="ui-btn ui-btn-secondary" @click="closeModal">Batal</button>
+                    <button type="submit" class="ui-btn ui-btn-primary" :disabled="processing">
+                        {{ processing ? 'Menyimpan…' : 'Simpan' }}
+                    </button>
                 </div>
-            </div>
-        </Teleport>
+            </form>
+        </BaseDialog>
     </div>
 </template>

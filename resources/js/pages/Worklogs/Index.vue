@@ -12,6 +12,7 @@ import {
     worklogStatusLabel,
     type WorklogEntryRow,
 } from '@/components/worklogs/worklog';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
 
 interface EmployeeOption {
     id: number;
@@ -59,12 +60,12 @@ function visit(overrides: Record<string, string>) {
     );
 }
 
-function filterStatus(event: Event) {
-    visit({ status: (event.target as HTMLSelectElement).value });
+function filterStatus(value: string) {
+    visit({ status: value });
 }
 
-function filterEmployee(event: Event) {
-    visit({ employee: (event.target as HTMLSelectElement).value });
+function filterEmployee(value: string) {
+    visit({ employee: value });
 }
 
 function flush() {
@@ -84,6 +85,14 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
         },
     );
 }
+
+const statusOptions = computed(() => [
+    { value: '', label: 'Semua status' },
+    ...props.statuses.map((status) => ({ value: status, label: worklogStatusLabel(status) })),
+]);
+const employeeOptions = computed(() =>
+    props.employees.map((employee) => ({ value: String(employee.id), label: employee.name })),
+);
 </script>
 
 <template>
@@ -99,31 +108,24 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-                <select
-                    :value="status_filter"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                    @change="filterStatus"
-                >
-                    <option value="">Semua status</option>
-                    <option v-for="status in statuses" :key="status" :value="status">
-                        {{ worklogStatusLabel(status) }}
-                    </option>
-                </select>
+                <SelectMenu
+                    :model-value="status_filter"
+                    @update:model-value="filterStatus"
+                    :options="statusOptions"
+                    variant="filter"
+                />
 
-                <select
+                <SelectMenu
                     v-if="can_view_team"
-                    :value="String(employee_id)"
-                    class="rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                    @change="filterEmployee"
-                >
-                    <option v-for="employee in employees" :key="employee.id" :value="String(employee.id)">
-                        {{ employee.name }}
-                    </option>
-                </select>
+                    :model-value="String(employee_id)"
+                    @update:model-value="filterEmployee"
+                    :options="employeeOptions"
+                    variant="filter"
+                />
 
                 <button
                     type="button"
-                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    class="ui-btn ui-btn-secondary"
                     :disabled="!canFlush"
                     :title="session_ready ? 'Kirim semua antrean' : 'Sesi TaskMgr kedaluwarsa — masuk ulang dulu'"
                     @click="flush"
@@ -135,38 +137,34 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
 
         <p
             v-if="!session_ready"
-            class="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+            class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
         >
             Sesi TaskMgr tidak ada atau sudah kedaluwarsa. Antrean tetap tersimpan; masuk ulang untuk mengirimnya.
         </p>
 
         <p v-if="errors.resolution" class="text-sm text-red-600 dark:text-red-400">{{ errors.resolution[0] }}</p>
 
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
+        <div class="ui-card overflow-hidden">
             <div class="overflow-x-auto">
-                <table class="w-full text-xs">
-                    <thead
-                        class="bg-zinc-50 text-left font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                    >
+                <table class="w-full text-sm">
+                    <thead class="ui-thead">
                         <tr>
-                            <th class="px-2 py-1.5">Tanggal</th>
-                            <th class="px-2 py-1.5">Task</th>
-                            <th v-if="can_view_team" class="px-2 py-1.5">Karyawan</th>
-                            <th class="px-2 py-1.5">Jam</th>
-                            <th class="px-2 py-1.5">Deskripsi</th>
-                            <th class="px-2 py-1.5">Status</th>
-                            <th class="px-2 py-1.5">Percobaan</th>
-                            <th class="px-2 py-1.5">Aksi</th>
+                            <th class="px-4 py-3">Tanggal</th>
+                            <th class="px-4 py-3">Task</th>
+                            <th v-if="can_view_team" class="px-4 py-3">Karyawan</th>
+                            <th class="px-4 py-3">Jam</th>
+                            <th class="px-4 py-3">Deskripsi</th>
+                            <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3">Percobaan</th>
+                            <th class="px-4 py-3">Aksi</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                         <tr v-for="entry in entries" :key="entry.id">
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ entry.work_date }}
                             </td>
-                            <td class="max-w-xs px-2 py-1.5">
+                            <td class="max-w-xs px-4 py-3">
                                 <div class="truncate text-zinc-900 dark:text-zinc-100" :title="entry.task_title ?? ''">
                                     {{ entry.task_title ?? '—' }}
                                 </div>
@@ -176,20 +174,17 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
                             </td>
                             <td
                                 v-if="can_view_team"
-                                class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400"
+                                class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400"
                             >
                                 {{ employeeName(entry.employee_id) }}
                             </td>
-                            <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">
+                            <td class="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">
                                 {{ hoursText(entry.hours) }}
                             </td>
-                            <td
-                                class="max-w-sm px-2 py-1.5 text-zinc-700 dark:text-zinc-300"
-                                :title="entry.description"
-                            >
+                            <td class="max-w-sm px-4 py-3 text-zinc-700 dark:text-zinc-300" :title="entry.description">
                                 <span class="line-clamp-2">{{ entry.description }}</span>
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-4 py-3">
                                 <span
                                     class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
                                     :class="worklogStatusClass(entry.status)"
@@ -203,13 +198,13 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
                                     Terkirim {{ entry.sent_at }}
                                 </p>
                             </td>
-                            <td class="px-2 py-1.5 text-zinc-600 dark:text-zinc-400">{{ entry.attempts }}</td>
-                            <td class="whitespace-nowrap px-2 py-1.5">
+                            <td class="px-4 py-3 text-zinc-600 dark:text-zinc-400">{{ entry.attempts }}</td>
+                            <td class="whitespace-nowrap px-4 py-3">
                                 <div class="flex gap-1">
                                     <button
                                         v-if="needsDecision(entry.status)"
                                         type="button"
-                                        class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                                        class="ui-btn ui-btn-sm ui-btn-secondary"
                                         @click="resolveEntry(entry, 'already_exists')"
                                     >
                                         Sudah ada
@@ -217,7 +212,7 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
                                     <button
                                         v-if="canResend(entry.status)"
                                         type="button"
-                                        class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                                        class="ui-btn ui-btn-sm ui-btn-secondary"
                                         :disabled="entry.employee_id === viewerId && !session_ready"
                                         :title="
                                             entry.employee_id === viewerId
@@ -231,7 +226,7 @@ function resolveEntry(entry: WorklogEntryRow, resolution: 'already_exists' | 're
                                     <a
                                         v-if="canEdit(entry)"
                                         :href="`/worklogs/${entry.id}/edit`"
-                                        class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                                        class="ui-btn ui-btn-sm ui-btn-secondary"
                                     >
                                         Edit
                                     </a>

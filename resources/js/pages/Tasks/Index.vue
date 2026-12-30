@@ -20,6 +20,7 @@ import {
 } from '@/components/tasks/filters';
 import { flattenTaskTree } from '@/components/tasks/tree';
 import MarkdownText from '@/components/ui/MarkdownText.vue';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
 
 interface TaskRow {
     id: number;
@@ -155,7 +156,7 @@ const showWorklog = ref(false);
 const showAddToPlan = ref(false);
 const showAssign = ref(false);
 const assignTargetId = ref<number | null>(null);
-const assignSelect = ref<HTMLSelectElement | null>(null);
+const assignSelect = ref<{ focus: () => void } | null>(null);
 const syncing = ref(false);
 
 async function syncFilteredProducts(): Promise<void> {
@@ -405,7 +406,8 @@ function formatDateTime(value: string | null): string {
     return value ? dateTime.format(new Date(value)) : '-';
 }
 
-const actionButtonBase = 'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium';
+const actionButtonBase =
+    'inline-flex min-h-9 items-center gap-1.5 rounded-full border px-4 text-sm font-medium transition-colors';
 
 /** Names come from the users mirror; the id is only a last resort so an owner is never shown as empty. */
 const takenByName = computed(
@@ -446,6 +448,10 @@ const dateRows = computed(() => {
 function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') closeTask();
 }
+
+const employeeOptions = computed(() =>
+    props.employees.map((employee) => ({ value: employee.id, label: employee.name })),
+);
 </script>
 
 <template>
@@ -459,17 +465,12 @@ function handleKeydown(event: KeyboardEvent) {
             </div>
 
             <div class="flex items-center gap-2">
-                <a
-                    :href="exportUrl"
-                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                >
-                    Ekspor TSV
-                </a>
+                <a :href="exportUrl" class="ui-btn ui-btn-secondary"> Ekspor TSV </a>
                 <button
                     v-if="props.can_sync_products && filterState.product.length > 0"
                     type="button"
                     :disabled="syncing"
-                    class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    class="ui-btn ui-btn-primary"
                     @click="syncFilteredProducts"
                 >
                     <span v-if="syncing">Sinkronisasi...</span>
@@ -480,32 +481,28 @@ function handleKeydown(event: KeyboardEvent) {
 
         <TaskFilterBar :filters="filterState" :options="options" base-url="/tasks" mode="url" />
 
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
+        <div class="ui-card overflow-hidden">
             <div class="overflow-x-auto">
-                <table class="w-full text-xs">
-                    <thead
-                        class="bg-zinc-50 text-left font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                    >
+                <table class="w-full text-sm">
+                    <thead class="ui-thead">
                         <tr>
-                            <th class="px-2 py-1.5">Status</th>
-                            <th class="px-2 py-1.5">Task ID</th>
-                            <th class="px-2 py-1.5">Parent</th>
-                            <th class="px-2 py-1.5">Judul</th>
-                            <th class="px-2 py-1.5">Assignee</th>
-                            <th class="px-2 py-1.5">Pelapor</th>
-                            <th class="px-2 py-1.5">Dilaporkan</th>
-                            <th class="px-2 py-1.5">Dev Done</th>
-                            <th class="px-2 py-1.5">QC Done</th>
+                            <th class="px-3 py-2.5">Status</th>
+                            <th class="px-3 py-2.5">Task ID</th>
+                            <th class="px-3 py-2.5">Parent</th>
+                            <th class="px-3 py-2.5">Judul</th>
+                            <th class="px-3 py-2.5">Assignee</th>
+                            <th class="px-3 py-2.5">Pelapor</th>
+                            <th class="px-3 py-2.5">Dilaporkan</th>
+                            <th class="px-3 py-2.5">Dev Done</th>
+                            <th class="px-3 py-2.5">QC Done</th>
                             <th
-                                class="sticky right-0 z-10 bg-zinc-50 px-2 py-1.5 shadow-[-1px_0_0_0_theme(colors.zinc.200)] dark:bg-zinc-800 dark:shadow-[-1px_0_0_0_theme(colors.zinc.700)]"
+                                class="sticky right-0 z-10 bg-zinc-50 px-3 py-2.5 shadow-[-1px_0_0_0_theme(colors.zinc.200)] dark:bg-zinc-800 dark:shadow-[-1px_0_0_0_theme(colors.zinc.700)]"
                             >
                                 Aksi
                             </th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                         <tr
                             v-for="task in flatTaskTree"
                             :key="task.id"
@@ -513,7 +510,7 @@ function handleKeydown(event: KeyboardEvent) {
                             :class="isSelected(task) ? 'bg-indigo-50 dark:bg-indigo-950' : ''"
                             @click="openTask(task)"
                         >
-                            <td class="px-2 py-1.5">
+                            <td class="px-3 py-2.5">
                                 <span
                                     class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
                                     :class="statusBadgeClass(task.status)"
@@ -524,16 +521,16 @@ function handleKeydown(event: KeyboardEvent) {
                                 </span>
                             </td>
                             <td
-                                class="px-2 py-1.5 font-mono text-zinc-700 dark:text-zinc-300"
+                                class="px-3 py-2.5 font-mono text-zinc-700 dark:text-zinc-300"
                                 :style="{ paddingLeft: `${(task._depth || 0) * 16 + 8}px` }"
                             >
                                 {{ task.external_id }}
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-3 py-2.5">
                                 <button
                                     v-if="task.parent_external_id"
                                     type="button"
-                                    class="font-mono text-xs text-indigo-600 hover:text-indigo-900 dark:text-indigo-400"
+                                    class="font-mono text-xs text-indigo-600 hover:text-indigo-800 dark:text-indigo-400"
                                     :title="`Buka parent ${task.parent_external_id}`"
                                     @click.stop="openParent(task.parent_external_id)"
                                 >
@@ -542,7 +539,7 @@ function handleKeydown(event: KeyboardEvent) {
                                 <span v-else class="text-zinc-300 dark:text-zinc-600">—</span>
                             </td>
                             <td
-                                class="max-w-sm truncate px-2 py-1.5 text-zinc-900 dark:text-zinc-100"
+                                class="max-w-sm truncate px-3 py-2.5 text-zinc-900 dark:text-zinc-100"
                                 :title="task.title"
                                 :style="{ paddingLeft: `${(task._depth || 0) * 16 + 8}px` }"
                             >
@@ -562,7 +559,7 @@ function handleKeydown(event: KeyboardEvent) {
                                     </span>
                                 </div>
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-3 py-2.5">
                                 <div class="flex items-center gap-1.5">
                                     <span
                                         v-if="task.taken_by_user_id || task.pre_assigned_user_id"
@@ -572,20 +569,20 @@ function handleKeydown(event: KeyboardEvent) {
                                     <span class="text-zinc-700 dark:text-zinc-300">{{ task.assignee_name }}</span>
                                 </div>
                             </td>
-                            <td class="px-2 py-1.5 text-zinc-700 dark:text-zinc-300">
+                            <td class="px-3 py-2.5 text-zinc-700 dark:text-zinc-300">
                                 {{ task.reported_by_name }}
                             </td>
-                            <td class="px-2 py-1.5 text-zinc-500">
+                            <td class="px-3 py-2.5 text-zinc-500">
                                 {{ formatDate(task.reported_at ?? task.created_at) }}
                             </td>
-                            <td class="px-2 py-1.5 text-zinc-500">
+                            <td class="px-3 py-2.5 text-zinc-500">
                                 {{ formatDate(task.dev_done_at) }}
                             </td>
-                            <td class="px-2 py-1.5 text-zinc-500">
+                            <td class="px-3 py-2.5 text-zinc-500">
                                 {{ formatDate(task.qc_done_at) }}
                             </td>
                             <td
-                                class="sticky right-0 z-10 whitespace-nowrap px-2 py-1.5 border-l border-zinc-200 dark:border-zinc-700"
+                                class="sticky right-0 z-10 whitespace-nowrap px-3 py-2.5 border-l border-zinc-200 dark:border-zinc-700"
                                 :class="
                                     isSelected(task)
                                         ? 'bg-indigo-50 dark:bg-indigo-950'
@@ -595,7 +592,7 @@ function handleKeydown(event: KeyboardEvent) {
                                 <div class="flex items-center gap-1">
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        class="group/tip relative inline-flex h-8 w-8 items-center justify-center rounded-full border"
                                         :class="taskActionClass.take"
                                         aria-label="Ambil task"
                                         v-if="canTake(task)"
@@ -616,13 +613,13 @@ function handleKeydown(event: KeyboardEvent) {
                                             <path d="M19 8v6M22 11h-6" />
                                         </svg>
                                         <span
-                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded-lg bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
                                             >Ambil task</span
                                         >
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        class="group/tip relative inline-flex h-8 w-8 items-center justify-center rounded-full border"
                                         :class="taskActionClass.takeover"
                                         :aria-label="`Ambil alih dari ${takerLabel(task)}`"
                                         v-if="canTakeOver(task)"
@@ -644,13 +641,13 @@ function handleKeydown(event: KeyboardEvent) {
                                             <path d="M21 13v1a4 4 0 0 1-4 4H3" />
                                         </svg>
                                         <span
-                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded-lg bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
                                             >{{ `Ambil alih dari ${takerLabel(task)}` }}</span
                                         >
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        class="group/tip relative inline-flex h-8 w-8 items-center justify-center rounded-full border"
                                         :class="taskActionClass.assign"
                                         aria-label="Tugaskan ke..."
                                         v-if="canAssign(task)"
@@ -671,13 +668,13 @@ function handleKeydown(event: KeyboardEvent) {
                                             <path d="M19 8v6M22 11h-6" />
                                         </svg>
                                         <span
-                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded-lg bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
                                             >Tugaskan ke...</span
                                         >
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        class="group/tip relative inline-flex h-8 w-8 items-center justify-center rounded-full border"
                                         :class="taskActionClass.devDone"
                                         aria-label="Dev Done"
                                         v-if="canDevDone(task)"
@@ -696,13 +693,13 @@ function handleKeydown(event: KeyboardEvent) {
                                             <path d="M20 6 9 17l-5-5" />
                                         </svg>
                                         <span
-                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded-lg bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
                                             >Dev Done</span
                                         >
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        class="group/tip relative inline-flex h-8 w-8 items-center justify-center rounded-full border"
                                         :class="taskActionClass.worklog"
                                         aria-label="Worklog"
                                         @click.stop="rowAction(task, 'worklog')"
@@ -721,13 +718,13 @@ function handleKeydown(event: KeyboardEvent) {
                                             <path d="M12 7v5l3 2" />
                                         </svg>
                                         <span
-                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded-lg bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
                                             >Worklog</span
                                         >
                                     </button>
                                     <button
                                         type="button"
-                                        class="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded border"
+                                        class="group/tip relative inline-flex h-8 w-8 items-center justify-center rounded-full border"
                                         :class="taskActionClass.plan"
                                         aria-label="Tambah ke Plan"
                                         v-if="can_add_to_plan"
@@ -747,7 +744,7 @@ function handleKeydown(event: KeyboardEvent) {
                                             <path d="M16 2v4M8 2v4M3 10h18M12 14v4M10 16h4" />
                                         </svg>
                                         <span
-                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
+                                            class="pointer-events-none absolute bottom-full right-0 z-30 mb-1 hidden whitespace-nowrap rounded-lg bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white shadow group-hover/tip:block group-focus-visible/tip:block dark:bg-zinc-100 dark:text-zinc-900"
                                             >Tambah ke Plan</span
                                         >
                                     </button>
@@ -764,8 +761,8 @@ function handleKeydown(event: KeyboardEvent) {
             </div>
         </div>
 
-        <div v-if="selectedTask" class="fixed inset-0 z-40 flex justify-end bg-zinc-900/30" @click.self="closeTask">
-            <aside class="h-full w-full max-w-md overflow-y-auto bg-white p-5 shadow-xl dark:bg-zinc-900">
+        <div v-if="selectedTask" class="fixed inset-0 z-40 flex justify-end bg-zinc-950/50" @click.self="closeTask">
+            <aside class="ui-dialog h-full w-full max-w-md rounded-r-none overflow-y-auto p-5">
                 <div class="flex items-start justify-between gap-3">
                     <div>
                         <p class="font-mono text-xs text-zinc-500">
@@ -804,7 +801,7 @@ function handleKeydown(event: KeyboardEvent) {
                     <button
                         v-if="selectedTask.parent_external_id"
                         type="button"
-                        class="font-mono text-xs text-indigo-600 hover:text-indigo-900 dark:text-indigo-400"
+                        class="font-mono text-xs text-indigo-600 hover:text-indigo-800 dark:text-indigo-400"
                         @click="openParent(selectedTask.parent_external_id)"
                     >
                         ↳ {{ selectedTask.parent_external_id }}
@@ -979,7 +976,7 @@ function handleKeydown(event: KeyboardEvent) {
                             rel="noopener noreferrer"
                             :class="[
                                 actionButtonBase,
-                                'border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800',
+                                'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800',
                             ]"
                         >
                             Buka di TaskManager
@@ -988,27 +985,25 @@ function handleKeydown(event: KeyboardEvent) {
 
                     <div
                         v-if="canAssign(selectedTask)"
-                        class="mt-3 rounded-md border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900 dark:bg-indigo-950/30"
+                        class="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900 dark:bg-indigo-950/30"
                         :class="showAssign ? 'ring-2 ring-indigo-400' : ''"
                     >
                         <label for="assign-employee" class="text-xs font-medium text-indigo-700 dark:text-indigo-300">
                             Tugaskan ke developer
                         </label>
                         <div class="mt-1 flex items-center gap-2">
-                            <select
-                                id="assign-employee"
-                                ref="assignSelect"
-                                v-model.number="assignTargetId"
-                                class="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                            >
-                                <option :value="null" disabled>Pilih developer</option>
-                                <option v-for="employee in employees" :key="employee.id" :value="employee.id">
-                                    {{ employee.name }}
-                                </option>
-                            </select>
+                            <div class="min-w-0 flex-1">
+                                <SelectMenu
+                                    id="assign-employee"
+                                    ref="assignSelect"
+                                    v-model="assignTargetId"
+                                    :options="employeeOptions"
+                                    placeholder="Pilih developer"
+                                />
+                            </div>
                             <button
                                 type="button"
-                                class="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 dark:hover:bg-indigo-900"
+                                class="ui-btn ui-btn-primary"
                                 :disabled="assignTargetId === null"
                                 @click="submitAssign(selectedTask)"
                             >
@@ -1019,7 +1014,7 @@ function handleKeydown(event: KeyboardEvent) {
 
                     <p
                         v-if="queuedActionFor(selectedTask.id)"
-                        class="mt-3 inline-flex flex-wrap items-start gap-1.5 rounded-md px-2 py-1 text-xs font-medium"
+                        class="mt-3 inline-flex flex-wrap items-start gap-1.5 rounded-xl px-2 py-1 text-xs font-medium"
                         :class="
                             queuedActionFor(selectedTask.id)!.status === 'failed'
                                 ? 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400'
@@ -1076,13 +1071,13 @@ function handleKeydown(event: KeyboardEvent) {
                     </div>
                     <div
                         v-else-if="detailStale"
-                        class="rounded-md bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                        class="rounded-xl bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
                     >
                         {{ detailStale }}
                     </div>
                     <div
                         v-else-if="detailError"
-                        class="rounded-md bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+                        class="rounded-xl bg-amber-50 p-3 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
                     >
                         {{ detailError }}
                     </div>
@@ -1145,7 +1140,7 @@ function handleKeydown(event: KeyboardEvent) {
                                 <span
                                     v-for="tag in detail.tags"
                                     :key="tag"
-                                    class="inline-flex items-center rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                                    class="inline-flex items-center rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
                                 >
                                     {{ tag }}
                                 </span>
@@ -1160,7 +1155,7 @@ function handleKeydown(event: KeyboardEvent) {
                                         :href="link.url"
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        class="text-sm text-indigo-600 underline hover:text-indigo-900 dark:text-indigo-400"
+                                        class="text-sm text-indigo-600 underline hover:text-indigo-800 dark:text-indigo-400"
                                         >{{ link.label }}</a
                                     >
                                 </li>
@@ -1175,7 +1170,7 @@ function handleKeydown(event: KeyboardEvent) {
                                         :href="link.url"
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        class="text-sm text-indigo-600 underline hover:text-indigo-900 dark:text-indigo-400"
+                                        class="text-sm text-indigo-600 underline hover:text-indigo-800 dark:text-indigo-400"
                                         >🎥 {{ link.label }}</a
                                     >
                                 </li>
@@ -1204,7 +1199,7 @@ function handleKeydown(event: KeyboardEvent) {
                                 <div
                                     v-for="msg in discussion"
                                     :key="msg.id"
-                                    class="p-2 rounded bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700"
+                                    class="p-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700"
                                 >
                                     <div class="flex items-center justify-between gap-2 mb-1">
                                         <span class="font-medium text-sm text-zinc-900 dark:text-zinc-100">{{

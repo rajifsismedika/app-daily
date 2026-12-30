@@ -3,6 +3,10 @@ import { computed, reactive, ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 
 import TaskEstimatePanel from '@/components/tasks/TaskEstimatePanel.vue';
+import DateInput from '@/components/ui/DateInput.vue';
+import SelectMenu from '@/components/ui/SelectMenu.vue';
+import FormField from '@/components/ui/FormField.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
 
 interface PlanRow {
     id: number;
@@ -73,14 +77,12 @@ function query(overrides: Record<string, string> = {}): Record<string, string> {
 
 const exportUrl = computed(() => `/plans/export?${new URLSearchParams(query()).toString()}`);
 
-function changeWeek(event: Event) {
-    const value = (event.target as HTMLInputElement).value;
-    if (!value) return;
+function changeWeek(value: string) {
+    if (!value || value === props.week) return;
     router.get('/plans', query({ week: value }), { preserveScroll: true });
 }
 
-function changeEmployee(event: Event) {
-    const value = (event.target as HTMLSelectElement).value;
+function changeEmployee(value: string) {
     router.get('/plans', query({ employee: value }), { preserveScroll: true });
 }
 
@@ -218,11 +220,24 @@ function add() {
 function carryOver() {
     router.post('/plans/carry-over', { week: props.week, employee_id: props.employee_id }, { preserveScroll: true });
 }
+
+const employeeOptions = computed(() =>
+    props.employees.map((employee) => ({ value: String(employee.id), label: employee.name })),
+);
+const productOptions = computed(() =>
+    props.products.map((product) => ({ value: product.code, label: `${product.code} · ${product.name}` })),
+);
+
+/** Keeps the row's own product choosable after it left the product list. */
+function productOptionsFor(code: string) {
+    const known = productOptions.value.some((option) => option.value === code);
+    return known ? productOptions.value : [...productOptions.value, { value: code, label: code }];
+}
 </script>
 
 <template>
     <div class="flex flex-col gap-4">
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
             <div>
                 <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Plan POA</h1>
                 <p class="text-sm text-zinc-500 dark:text-zinc-400">
@@ -232,43 +247,24 @@ function carryOver() {
             </div>
 
             <div class="flex flex-wrap items-end gap-2">
-                <label class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Minggu
-                    <input
-                        :value="week"
-                        type="date"
-                        class="rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                        @change="changeWeek"
+                <FormField label="Minggu">
+                    <DateInput :model-value="week" variant="filter" class="w-40" @update:model-value="changeWeek" />
+                </FormField>
+
+                <FormField label="Karyawan" v-if="can_manage">
+                    <SelectMenu
+                        :model-value="String(employee_id)"
+                        @update:model-value="changeEmployee"
+                        :options="employeeOptions"
+                        variant="filter"
                     />
-                </label>
+                </FormField>
 
-                <label v-if="can_manage" class="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Karyawan
-                    <select
-                        :value="String(employee_id)"
-                        class="rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                        @change="changeEmployee"
-                    >
-                        <option v-for="employee in employees" :key="employee.id" :value="String(employee.id)">
-                            {{ employee.name }}
-                        </option>
-                    </select>
-                </label>
-
-                <button
-                    type="button"
-                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                    @click="carryOver"
-                >
+                <button type="button" class="ui-btn ui-btn-secondary" @click="carryOver">
                     Carry over dari minggu lalu
                 </button>
 
-                <a
-                    :href="exportUrl"
-                    class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                >
-                    Ekspor TSV
-                </a>
+                <a :href="exportUrl" class="ui-btn ui-btn-secondary"> Ekspor TSV </a>
             </div>
         </div>
 
@@ -276,69 +272,58 @@ function carryOver() {
             {{ messages[0] }}
         </p>
 
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
+        <div class="ui-card overflow-hidden">
             <div class="overflow-x-auto">
-                <table class="w-full text-xs">
-                    <thead
-                        class="bg-zinc-50 text-left font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                    >
+                <table class="w-full text-sm">
+                    <thead class="ui-thead">
                         <tr>
-                            <th class="px-2 py-1.5">Judul</th>
-                            <th class="px-2 py-1.5">Produk</th>
-                            <th class="px-2 py-1.5">Eksekusi</th>
-                            <th class="px-2 py-1.5">Prioritas</th>
-                            <th class="px-2 py-1.5">Status</th>
-                            <th class="px-2 py-1.5">Estimasi</th>
-                            <th class="px-2 py-1.5">Blocker</th>
-                            <th class="px-2 py-1.5">Selesai</th>
-                            <th class="px-2 py-1.5"></th>
+                            <th class="px-3 py-2.5">Judul</th>
+                            <th class="px-3 py-2.5">Produk</th>
+                            <th class="px-3 py-2.5">Eksekusi</th>
+                            <th class="px-3 py-2.5">Prioritas</th>
+                            <th class="px-3 py-2.5">Status</th>
+                            <th class="px-3 py-2.5">Estimasi</th>
+                            <th class="px-3 py-2.5">Blocker</th>
+                            <th class="px-3 py-2.5">Selesai</th>
+                            <th class="px-3 py-2.5"></th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                         <template v-for="row in plan" :key="row.id">
                             <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
-                                <td class="max-w-xs px-2 py-1.5">
-                                    <input
+                                <td class="max-w-xs px-3 py-2.5">
+                                    <BaseInput
                                         v-if="editing === row.id"
                                         v-model="form.title"
                                         type="text"
-                                        class="w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                        size="sm"
+                                        class="min-w-56"
                                     />
                                     <template v-else>
                                         <span class="text-zinc-900 dark:text-zinc-100">{{ row.title }}</span>
                                         <span
                                             v-if="row.carry_over"
-                                            class="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                                            class="ml-1 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
                                             title="Dibawa dari minggu lalu"
                                         >
                                             carry over
                                         </span>
                                         <span
                                             v-if="row.is_adhoc"
-                                            class="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300"
+                                            class="ml-1 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300"
                                         >
                                             adhoc
                                         </span>
                                     </template>
                                 </td>
-                                <td class="px-2 py-1.5">
-                                    <select
+                                <td class="px-3 py-2.5">
+                                    <SelectMenu
                                         v-if="editing === row.id"
                                         v-model="form.product_code"
-                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                    >
-                                        <option v-for="product in products" :key="product.code" :value="product.code">
-                                            {{ product.code }} · {{ product.name }}
-                                        </option>
-                                        <option
-                                            v-if="!products.some((product) => product.code === row.product_code)"
-                                            :value="row.product_code"
-                                        >
-                                            {{ row.product_code }}
-                                        </option>
-                                    </select>
+                                        :options="productOptionsFor(row.product_code)"
+                                        size="sm"
+                                        class="w-40"
+                                    />
                                     <span
                                         v-else
                                         class="font-mono text-zinc-700 dark:text-zinc-300"
@@ -347,47 +332,35 @@ function carryOver() {
                                         {{ row.product_code }}
                                     </span>
                                 </td>
-                                <td class="px-2 py-1.5">
-                                    <input
+                                <td class="px-3 py-2.5">
+                                    <DateInput
                                         v-if="editing === row.id"
                                         v-model="form.exec_date"
-                                        type="date"
-                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                        size="sm"
+                                        class="w-36"
                                     />
                                     <span v-else class="text-zinc-500">{{ row.exec_date ?? '—' }}</span>
                                 </td>
-                                <td class="px-2 py-1.5">
-                                    <select
+                                <td class="px-3 py-2.5">
+                                    <SelectMenu
                                         v-if="editing === row.id"
                                         v-model="form.priority"
-                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                    >
-                                        <option
-                                            v-for="option in priorityOptions"
-                                            :key="option.value"
-                                            :value="option.value"
-                                        >
-                                            {{ option.label }}
-                                        </option>
-                                    </select>
+                                        :options="priorityOptions"
+                                        size="sm"
+                                        class="w-28"
+                                    />
                                     <span v-else class="text-zinc-700 dark:text-zinc-300">{{
                                         priorityLabel(row.priority)
                                     }}</span>
                                 </td>
-                                <td class="px-2 py-1.5">
-                                    <select
+                                <td class="px-3 py-2.5">
+                                    <SelectMenu
                                         v-if="editing === row.id"
                                         v-model="form.status"
-                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                                    >
-                                        <option
-                                            v-for="option in statusOptions"
-                                            :key="option.value"
-                                            :value="option.value"
-                                        >
-                                            {{ option.label }}
-                                        </option>
-                                    </select>
+                                        :options="statusOptions"
+                                        size="sm"
+                                        class="w-36"
+                                    />
                                     <span
                                         v-else
                                         class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
@@ -396,7 +369,7 @@ function carryOver() {
                                         {{ statusLabel(row.status) }}
                                     </span>
                                 </td>
-                                <td class="whitespace-nowrap px-2 py-1.5">
+                                <td class="whitespace-nowrap px-3 py-2.5">
                                     <button
                                         v-if="row.task_external_id"
                                         type="button"
@@ -432,25 +405,26 @@ function carryOver() {
                                         >—</span
                                     >
                                 </td>
-                                <td class="max-w-[14rem] px-2 py-1.5">
-                                    <input
+                                <td class="max-w-[14rem] px-3 py-2.5">
+                                    <BaseInput
                                         v-if="editing === row.id"
                                         v-model="form.blocker"
                                         type="text"
-                                        class="w-full rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                        size="sm"
+                                        class="min-w-36"
                                     />
                                     <span v-else class="text-zinc-500">{{ row.blocker || '—' }}</span>
                                 </td>
-                                <td class="px-2 py-1.5">
-                                    <input
+                                <td class="px-3 py-2.5">
+                                    <DateInput
                                         v-if="editing === row.id"
                                         v-model="form.done_date"
-                                        type="date"
-                                        class="rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                        size="sm"
+                                        class="w-36"
                                     />
                                     <span v-else class="text-zinc-500">{{ row.done_date ?? '—' }}</span>
                                 </td>
-                                <td class="whitespace-nowrap px-2 py-1.5 text-right">
+                                <td class="whitespace-nowrap px-3 py-2.5 text-right">
                                     <template v-if="editing === row.id">
                                         <button
                                             type="button"
@@ -470,7 +444,7 @@ function carryOver() {
                                     <template v-else>
                                         <button
                                             type="button"
-                                            class="mr-2 font-medium text-indigo-600 hover:text-indigo-900"
+                                            class="mr-2 font-medium text-indigo-600 hover:text-indigo-800"
                                             @click="startEdit(row)"
                                         >
                                             Ubah
@@ -501,86 +475,52 @@ function carryOver() {
             </div>
         </div>
 
-        <div class="rounded-lg border border-zinc-200 bg-white p-3 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-            <p class="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">Tambah rencana</p>
-            <form class="flex flex-wrap items-end gap-2" @submit.prevent="add">
-                <label class="flex flex-col gap-1 text-xs text-zinc-500">
-                    Produk
-                    <select
+        <div class="ui-card p-4 sm:p-6">
+            <h2 class="mb-4 text-lg font-semibold text-zinc-900 dark:text-zinc-100">Tambah rencana</h2>
+            <form class="flex flex-wrap items-end gap-3" @submit.prevent="add">
+                <FormField label="Produk">
+                    <SelectMenu
                         v-model="draft.product_code"
                         required
-                        class="min-w-40 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                    >
-                        <option value="" disabled>Pilih produk</option>
-                        <option v-for="product in products" :key="product.code" :value="product.code">
-                            {{ product.code }} · {{ product.name }}
-                        </option>
-                    </select>
-                </label>
-                <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-zinc-500">
-                    Judul pekerjaan
-                    <input
-                        v-model="draft.title"
-                        type="text"
-                        required
-                        class="rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                        :options="productOptions"
+                        placeholder="Pilih produk"
+                        class="min-w-40"
                     />
-                </label>
-                <label class="flex flex-col gap-1 text-xs text-zinc-500">
-                    Eksekusi
-                    <input
-                        v-model="draft.exec_date"
-                        type="date"
-                        class="rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                    />
-                </label>
-                <label class="flex flex-col gap-1 text-xs text-zinc-500">
-                    Prioritas
-                    <select
-                        v-model="draft.priority"
-                        class="rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                    >
-                        <option v-for="option in priorityOptions" :key="option.value" :value="option.value">
-                            {{ option.label }}
-                        </option>
-                    </select>
-                </label>
-                <label class="flex items-center gap-1 text-xs text-zinc-500">
+                </FormField>
+                <FormField label="Judul pekerjaan" class="min-w-64 flex-1">
+                    <BaseInput v-model="draft.title" type="text" required />
+                </FormField>
+                <FormField label="Eksekusi">
+                    <DateInput v-model="draft.exec_date" class="w-40" />
+                </FormField>
+                <FormField label="Prioritas">
+                    <SelectMenu v-model="draft.priority" :options="priorityOptions" />
+                </FormField>
+                <label class="flex min-h-11 items-center gap-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">
                     <input v-model="draft.is_adhoc" type="checkbox" />
                     Adhoc
                 </label>
-                <button
-                    type="submit"
-                    class="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500"
-                >
-                    Tambah
-                </button>
+                <button type="submit" class="ui-btn ui-btn-primary">Tambah</button>
             </form>
         </div>
 
-        <div
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <p
-                class="border-b border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-medium uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800"
-            >
-                Selesai tak terencana
-            </p>
-            <table class="w-full text-xs">
-                <thead class="text-left font-medium uppercase tracking-wide text-zinc-500">
+        <div class="ui-card overflow-hidden">
+            <h2 class="px-3 pt-5 pb-2 text-lg font-semibold text-zinc-900 dark:text-zinc-100">Selesai tak terencana</h2>
+            <table class="w-full text-sm">
+                <thead class="ui-thead">
                     <tr>
-                        <th class="px-2 py-1.5">Task ID</th>
-                        <th class="px-2 py-1.5">Judul</th>
-                        <th class="px-2 py-1.5">Produk</th>
-                        <th class="px-2 py-1.5">Selesai</th>
+                        <th class="px-3 py-2.5">Task ID</th>
+                        <th class="px-3 py-2.5">Judul</th>
+                        <th class="px-3 py-2.5">Produk</th>
+                        <th class="px-3 py-2.5">Selesai</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
                     <tr v-for="task in unplanned_done" :key="task.external_id">
-                        <td class="px-2 py-1.5 font-mono text-zinc-700 dark:text-zinc-300">{{ task.external_id }}</td>
-                        <td class="px-2 py-1.5 text-zinc-900 dark:text-zinc-100">{{ task.title }}</td>
-                        <td class="px-2 py-1.5 font-mono text-zinc-700 dark:text-zinc-300">{{ task.product_code }}</td>
-                        <td class="px-2 py-1.5 text-zinc-500">{{ task.done_date }}</td>
+                        <td class="px-3 py-2.5 font-mono text-zinc-700 dark:text-zinc-300">{{ task.external_id }}</td>
+                        <td class="px-3 py-2.5 text-zinc-900 dark:text-zinc-100">{{ task.title }}</td>
+                        <td class="px-3 py-2.5 font-mono text-zinc-700 dark:text-zinc-300">{{ task.product_code }}</td>
+                        <td class="px-3 py-2.5 text-zinc-500">{{ task.done_date }}</td>
                     </tr>
                     <tr v-if="unplanned_done.length === 0">
                         <td colspan="4" class="px-2 py-6 text-center text-sm text-zinc-500">

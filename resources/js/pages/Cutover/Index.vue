@@ -32,7 +32,7 @@ const allReady = computed(() => props.items.length > 0 && readyCount.value === p
                 </p>
             </div>
             <span
-                class="rounded px-2 py-0.5 text-xs font-medium"
+                class="rounded-full px-2 py-0.5 text-xs font-medium"
                 :class="
                     allReady
                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
@@ -43,9 +43,9 @@ const allReady = computed(() => props.items.length > 0 && readyCount.value === p
             </span>
         </div>
 
-        <div class="overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800">
+        <div class="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
             <table class="w-full text-sm">
-                <thead class="bg-zinc-50 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400">
+                <thead class="ui-thead">
                     <tr>
                         <th class="px-2 py-1 text-left font-medium">Item</th>
                         <th class="px-2 py-1 text-left font-medium">Detail</th>
@@ -58,7 +58,7 @@ const allReady = computed(() => props.items.length > 0 && readyCount.value === p
                         <td class="px-2 py-1 text-zinc-500 dark:text-zinc-400">{{ item.detail }}</td>
                         <td class="px-2 py-1">
                             <span
-                                class="rounded px-1.5 py-0.5 text-xs font-medium"
+                                class="rounded-full px-1.5 py-0.5 text-xs font-medium"
                                 :class="
                                     item.ok
                                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
@@ -77,9 +77,9 @@ const allReady = computed(() => props.items.length > 0 && readyCount.value === p
             <article
                 v-for="(section, index) in guide"
                 :key="section.title"
-                class="rounded border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900"
+                class="rounded-xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900"
             >
-                <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
                     {{ index + 1 }}. {{ section.title }}
                 </h2>
                 <ol class="mt-2 list-decimal space-y-1 pl-5 text-sm text-zinc-600 dark:text-zinc-400">

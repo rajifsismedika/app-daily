@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { router } from '@inertiajs/vue3';
+import DateInput from '@/components/ui/DateInput.vue';
+import FormField from '@/components/ui/FormField.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
+import BaseTextarea from '@/components/ui/BaseTextarea.vue';
 
 const props = defineProps<{
     entry: {
@@ -44,9 +48,6 @@ function submit() {
 function goBack() {
     window.history.back();
 }
-
-const inputClass =
-    'rounded border border-zinc-300 bg-white px-3 py-2 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 focus:ring-2 focus:ring-zinc-500 focus:border-transparent';
 </script>
 
 <template>
@@ -66,60 +67,25 @@ const inputClass =
             </p>
         </div>
 
-        <div class="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+        <div class="ui-card p-6">
             <form @submit.prevent="submit" class="flex flex-col gap-4">
-                <label class="flex flex-col gap-1.5 text-sm text-zinc-600 dark:text-zinc-400">
-                    Tanggal
-                    <input v-model="form.work_date" type="date" required :class="inputClass" />
-                    <span v-if="errors.work_date" class="text-sm text-red-600 dark:text-red-400">
-                        {{ errors.work_date }}
-                    </span>
-                </label>
+                <FormField label="Tanggal" :error="errors.work_date">
+                    <DateInput v-model="form.work_date" required />
+                </FormField>
 
-                <label class="flex flex-col gap-1.5 text-sm text-zinc-600 dark:text-zinc-400">
-                    Jam
-                    <input
-                        v-model="form.hours"
-                        type="number"
-                        min="0.01"
-                        max="24"
-                        step="0.01"
-                        required
-                        :class="inputClass"
-                    />
-                    <span v-if="errors.hours" class="text-sm text-red-600 dark:text-red-400">
-                        {{ errors.hours }}
-                    </span>
-                </label>
+                <FormField label="Jam" :error="errors.hours">
+                    <BaseInput v-model="form.hours" type="number" min="0.01" max="24" step="0.01" required />
+                </FormField>
 
-                <label class="flex flex-col gap-1.5 text-sm text-zinc-600 dark:text-zinc-400">
-                    Deskripsi
-                    <textarea
-                        v-model="form.description"
-                        rows="4"
-                        :class="inputClass"
-                        placeholder="Apa yang dikerjakan?"
-                    />
-                    <span v-if="errors.description" class="text-sm text-red-600 dark:text-red-400">
-                        {{ errors.description }}
-                    </span>
-                </label>
+                <FormField label="Deskripsi" :error="errors.description">
+                    <BaseTextarea v-model="form.description" rows="4" placeholder="Apa yang dikerjakan?" />
+                </FormField>
 
                 <div class="flex gap-3 pt-2">
-                    <button
-                        type="submit"
-                        class="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-                        :disabled="processing"
-                    >
+                    <button type="submit" class="ui-btn ui-btn-primary" :disabled="processing">
                         {{ processing ? 'Menyimpan…' : 'Simpan perubahan' }}
                     </button>
-                    <button
-                        type="button"
-                        class="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
-                        @click="goBack"
-                    >
-                        Batal
-                    </button>
+                    <button type="button" class="ui-btn ui-btn-secondary" @click="goBack">Batal</button>
                 </div>
             </form>
         </div>

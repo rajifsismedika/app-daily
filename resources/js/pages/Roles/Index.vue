@@ -67,24 +67,18 @@ function isDirty(role: RoleRow): boolean {
 
         <div
             v-if="errors.permissions?.length"
-            class="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+            class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
         >
             {{ errors.permissions[0] }}
         </div>
 
-        <div
-            v-for="role in roles"
-            :key="role.id"
-            class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-        >
-            <div
-                class="flex items-center justify-between gap-4 border-b border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800"
-            >
+        <div v-for="role in roles" :key="role.id" class="ui-card overflow-hidden">
+            <div class="flex items-center justify-between gap-4 px-4 pt-5 pb-1">
                 <h2 class="text-base font-semibold text-zinc-900 capitalize dark:text-zinc-100">{{ role.name }}</h2>
                 <button
                     type="button"
                     :disabled="saving === role.name || !isDirty(role)"
-                    class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:pointer-events-none disabled:opacity-50"
+                    class="ui-btn ui-btn-primary"
                     @click="save(role)"
                 >
                     {{ saving === role.name ? 'Menyimpan…' : 'Simpan' }}
