@@ -4,12 +4,14 @@
 //! A provider that cannot be reached keeps the request `sending` and the job retries; the input is
 //! never lost. A refusal ends in `failed` with the reason, and the owner may press retry.
 
+use laravel::mail;
 use laravel::model::{create, update};
 use laravel::queue::job;
 use laravel::time::ToSpan;
 use laravel::{Error, Result, db};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use crate::actions::leave_document::storage_dir;
 use crate::config::services::Documenso;
@@ -17,19 +19,23 @@ use crate::integration::signing::{
     DocumensoSigning, EnvelopeRequest, EnvelopeState, EnvelopeStatus, Outcome, SignatureBox, Signer, SignerLink,
     SigningProvider,
 };
+use crate::mail::LeaveSignatureRequested;
 use crate::models::leave_request::{CANCELLED, COMPLETED, DECLINED, FAILED, PENDING_SIGNATURE, SENDING};
 use crate::models::leave_signer::{ATASAN, DECLINED as SIGNER_DECLINED, PEMOHON, PENDING, PENGGANTI, SIGNED};
 use crate::models::{
-    AuditEvent, EmployeeProfile, ExternalRef, IntegrationOutbox, LeaveRequest, LeaveSigner, link, ref_of,
+    AuditEvent, EmployeeProfile, ExternalRef, IntegrationOutbox, LeaveHandoverTask, LeaveRequest, LeaveSigner, link,
+    ref_of,
 };
 
 const SYSTEM: &str = "documenso";
 const ENTITY: &str = "leave_request";
 const EVENT: &str = "leave.submitted";
+/// One outbox row per signer mailed by this app; `payload.signing_order` says which.
+const INVITED: &str = "leave.signer_invited";
 
 /// Where each role signs on the generated A4 PDF, in percent of the page.
-/// Page 2 follows the production render, which sits about 4% lower than a local LibreOffice one.
-/// Re-measure if the template, print scale or server fonts change.
+/// Page 2 boxes fill the space between the column headings and the printed names. `leave_document` keeps the
+/// vertical positions the same on every machine; re-measure if the template or its print scale changes.
 fn boxes(role: &str) -> Vec<SignatureBox> {
     let b = |page, x, y, width, height| SignatureBox {
         page,
@@ -39,8 +45,8 @@ fn boxes(role: &str) -> Vec<SignatureBox> {
         height,
     };
     match role {
-        PEMOHON => vec![b(1, 26.4, 70.7, 14.6, 5.1), b(2, 8.4, 81.5, 18.1, 5.5)],
-        PENGGANTI => vec![b(2, 28.0, 81.5, 20.2, 5.5)],
+        PEMOHON => vec![b(1, 26.4, 70.7, 14.6, 5.1), b(2, 8.4, 75.8, 18.1, 7.5)],
+        PENGGANTI => vec![b(2, 28.0, 75.8, 20.2, 7.5)],
         ATASAN => vec![b(1, 5.4, 70.7, 14.6, 5.1)],
         _ => Vec::new(),
     }
@@ -139,13 +145,29 @@ fn backoff_delay(attempts: i32) -> i64 {
     }
 }
 
+/// This app mails the signers once a real mailer is set. Until then (`MAIL_MAILER=log`) the provider does,
+/// so an unconfigured server never leaves a signer without an invitation.
+fn app_can_mail() -> bool {
+    laravel::config().mail.default != "log"
+}
+
 /// One delivery attempt. Public so tests drive it with a fake provider.
 pub async fn deliver<P: SigningProvider>(leave_id: i64, config: &Documenso, provider: &P) -> Result<()> {
+    deliver_with(leave_id, config, provider, app_can_mail()).await
+}
+
+/// [`deliver`] with the choice of who mails the signers.
+pub async fn deliver_with<P: SigningProvider>(
+    leave_id: i64,
+    config: &Documenso,
+    provider: &P,
+    app_invites: bool,
+) -> Result<()> {
     let leave = find(leave_id).await?;
     if leave.status != SENDING {
         return Ok(());
     }
-    let outbox = outbox_of(leave_id).await?;
+    let mut outbox = outbox_of(leave_id).await?;
     let attempts = outbox.as_ref().map(|row| row.attempts + 1).unwrap_or(1);
 
     let profile: EmployeeProfile = match &leave.profile_snapshot {
@@ -173,6 +195,11 @@ pub async fn deliver<P: SigningProvider>(leave_id: i64, config: &Documenso, prov
                 Ok(pdf) => pdf,
                 Err(message) => return fail(&leave, outbox, attempts, message, "failed", None, FAILED).await,
             };
+            // Kept with the envelope: a later change of mailer must not double or drop its invitations.
+            if let Some(row) = &mut outbox {
+                let payload = json!({ "leave_request_id": leave.id, "app_invites": app_invites });
+                update! { row { payload } }.await?;
+            }
             let request = EnvelopeRequest {
                 external_ref: format!("leave-{}", leave.id),
                 title: format!("Form Cuti - {} ({})", profile.full_name, leave.start_date),
@@ -183,6 +210,7 @@ pub async fn deliver<P: SigningProvider>(leave_id: i64, config: &Documenso, prov
                 ),
                 pdf,
                 signers: signers.iter().map(|(_, s)| s.clone()).collect(),
+                provider_invites: !app_invites,
             };
             match provider.create(config, &request).await {
                 Outcome::Done(id) => {
@@ -208,7 +236,66 @@ pub async fn deliver<P: SigningProvider>(leave_id: i64, config: &Documenso, prov
         Outcome::Unreachable(message) => return retry_later(&leave, outbox, attempts, message).await,
     };
 
-    record_sent(leave, outbox, signers, links).await
+    record_sent(leave, outbox, signers, links).await?;
+    invite_next(leave_id).await
+}
+
+/// Mail the signer whose turn it is, once. Does nothing when the provider sends the invitations.
+async fn invite_next(leave_id: i64) -> Result<()> {
+    db::transaction(async move |_tx| {
+        // The webhook, an open page and the sweep may get here together; the lock lets one of them mail.
+        let leave = LeaveRequest::query()
+            .filter(LeaveRequest::id.eq(leave_id))
+            .lock_for_update()
+            .first()
+            .await?;
+        let Some(leave) = leave.filter(|leave| leave.status == PENDING_SIGNATURE) else {
+            return Ok(());
+        };
+        let app_invites = outbox_of(leave_id)
+            .await?
+            .is_some_and(|row| row.payload["app_invites"] == true);
+        if !app_invites {
+            return Ok(());
+        }
+
+        let signers = signers_of(leave_id).await?;
+        let Some(next) = signers.iter().find(|s| s.status != SIGNED) else {
+            return Ok(());
+        };
+        let (Some(url), Some(applicant)) = (&next.signing_url, signers.iter().find(|s| s.role == PEMOHON)) else {
+            return Err(Error::msg(format!("Tautan tanda tangan {} tidak ada", next.name)));
+        };
+        let invited = IntegrationOutbox::query()
+            .filter(IntegrationOutbox::entity_type.eq(ENTITY))
+            .filter(IntegrationOutbox::entity_id.eq(leave_id))
+            .filter(IntegrationOutbox::event_type.eq(INVITED))
+            .get()
+            .await?
+            .iter()
+            .any(|row| row.payload["signing_order"] == next.signing_order);
+        if invited || next.status != PENDING {
+            return Ok(());
+        }
+
+        create!(IntegrationOutbox {
+            system: "mail".to_string(),
+            event_type: INVITED.to_string(),
+            entity_type: ENTITY.to_string(),
+            entity_id: leave_id,
+            payload: json!({ "signing_order": next.signing_order }),
+            // Handed to the mail queue, which does its own retries.
+            status: "sent".to_string(),
+            attempts: 1,
+            last_error: None,
+            next_attempt_at: None,
+            sent_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+        mail::queue(LeaveSignatureRequested::new(&leave, applicant, next, url.clone())).await?;
+        Ok::<_, Error>(())
+    })
+    .await
 }
 
 async fn read_pdf(leave: &LeaveRequest) -> std::result::Result<Vec<u8>, String> {
@@ -352,7 +439,11 @@ pub async fn reconcile<P: SigningProvider>(leave_id: i64, config: &Documenso, pr
         }
     };
 
-    apply_signers(leave_id, &state).await?;
+    let changed = apply_signers(leave_id, &state).await?;
+    if state.status == EnvelopeStatus::Pending {
+        keep_partial_pdf(leave_id, changed, &state, &reference.external_id, config, provider).await;
+        invite_next(leave_id).await?;
+    }
 
     match state.status {
         EnvelopeStatus::Pending => Ok(()),
@@ -362,7 +453,9 @@ pub async fn reconcile<P: SigningProvider>(leave_id: i64, config: &Documenso, pr
     }
 }
 
-async fn apply_signers(leave_id: i64, state: &EnvelopeState) -> Result<()> {
+/// Returns whether any signer moved.
+async fn apply_signers(leave_id: i64, state: &EnvelopeState) -> Result<bool> {
+    let mut changed = false;
     for mut signer in signers_of(leave_id).await? {
         let seen = state
             .signers
@@ -387,7 +480,120 @@ async fn apply_signers(leave_id: i64, state: &EnvelopeState) -> Result<()> {
         if signer.status != wanted {
             let signed_at: Option<laravel::time::Timestamp> = seen.signed_at.as_deref().and_then(|at| at.parse().ok());
             update! { signer { status: wanted.to_string(), signed_at } }.await?;
+            changed = true;
         }
+    }
+    Ok(changed)
+}
+
+/// Local copy of the PDF with the signatures collected so far.
+pub fn partial_path(leave_id: i64) -> PathBuf {
+    storage_dir().join(format!("{leave_id}-partial.pdf"))
+}
+
+/// Best effort: without it the page shows the unsigned PDF, and the next check tries again.
+async fn keep_partial_pdf<P: SigningProvider>(
+    leave_id: i64,
+    changed: bool,
+    state: &EnvelopeState,
+    envelope_id: &str,
+    config: &Documenso,
+    provider: &P,
+) {
+    let path = partial_path(leave_id);
+    if !state.signers.iter().any(|s| s.signed) || (!changed && path.exists()) {
+        return;
+    }
+    let saved = match provider.download_pending(config, envelope_id).await {
+        Outcome::Done(pdf) => tokio::fs::write(&path, pdf).await.map_err(|e| e.to_string()),
+        Outcome::Rejected(message) | Outcome::Unreachable(message) | Outcome::Unknown(message) => Err(message),
+    };
+    if let Err(error) = saved {
+        // An older copy would lack the newest signature and stop the retry.
+        let _ = tokio::fs::remove_file(&path).await;
+        tracing::warn!(%error, leave_id, "Partly signed leave PDF could not be stored");
+    }
+}
+
+/// Changes whenever `/leave/{id}/document` would serve a different file, so an open page reloads it.
+pub async fn document_version(leave: &LeaveRequest) -> String {
+    let partial = tokio::fs::metadata(partial_path(leave.id))
+        .await
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |age| age.as_millis());
+    format!("{}-{}-{partial}", leave.status, leave.updated_at.as_second())
+}
+
+/// [`reconcile`] against the real provider, for the open detail page.
+pub async fn refresh(leave_id: i64, config: &Documenso) -> Result<()> {
+    reconcile(leave_id, config, &DocumensoSigning).await
+}
+
+/// [`remove`] against the real provider.
+pub async fn remove_request(leave: LeaveRequest, actor_id: i64, config: &Documenso) -> Result<()> {
+    remove(leave, actor_id, config, &DocumensoSigning).await
+}
+
+/// Delete a request for good. Caller has authorized `LeaveRequestPolicy::delete`.
+/// The envelope goes first: if that fails the request stays, so nobody signs a form we no longer know.
+pub async fn remove<P: SigningProvider>(
+    leave: LeaveRequest,
+    actor_id: i64,
+    config: &Documenso,
+    provider: &P,
+) -> Result<()> {
+    let id = leave.id;
+    let closed = leave.status == DECLINED || leave.status == CANCELLED;
+    if let Some(reference) = ref_of(ENTITY, id, SYSTEM).await?.filter(|_| !closed) {
+        match provider.delete(config, &reference.external_id).await {
+            Outcome::Done(()) => {}
+            Outcome::Rejected(message) | Outcome::Unreachable(message) | Outcome::Unknown(message) => {
+                return Err(Error::msg(format!(
+                    "Cuti belum dihapus karena dokumen di Documenso gagal dihapus: {message}"
+                )));
+            }
+        }
+    }
+
+    let before = serde_json::to_value(&leave).map_err(Error::from)?;
+    let files = [leave.document_path.clone().map(PathBuf::from), Some(partial_path(id))];
+    db::transaction(async move |_tx| {
+        LeaveHandoverTask::query()
+            .filter(LeaveHandoverTask::leave_request_id.eq(id))
+            .delete()
+            .await?;
+        LeaveSigner::query()
+            .filter(LeaveSigner::leave_request_id.eq(id))
+            .delete()
+            .await?;
+        IntegrationOutbox::query()
+            .filter(IntegrationOutbox::entity_type.eq(ENTITY))
+            .filter(IntegrationOutbox::entity_id.eq(id))
+            .delete()
+            .await?;
+        ExternalRef::query()
+            .filter(ExternalRef::entity_type.eq(ENTITY))
+            .filter(ExternalRef::entity_id.eq(id))
+            .delete()
+            .await?;
+        create!(AuditEvent {
+            actor_employee_id: actor_id,
+            action: "delete".to_string(),
+            target_type: "leave_request".to_string(),
+            target_id: id,
+            before: Some(before),
+            after: None::<Value>,
+        })
+        .await?;
+        leave.delete().await?;
+        Ok::<_, Error>(())
+    })
+    .await?;
+
+    for path in files.into_iter().flatten() {
+        let _ = tokio::fs::remove_file(path).await;
     }
     Ok(())
 }

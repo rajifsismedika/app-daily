@@ -23,7 +23,7 @@ pub struct SignatureBox {
 pub struct Signer {
     pub name: String,
     pub email: String,
-    /// 1 signs first; later signers are mailed when their turn comes.
+    /// 1 signs first; later signers are invited when their turn comes.
     pub order: i32,
     pub boxes: Vec<SignatureBox>,
 }
@@ -37,6 +37,8 @@ pub struct EnvelopeRequest {
     pub message: String,
     pub pdf: Vec<u8>,
     pub signers: Vec<Signer>,
+    /// Whether the provider mails each signer when their turn comes; otherwise the caller does.
+    pub provider_invites: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +95,13 @@ pub trait SigningProvider {
 
     /// The sealed PDF with every signature embedded. Only valid once the envelope is `Completed`.
     fn download_signed(&self, config: &Documenso, envelope_id: &str) -> impl Future<Output = Outcome<Vec<u8>>> + Send;
+
+    /// The PDF with the signatures collected so far. Only valid while the envelope is `Pending`.
+    fn download_pending(&self, config: &Documenso, envelope_id: &str)
+    -> impl Future<Output = Outcome<Vec<u8>>> + Send;
+
+    /// Delete the envelope so nobody can sign it any more. One that is already gone counts as done.
+    fn delete(&self, config: &Documenso, envelope_id: &str) -> impl Future<Output = Outcome<()>> + Send;
 
     /// Create the envelope (document + signers + signature boxes). Returns the provider's envelope id.
     fn create(&self, config: &Documenso, request: &EnvelopeRequest) -> impl Future<Output = Outcome<String>> + Send;

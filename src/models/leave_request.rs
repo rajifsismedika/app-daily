@@ -45,6 +45,16 @@ pub fn is_leave_type(code: &str) -> bool {
     LEAVE_TYPES.iter().any(|(c, _)| *c == code)
 }
 
+/// A signed form is a record and stays. One being delivered right now is busy, unless delivery is
+/// stuck waiting for the provider.
+pub fn is_deletable(leave: &LeaveRequest) -> bool {
+    match leave.status.as_str() {
+        COMPLETED => false,
+        SENDING => leave.last_error.is_some(),
+        _ => true,
+    }
+}
+
 #[model(table = "leave_requests")]
 pub struct LeaveRequest {
     pub id: i64,
@@ -95,14 +105,14 @@ impl LeaveRequestPolicy {
         }
     }
 
-    /// Only the owner sends for signature, once confirmed (or again after a failed send).
+    /// Only the owner sends for signature: a draft, or again after a failed send.
     pub async fn send(user: &crate::models::User, leave: &LeaveRequest) -> Access {
         if leave.employee_id != user.id as i64 {
             Access::deny_as_not_found()
-        } else if leave.status == CONFIRMED || leave.status == FAILED {
+        } else if [DRAFT, CONFIRMED, FAILED].contains(&leave.status.as_str()) {
             Access::allow()
         } else {
-            Access::deny("Pengajuan belum dikonfirmasi atau sudah dikirim.")
+            Access::deny("Pengajuan sudah dikirim.")
         }
     }
 
@@ -114,6 +124,19 @@ impl LeaveRequestPolicy {
             Access::allow()
         } else {
             Access::deny("Pengajuan yang sudah dikirim tidak bisa diubah.")
+        }
+    }
+
+    /// The owner deletes their own request, with `leave.delete` and see [`is_deletable`].
+    pub async fn delete(user: &crate::models::User, leave: &LeaveRequest) -> Access {
+        if leave.employee_id != user.id as i64 {
+            Access::deny_as_not_found()
+        } else if !allows(user, "leave.delete").await {
+            Access::deny("Anda tidak punya izin menghapus cuti.")
+        } else if is_deletable(leave) {
+            Access::allow()
+        } else {
+            Access::deny("Cuti yang sudah selesai atau sedang dikirim tidak bisa dihapus.")
         }
     }
 }

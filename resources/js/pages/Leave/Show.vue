@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { Link, router } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
-import { type LeaveDetail, STATUS_LABELS, formatDate, statusBadgeClass } from '@/components/leave/leave';
+import BackButton from '@/components/leave/BackButton.vue';
+import ConfirmDialog from '@/components/leave/ConfirmDialog.vue';
+import { type LeaveDetail, STATUS_LABELS, formatDate, formatRange, statusBadgeClass } from '@/components/leave/leave';
 
 interface Signer {
     role: string;
@@ -19,173 +21,338 @@ const props = defineProps<{
     signers: Signer[];
     can_edit: boolean;
     can_send: boolean;
+    can_delete: boolean;
+    document_version: string;
 }>();
 
 const ROLE_LABELS: Record<string, string> = { pemohon: 'Pemohon', pengganti: 'Pengganti', atasan: 'Atasan' };
-const SIGNER_STATUS: Record<string, string> = { pending: 'Belum', signed: 'Sudah tanda tangan', declined: 'Menolak' };
 
-const sending = ref(false);
+const documentUrl = computed(() => `/leave/${props.leave.id}/document?v=${encodeURIComponent(props.document_version)}`);
 
-function sendForSignature() {
-    if (sending.value) return;
-    if (!window.confirm('Kirim ke Documenso? Pemohon, pengganti, dan atasan menerima email tanda tangan berurutan.')) return;
-    router.post(`/leave/${props.leave.id}/send`, {}, {
-        onStart: () => (sending.value = true),
-        onFinish: () => (sending.value = false),
+const steps = computed<Signer[]>(() =>
+    props.signers.length
+        ? props.signers
+        : [
+              { role: 'pemohon', name: props.leave.employee_name },
+              { role: 'pengganti', name: props.leave.replacement_name },
+              { role: 'atasan', name: props.leave.supervisor_name },
+          ].map((s, i) => ({
+              ...s,
+              email: '',
+              status: 'pending',
+              signing_order: i + 1,
+              signed_at: null,
+              signing_url: null,
+          })),
+);
+/** Signers go in order; the first one still pending is on turn. */
+const turn = computed(() =>
+    props.leave.status === 'pending_signature' ? props.signers.find((s) => s.status === 'pending')?.role : undefined,
+);
+const myLink = computed(() => props.signers.find((s) => s.signing_url && s.status === 'pending')?.signing_url);
+
+function signerState(s: Signer): string {
+    if (s.status === 'signed') {
+        const at = s.signed_at
+            ? new Date(s.signed_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+            : '';
+        return at ? `Sudah tanda tangan, ${at}` : 'Sudah tanda tangan';
+    }
+    if (s.status === 'declined') return 'Menolak';
+    return turn.value === s.role ? 'Giliran tanda tangan' : 'Menunggu';
+}
+
+// ---- live signature updates ----
+const live = computed(() => ['sending', 'pending_signature'].includes(props.leave.status));
+const CHECK_EVERY = 5000;
+let timer: number | undefined;
+let checking = false;
+let left = false;
+
+function schedule() {
+    window.clearTimeout(timer);
+    if (live.value && !left) timer = window.setTimeout(check, CHECK_EVERY);
+}
+
+async function check() {
+    window.clearTimeout(timer);
+    if (checking || left || !live.value) return;
+    if (document.hidden) return; // resumed by visibilitychange
+    checking = true;
+    try {
+        if (props.leave.status === 'pending_signature') {
+            const token = /XSRF-TOKEN=([^;]+)/.exec(document.cookie)?.[1] ?? '';
+            await fetch(`/leave/${props.leave.id}/signatures`, {
+                method: 'PUT',
+                headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token) },
+                credentials: 'same-origin',
+            });
+        }
+    } catch {
+        // Offline for a moment: the next round tries again.
+    }
+    if (left) return;
+    router.reload({
+        only: ['leave', 'signers', 'can_edit', 'can_send', 'can_delete', 'document_version'],
+        showProgress: false,
+        onFinish: () => {
+            checking = false;
+            schedule();
+        },
     });
 }
 
-const confirming = ref(false);
-
-function confirmLeave() {
-    if (confirming.value) return;
-    if (!window.confirm('Konfirmasi pengajuan? Data dikunci dan PDF dibuat.')) return;
-    router.post(`/leave/${props.leave.id}/confirm`, {}, {
-        onStart: () => (confirming.value = true),
-        onFinish: () => (confirming.value = false),
-    });
+function onVisible() {
+    if (!document.hidden) void check();
 }
 
-const card = 'rounded-lg border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900';
-const dt = 'text-xs font-medium uppercase tracking-wide text-zinc-500';
-const dd = 'text-sm text-zinc-900 dark:text-zinc-100';
+onMounted(() => {
+    document.addEventListener('visibilitychange', onVisible);
+    void check();
+});
+onBeforeUnmount(() => {
+    left = true;
+    window.clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+});
+
+// ---- actions ----
+const asking = ref<'send' | 'delete' | null>(null);
+const busy = ref(false);
+
+function run() {
+    if (busy.value || !asking.value) return;
+    const options = {
+        preserveScroll: true,
+        onStart: () => (busy.value = true),
+        onSuccess: () => schedule(),
+        onFinish: () => {
+            busy.value = false;
+            asking.value = null;
+        },
+    };
+    if (asking.value === 'delete') router.delete(`/leave/${props.leave.id}`, options);
+    else router.post(`/leave/${props.leave.id}/send`, {}, { ...options, preserveState: true });
+}
+
+const surface = 'rounded-3xl bg-white p-5 shadow-sm dark:bg-zinc-900';
+const heading = 'text-sm font-semibold text-zinc-900 dark:text-zinc-100';
+const dt = 'text-xs text-zinc-500';
+const dd = 'mt-0.5 text-sm text-zinc-900 dark:text-zinc-100 break-words whitespace-pre-line';
+const quiet =
+    'inline-flex h-11 items-center rounded-full px-4 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none';
 </script>
 
 <template>
-    <div class="flex flex-col gap-4">
-        <div class="flex items-center justify-between gap-3">
+    <div class="flex flex-col gap-6">
+        <div class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-                <Link href="/leave" class="text-xs text-indigo-600 hover:underline dark:text-indigo-400">← Cuti</Link>
-                <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Cuti {{ leave.employee_name }}</h1>
+                <BackButton href="/leave" />
+                <div class="mt-4 flex flex-wrap items-center gap-3">
+                    <h1 class="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">
+                        Cuti {{ leave.employee_name }}
+                    </h1>
+                    <span :class="statusBadgeClass(leave.status)" aria-live="polite">
+                        {{ STATUS_LABELS[leave.status] ?? leave.status }}
+                    </span>
+                </div>
+                <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+                    {{ formatRange(leave.start_date, leave.end_date) }} · {{ leave.total_days }} hari kerja
+                </p>
             </div>
-            <div class="flex items-center gap-2">
-                <span :class="statusBadgeClass(leave.status)">{{ STATUS_LABELS[leave.status] ?? leave.status }}</span>
-                <a
-                    :href="`/leave/${leave.id}/document`"
-                    target="_blank"
-                    rel="noopener"
-                    class="rounded-md border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            <div class="flex flex-wrap items-center gap-1">
+                <button
+                    v-if="can_delete"
+                    type="button"
+                    :class="[
+                        quiet,
+                        'text-red-700 hover:bg-red-50 focus-visible:ring-red-600 dark:text-red-400 dark:hover:bg-red-950',
+                    ]"
+                    @click="asking = 'delete'"
                 >
-                    {{ leave.status === 'draft' ? 'Pratinjau PDF' : leave.status === 'completed' ? 'Unduh PDF bertanda tangan' : 'Unduh PDF' }}
-                </a>
+                    Hapus
+                </button>
                 <Link
                     v-if="can_edit"
                     :href="`/leave/${leave.id}/edit`"
-                    class="rounded-md border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    :class="[
+                        quiet,
+                        'text-zinc-700 hover:bg-zinc-200/70 focus-visible:ring-indigo-600 dark:text-zinc-300 dark:hover:bg-zinc-800',
+                    ]"
                 >
                     Ubah
                 </Link>
                 <button
                     v-if="can_send"
                     type="button"
-                    :disabled="sending"
-                    class="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50"
-                    @click="sendForSignature"
+                    class="ml-1 inline-flex h-11 items-center rounded-full bg-indigo-600 px-5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 focus-visible:outline-none"
+                    @click="asking = 'send'"
                 >
-                    {{ leave.status === 'failed' ? 'Coba Kirim Lagi' : 'Kirim untuk Tanda Tangan' }}
+                    {{ leave.status === 'failed' ? 'Coba Kirim Lagi' : 'Simpan & Kirim' }}
                 </button>
-                <button
-                    v-if="can_edit"
-                    type="button"
-                    :disabled="confirming"
-                    class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50"
-                    @click="confirmLeave"
+                <a
+                    v-if="myLink"
+                    :href="myLink"
+                    target="_blank"
+                    rel="noopener"
+                    class="ml-1 inline-flex h-11 items-center rounded-full bg-indigo-600 px-5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 focus-visible:outline-none"
                 >
-                    {{ confirming ? 'Membuat PDF…' : 'Konfirmasi & Buat PDF' }}
-                </button>
+                    Tanda Tangan Sekarang
+                </a>
             </div>
         </div>
 
         <p
             v-if="leave.last_error && (leave.status === 'failed' || leave.status === 'sending')"
-            class="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+            role="alert"
+            class="rounded-2xl bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950/60 dark:text-red-200"
         >
-            {{ leave.status === 'sending' ? 'Documenso belum terjangkau, dicoba ulang otomatis: ' : 'Gagal dikirim: ' }}{{ leave.last_error }}
+            {{ leave.status === 'sending' ? 'Documenso belum terjangkau, dicoba ulang otomatis: ' : 'Gagal dikirim: '
+            }}{{ leave.last_error }}
         </p>
 
-        <section v-if="signers.length" :class="card">
-            <h2 class="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Tanda tangan</h2>
-            <ol class="flex flex-col gap-2 text-sm">
-                <li v-for="s in signers" :key="s.role" class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="text-zinc-800 dark:text-zinc-200">
-                        {{ s.signing_order }}. {{ ROLE_LABELS[s.role] ?? s.role }} — {{ s.name }}
-                        <span class="text-zinc-500">({{ s.email }})</span>
-                    </span>
-                    <span class="flex items-center gap-2">
-                        <span class="text-xs text-zinc-500">{{ SIGNER_STATUS[s.status] ?? s.status }}</span>
-                        <a
-                            v-if="s.signing_url && s.status === 'pending'"
-                            :href="s.signing_url"
-                            target="_blank"
-                            rel="noopener"
-                            class="rounded border border-zinc-300 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                        >
-                            Tanda tangan sekarang
-                        </a>
-                    </span>
-                </li>
-            </ol>
-        </section>
+        <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <section :class="[surface, 'order-2 lg:order-1']" aria-labelledby="document-title">
+                <div class="mb-3 flex items-center justify-between gap-2">
+                    <h2 id="document-title" :class="heading">Dokumen</h2>
+                    <a
+                        :href="documentUrl"
+                        target="_blank"
+                        rel="noopener"
+                        class="rounded-full px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:outline-none dark:text-indigo-300 dark:hover:bg-indigo-950"
+                    >
+                        Buka PDF
+                    </a>
+                </div>
+                <iframe
+                    :key="document_version"
+                    :src="`${documentUrl}#toolbar=0&view=FitH`"
+                    title="Form Cuti dan Form PTK"
+                    class="h-[75vh] min-h-96 w-full rounded-2xl bg-zinc-100 dark:bg-zinc-800"
+                />
+            </section>
 
-        <section :class="card">
-            <dl class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div>
-                    <dt :class="dt">Keperluan cuti</dt>
-                    <dd :class="dd">
-                        {{ leave.leave_type_label }}<span v-if="leave.leave_type_other"> — {{ leave.leave_type_other }}</span>
-                    </dd>
-                </div>
-                <div>
-                    <dt :class="dt">Tanggal</dt>
-                    <dd :class="dd">{{ formatDate(leave.start_date) }} – {{ formatDate(leave.end_date) }} ({{ leave.total_days }} hari kerja)</dd>
-                </div>
-                <div>
-                    <dt :class="dt">Masuk kembali</dt>
-                    <dd :class="dd">{{ formatDate(leave.return_date) }}</dd>
-                </div>
-                <div>
-                    <dt :class="dt">Atasan</dt>
-                    <dd :class="dd">
-                        {{ leave.supervisor_name || '—' }}
-                        <span v-if="leave.supervisor_email" class="text-zinc-500">({{ leave.supervisor_email }})</span>
-                    </dd>
-                </div>
-                <div>
-                    <dt :class="dt">Nama Karyawan Pengganti</dt>
-                    <dd :class="dd">
-                        {{ leave.replacement_name }}
-                        <span class="text-zinc-500">({{ leave.replacement_email }})</span>
-                    </dd>
-                </div>
-                <div class="sm:col-span-2 lg:col-span-3">
-                    <dt :class="dt">Keterangan cuti</dt>
-                    <dd :class="[dd, 'whitespace-pre-line']">{{ leave.notes }}</dd>
-                </div>
-                <div class="sm:col-span-2 lg:col-span-3">
-                    <dt :class="dt">Alamat yang dituju (cuti)</dt>
-                    <dd :class="[dd, 'whitespace-pre-line']">{{ leave.destination }}</dd>
-                </div>
-            </dl>
-        </section>
+            <div class="order-1 flex flex-col gap-6 lg:order-2">
+                <section :class="surface" aria-labelledby="signers-title">
+                    <h2 id="signers-title" :class="heading">Tanda tangan</h2>
+                    <ol class="mt-4 flex flex-col gap-5" aria-live="polite">
+                        <li v-for="(s, i) in steps" :key="s.role" class="relative flex gap-3">
+                            <span
+                                v-if="i < steps.length - 1"
+                                class="absolute top-8 -bottom-5 left-4 w-px -translate-x-1/2 bg-zinc-200 dark:bg-zinc-700"
+                                aria-hidden="true"
+                            />
+                            <span
+                                class="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
+                                :class="
+                                    s.status === 'signed'
+                                        ? 'bg-emerald-600 text-white'
+                                        : s.status === 'declined'
+                                          ? 'bg-red-600 text-white'
+                                          : turn === s.role
+                                            ? 'bg-indigo-600 text-white'
+                                            : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200'
+                                "
+                                aria-hidden="true"
+                            >
+                                <svg
+                                    v-if="s.status === 'signed'"
+                                    viewBox="0 0 20 20"
+                                    class="h-4 w-4"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="3"
+                                >
+                                    <path d="M4 10.5l4 4 8-9" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                                <template v-else>{{ s.signing_order }}</template>
+                            </span>
+                            <div class="min-w-0 text-sm">
+                                <p class="font-medium break-words text-zinc-900 dark:text-zinc-100">{{ s.name }}</p>
+                                <p class="text-xs text-zinc-500">
+                                    {{ ROLE_LABELS[s.role] ?? s.role
+                                    }}<template v-if="signers.length"> · {{ signerState(s) }}</template>
+                                </p>
+                            </div>
+                        </li>
+                    </ol>
+                    <p v-if="live" class="mt-5 flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                        <span
+                            class="h-2 w-2 rounded-full bg-emerald-500 motion-safe:animate-pulse"
+                            aria-hidden="true"
+                        />
+                        Diperbarui otomatis
+                    </p>
+                </section>
 
-        <section :class="card">
-            <h2 class="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Form PTK — Pendelegasian Tugas</h2>
-            <table class="w-full text-xs">
-                <thead class="bg-zinc-50 text-left font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800">
-                    <tr>
-                        <th class="w-10 px-2 py-1.5">No</th>
-                        <th class="px-2 py-1.5">Uraian tugas</th>
-                        <th class="px-2 py-1.5">Tenggat</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
-                    <tr v-for="(task, i) in leave.handover_tasks" :key="task.id ?? i">
-                        <td class="px-2 py-1.5 text-zinc-500">{{ i + 1 }}</td>
-                        <td class="whitespace-pre-line px-2 py-1.5 text-zinc-800 dark:text-zinc-200">{{ task.description }}</td>
-                        <td class="whitespace-nowrap px-2 py-1.5 text-zinc-600 dark:text-zinc-400">{{ formatDate(task.due_date) }}</td>
-                    </tr>
-                </tbody>
-            </table>
-        </section>
+                <section :class="surface" aria-labelledby="summary-title">
+                    <h2 id="summary-title" :class="heading">Ringkasan</h2>
+                    <dl class="mt-4 flex flex-col gap-4">
+                        <div>
+                            <dt :class="dt">Keperluan cuti</dt>
+                            <dd :class="dd">
+                                {{ leave.leave_type_other || leave.leave_type_label }}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt :class="dt">Masuk kembali</dt>
+                            <dd :class="dd">{{ formatDate(leave.return_date) }}</dd>
+                        </div>
+                        <div>
+                            <dt :class="dt">Keterangan</dt>
+                            <dd :class="dd">{{ leave.notes }}</dd>
+                        </div>
+                        <div>
+                            <dt :class="dt">Alamat yang dituju</dt>
+                            <dd :class="dd">{{ leave.destination }}</dd>
+                        </div>
+                        <div>
+                            <dt :class="dt">Tugas yang didelegasikan</dt>
+                            <dd class="mt-1">
+                                <ul class="flex flex-col gap-2">
+                                    <li
+                                        v-for="(task, i) in leave.handover_tasks"
+                                        :key="task.id ?? i"
+                                        class="text-sm text-zinc-900 dark:text-zinc-100"
+                                    >
+                                        <span class="break-words whitespace-pre-line">{{ task.description }}</span>
+                                        <span class="block text-xs text-zinc-500">
+                                            Jatuh tempo {{ formatDate(task.due_date) }}
+                                        </span>
+                                    </li>
+                                </ul>
+                            </dd>
+                        </div>
+                    </dl>
+                </section>
+            </div>
+        </div>
+
+        <ConfirmDialog
+            :open="asking === 'send'"
+            title="Kirim untuk tanda tangan?"
+            confirm-label="Simpan & Kirim"
+            busy-label="Mengirim…"
+            :busy="busy"
+            @confirm="run"
+            @close="asking = null"
+        >
+            Data dikunci, PDF dibuat, lalu email tanda tangan dikirim berurutan ke pemohon, pengganti, dan atasan.
+        </ConfirmDialog>
+        <ConfirmDialog
+            :open="asking === 'delete'"
+            title="Hapus pengajuan cuti?"
+            confirm-label="Hapus"
+            busy-label="Menghapus…"
+            :busy="busy"
+            danger
+            @confirm="run"
+            @close="asking = null"
+        >
+            Dihapus permanen.
+            <template v-if="signers.length">
+                Dokumennya di Documenso ikut dihapus dan tidak bisa ditandatangani lagi.
+            </template>
+        </ConfirmDialog>
     </div>
 </template>

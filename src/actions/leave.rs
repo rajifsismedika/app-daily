@@ -1,17 +1,21 @@
 //! Domain actions for leave (Cuti): reusable form profile, draft requests and the Form PTK rows.
 //! Signing and PDF steps arrive in later slices; everything here is local data.
 
+use crate::actions::holidays::holiday_dates;
 use crate::actions::leave_document::{DocumentData, generate_pdf, storage_dir};
+use crate::actions::roles::sole_lead;
 use crate::models::employee_profile::{GENDERS, is_department, is_position};
 use crate::models::leave_request::is_office_location;
-use crate::models::leave_request::{CONFIRMED, DRAFT, is_leave_type, leave_type_label};
+use crate::models::leave_request::{
+    COMPLETED, CONFIRMED, DRAFT, PENDING_SIGNATURE, SENDING, is_leave_type, leave_type_label,
+};
 use crate::models::{AuditEvent, EmployeeProfile, LeaveHandoverTask, LeaveRequest, TeamMember, User};
 use laravel::model::{create, update};
 use laravel::time::civil::Date;
 use laravel::validation::invalid;
 use laravel::{Error, Result, db};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const MAX_HANDOVER_ROWS: usize = 10;
 
@@ -41,6 +45,8 @@ pub struct LeaveFields {
     pub end_date: Date,
     /// `None` = next working day after `end_date`.
     pub return_date: Option<Date>,
+    /// `None` = working days between the dates.
+    pub total_days: Option<i32>,
     pub replacement_name: String,
     pub replacement_email: String,
     pub replacement_department_code: String,
@@ -54,12 +60,16 @@ pub struct LeaveFields {
     pub handover: Vec<HandoverRow>,
 }
 
-/// Working days (Mon-Fri) from `start` to `end`, both inclusive. Public holidays are not known to the app.
-pub fn working_days(start: Date, end: Date) -> i32 {
+fn is_working_day(day: Date, holidays: &HashSet<Date>) -> bool {
+    day.weekday().to_monday_zero_offset() < 5 && !holidays.contains(&day)
+}
+
+/// Working days (Mon-Fri, minus public holidays) from `start` to `end`, both inclusive.
+pub fn working_days(start: Date, end: Date, holidays: &HashSet<Date>) -> i32 {
     let mut count = 0;
     let mut day = start;
     while day <= end {
-        if day.weekday().to_monday_zero_offset() < 5 {
+        if is_working_day(day, holidays) {
             count += 1;
         }
         match day.tomorrow() {
@@ -71,14 +81,14 @@ pub fn working_days(start: Date, end: Date) -> i32 {
 }
 
 /// First working day strictly after `date`.
-pub fn next_working_day(date: Date) -> Date {
+pub fn next_working_day(date: Date, holidays: &HashSet<Date>) -> Date {
     let mut day = date;
     loop {
         match day.tomorrow() {
             Ok(next) => day = next,
             Err(_) => return day,
         }
-        if day.weekday().to_monday_zero_offset() < 5 {
+        if is_working_day(day, holidays) {
             return day;
         }
     }
@@ -91,7 +101,8 @@ pub async fn profile_for(employee_id: i64) -> Result<Option<EmployeeProfile>> {
         .await
 }
 
-/// The employee's supervisor is the Lead who monitors them (`team_members`). `None` when nobody does.
+/// The employee's supervisor is the Lead who monitors them (`team_members`). Before any team is set up,
+/// as on a fresh install, it is the only user with the `lead` role. Nobody supervises themselves.
 // ponytail: single Lead per team today, so first row wins; add a chooser if teams get several Leads.
 pub async fn supervisor_for(employee_id: i64) -> Result<Option<User>> {
     let row = TeamMember::query()
@@ -101,7 +112,7 @@ pub async fn supervisor_for(employee_id: i64) -> Result<Option<User>> {
         .await?;
     match row {
         Some(row) => User::find(row.lead_id as u64).await,
-        None => Ok(None),
+        None => Ok(sole_lead().await?.filter(|lead| lead.id as i64 != employee_id)),
     }
 }
 
@@ -217,11 +228,20 @@ async fn check(employee_id: i64, f: &LeaveFields) -> Result<Checked> {
     if f.end_date < f.start_date {
         invalid!(end_date => "Tanggal selesai tidak boleh sebelum tanggal mulai");
     }
-    let total_days = working_days(f.start_date, f.end_date);
-    if total_days == 0 {
+    let holidays = holiday_dates(f.start_date).await?;
+    let total_days = f
+        .total_days
+        .unwrap_or_else(|| working_days(f.start_date, f.end_date, &holidays));
+    if total_days == 0 && f.total_days.is_none() {
         invalid!(end_date => "Rentang tanggal tidak mencakup hari kerja");
     }
-    let return_date = f.return_date.unwrap_or_else(|| next_working_day(f.end_date));
+    let calendar_days = (f.end_date - f.start_date).get_days() + 1;
+    if !(1..=calendar_days).contains(&total_days) {
+        invalid!(total_days => format!("Isi antara 1 dan {calendar_days} hari"));
+    }
+    let return_date = f
+        .return_date
+        .unwrap_or_else(|| next_working_day(f.end_date, &holidays));
     if return_date <= f.end_date {
         invalid!(return_date => "Tanggal masuk harus setelah tanggal selesai");
     }
@@ -237,7 +257,7 @@ async fn check(employee_id: i64, f: &LeaveFields) -> Result<Checked> {
         ("replacement_email", &f.replacement_email),
         ("supervisor_email", &f.supervisor_email),
     ] {
-        if !value.contains('@') {
+        if !real_email(value).contains('@') {
             invalid!(field.to_string() => "Email tidak valid");
         }
     }
@@ -288,17 +308,60 @@ async fn replace_handover(leave_request_id: i64, rows: Vec<HandoverRow>) -> Resu
     Ok(())
 }
 
-/// Blank supervisor fields fall back to the saved supervisor, then the team Lead; typed values are kept.
-async fn with_default_supervisor(employee_id: i64, mut f: LeaveFields) -> Result<LeaveFields> {
+/// TaskMgr accounts get a made-up `@taskmgr.local` address; nobody can receive mail there.
+pub fn real_email(email: &str) -> &str {
+    if email.trim().ends_with("@taskmgr.local") {
+        ""
+    } else {
+        email
+    }
+}
+
+/// `(name, email)`: the saved supervisor, else the Lead as they filled in their own form profile. A saved
+/// copy under the Lead's account name was typed before that profile existed, so the profile replaces it.
+/// The email is blank when the Lead has no profile and only a TaskMgr placeholder address.
+pub async fn default_supervisor(employee_id: i64) -> Result<Option<(String, String)>> {
     let saved = profile_for(employee_id)
         .await?
         .map(|p| (p.supervisor_name, p.supervisor_email))
-        .filter(|(name, _)| !name.is_empty());
-    let default = match saved {
-        Some(saved) => Some(saved),
-        None => supervisor_for(employee_id).await?.map(|u| (u.name, u.email)),
+        .filter(|(name, email)| !name.is_empty() && !real_email(email).is_empty());
+    let Some(lead) = supervisor_for(employee_id).await? else {
+        return Ok(saved);
     };
-    let Some((name, email)) = default else { return Ok(f) };
+    let lead_profile = profile_for(lead.id as i64).await?;
+    if let Some((name, _)) = &saved {
+        let is_lead = name.trim().eq_ignore_ascii_case(lead.name.trim());
+        if !is_lead || lead_profile.is_none() {
+            return Ok(saved);
+        }
+    }
+    Ok(Some(match lead_profile {
+        Some(profile) => (profile.full_name, profile.office_email),
+        None => {
+            let email = real_email(&lead.email).to_string();
+            (lead.name, email)
+        }
+    }))
+}
+
+/// Keep a supervisor that differs from the default for later requests. The default itself is not
+/// stored, so someone who never changed it keeps following the team Lead.
+pub async fn remember_supervisor(employee_id: i64, name: &str, email: &str) -> Result<()> {
+    let (name, email) = (name.trim().to_string(), email.trim().to_string());
+    if name.is_empty() || email.is_empty() {
+        return Ok(());
+    }
+    if default_supervisor(employee_id).await? == Some((name.clone(), email.clone())) {
+        return Ok(());
+    }
+    save_supervisor(employee_id, name, email).await
+}
+
+/// Blank supervisor fields fall back to the default one; typed values are kept.
+async fn with_default_supervisor(employee_id: i64, mut f: LeaveFields) -> Result<LeaveFields> {
+    let Some((name, email)) = default_supervisor(employee_id).await? else {
+        return Ok(f);
+    };
     if f.supervisor_name.trim().is_empty() {
         f.supervisor_name = name;
     }
@@ -436,6 +499,46 @@ pub async fn leave_rows(leaves: Vec<LeaveRequest>) -> Result<Vec<Value>> {
         .collect()
 }
 
+/// Submitted leave touching `from..=to`, for the shared calendar. Every employee sees it, so it carries
+/// only who is away, when, and who covers; never the leave type, notes or address.
+pub async fn calendar_rows(from: Date, to: Date) -> Result<Vec<Value>> {
+    let leaves = LeaveRequest::query()
+        .filter(LeaveRequest::status.is_in(vec![
+            SENDING.to_string(),
+            PENDING_SIGNATURE.to_string(),
+            COMPLETED.to_string(),
+        ]))
+        .filter(LeaveRequest::start_date.le(to))
+        .filter(LeaveRequest::end_date.ge(from))
+        .order_by(LeaveRequest::start_date)
+        .order_by(LeaveRequest::id)
+        .get()
+        .await?;
+    let map = names(leaves.iter().map(|l| l.employee_id).collect()).await?;
+    Ok(leaves
+        .into_iter()
+        .map(|leave| {
+            // The name printed on the form; account names are often just a username.
+            let printed = leave
+                .profile_snapshot
+                .as_ref()
+                .and_then(|profile| profile["full_name"].as_str());
+            let account = map.get(&leave.employee_id).map(|(name, _)| name.as_str());
+            json!({
+                "id": leave.id,
+                "employee_id": leave.employee_id,
+                "name": printed.or(account).unwrap_or_default(),
+                "replacement_name": leave.replacement_name,
+                "start_date": leave.start_date,
+                "end_date": leave.end_date,
+                "return_date": leave.return_date,
+                "total_days": leave.total_days,
+                "approved": leave.status == COMPLETED,
+            })
+        })
+        .collect())
+}
+
 pub async fn handover_rows(leave_request_id: i64) -> Result<Vec<LeaveHandoverTask>> {
     LeaveHandoverTask::query()
         .filter(LeaveHandoverTask::leave_request_id.eq(leave_request_id))
@@ -444,12 +547,11 @@ pub async fn handover_rows(leave_request_id: i64) -> Result<Vec<LeaveHandoverTas
         .await
 }
 
-/// Team Lead as the default supervisor: `{ name, email }` or `null`. The user may overwrite it.
+/// Default supervisor for the form: `{ name, email }` or `null`. The user may overwrite it.
 pub async fn supervisor_json(employee_id: i64) -> Result<Value> {
-    Ok(match supervisor_for(employee_id).await? {
-        Some(u) => json!({ "name": u.name, "email": u.email }),
-        None => Value::Null,
-    })
+    Ok(default_supervisor(employee_id)
+        .await?
+        .map_or(Value::Null, |(name, email)| json!({ "name": name, "email": email })))
 }
 
 /// Detail payload: request + names + Form PTK rows.
@@ -480,7 +582,9 @@ async fn document_data(leave: &LeaveRequest) -> Result<DocumentData> {
 
 /// Render a throwaway PDF from the current draft. The caller serves it with `delete_after_send`.
 pub async fn preview_pdf(leave: &LeaveRequest) -> Result<std::path::PathBuf> {
-    let out = storage_dir().join(format!("preview-{}.pdf", leave.id));
+    // Unique per render: the detail page and a second tab may ask at the same time.
+    let stamp = laravel::now().timestamp().as_nanosecond();
+    let out = storage_dir().join(format!("preview-{}-{stamp}.pdf", leave.id));
     generate_pdf(&document_data(leave).await?, &out).await?;
     Ok(out)
 }

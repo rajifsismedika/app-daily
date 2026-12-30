@@ -49,7 +49,7 @@ async fn cell_map_ticks_the_right_boxes(_app: Application) {
     let c = cells(&data().await);
     // factory: male, it_dev, senior_staff, annual, head_office
     for cell in ["G9", "I14", "N18", "G29", "N3"] {
-        assert_eq!(value(&c.leave_form, cell), Some("v"), "{cell}");
+        assert_eq!(value(&c.leave_form, cell), Some("✓"), "{cell}");
     }
     assert_eq!(value(&c.leave_form, "I9"), None, "female stays empty");
     assert_eq!(value(&c.leave_form, "G26"), Some("21 Desember 2026"));
@@ -73,6 +73,21 @@ async fn template_is_patched_and_text_is_escaped(_app: Application) {
     assert!(sheet.contains("Cuti &amp; liburan &lt;ok&gt;"));
     assert!(sheet.contains("fitToPage=\"1\""));
     assert!(zip.by_name("xl/drawings/drawing1.xml").is_ok(), "drawings survive");
+
+    let mut read = |name: &str| {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut text).unwrap();
+        text
+    };
+    let handover = read("xl/worksheets/sheet2.xml");
+    for (xml, cell) in [(&sheet, "A72"), (&handover, "A52")] {
+        let last = &xml[xml.find(&format!("<c r=\"{cell}\"")).expect("last cell")..];
+        assert!(last[..last.find("</c>").unwrap()].contains("inlineStr"), "{cell} fixes the scale");
+    }
+    assert!(handover.contains("ref=\"C44:E44\"") && handover.contains("ref=\"G44:J44\""));
+    let styles = read("xl/styles.xml");
+    let line = &styles[styles.find("<xf borderId=\"63\" ").expect("signature line style")..];
+    assert!(line[..line.find("</xf>").unwrap()].contains("horizontal=\"center\""));
 }
 
 #[laravel::test]

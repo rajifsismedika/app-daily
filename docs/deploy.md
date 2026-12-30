@@ -134,7 +134,9 @@ sudo systemd-run --quiet --wait --pipe -p User=kpi -p ProtectHome=true -p Protec
 ```
 Gagal di sini berarti PDF akan gagal di aplikasi. Perbaiki (mis. `Environment=HOME=/opt/kpi/shared/storage` di unit) sebelum lanjut.
 
-Webhook: di Documenso (Settings -> Webhooks) daftarkan `https://team.sebelahwc.my.id/api/v1/webhooks/documenso`, event `DOCUMENT_COMPLETED`, `DOCUMENT_REJECTED`, `DOCUMENT_CANCELLED`, dan secret yang sama dengan `DOCUMENSO_WEBHOOK_SECRET`. Webhook hanya pemicu: aplikasi lalu menanyakan status asli ke Documenso, jadi event ganda atau terlewat tidak merusak data. Jaring pengaman: `leave:reconcile` jalan tiap 15 menit lewat `kpi-schedule` (jalankan manual: `kpi leave:reconcile`).
+Webhook: di Documenso (Settings -> Webhooks) daftarkan `https://team.sebelahwc.my.id/api/v1/webhooks/documenso`, event `DOCUMENT_SIGNED`, `DOCUMENT_COMPLETED`, `DOCUMENT_REJECTED`, `DOCUMENT_CANCELLED`, dan secret yang sama dengan `DOCUMENSO_WEBHOOK_SECRET`. Webhook hanya pemicu: aplikasi lalu menanyakan status asli ke Documenso, jadi event ganda atau terlewat tidak merusak data. Jaring pengaman: `leave:reconcile` jalan tiap 15 menit lewat `kpi-schedule` (jalankan manual: `kpi leave:reconcile`).
+
+Email undangan tanda tangan: selama `MAIL_MAILER=log`, Documenso yang mengirim (atas nama pemilik API token). Begitu `MAIL_MAILER` diisi mailer sungguhan (beserta `MAIL_FROM_ADDRESS`), aplikasi yang mengirim atas nama pemohon dan undangan Documenso dimatikan untuk pengajuan baru. Event `DOCUMENT_SIGNED` memicu undangan ke penanda tangan berikutnya; tanpa itu undangan menunggu `leave:reconcile`.
 
 Backup: `pg_dump` tidak mencakup PDF. Salin `/opt/kpi/shared/storage/leave` bersama backup DB (PDF bertanda tangan juga bisa diunduh ulang dari Documenso selama envelope-nya ada).
 

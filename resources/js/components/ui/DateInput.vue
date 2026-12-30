@@ -3,9 +3,17 @@
 // The model stays ISO (YYYY-MM-DD), which is what the server parses.
 import { ref, watch } from 'vue';
 
+import CalendarPanel from '@/components/ui/CalendarPanel.vue';
+import { popoverClass, usePopover } from '@/components/ui/popover';
+
 defineOptions({ inheritAttrs: false });
 
-const props = defineProps<{ modelValue: string; id?: string }>();
+const props = defineProps<{
+    modelValue: string;
+    id?: string;
+    /** ISO date -> name, shown in red. */
+    holidays?: Record<string, string>;
+}>();
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 
 function toDisplay(iso: string): string {
@@ -23,16 +31,30 @@ function toIso(display: string): string {
 }
 
 const text = ref(toDisplay(props.modelValue));
-const picker = ref<HTMLInputElement | null>(null);
+const field = ref<HTMLInputElement | null>(null);
+const calendar = ref<InstanceType<typeof CalendarPanel> | null>(null);
+const { anchor, panel, open, show, hide, toggle, onPress, onBeforeToggle } = usePopover();
 
-function openPicker() {
-    picker.value?.showPicker();
+function onToggle(event: Event) {
+    if ((event as ToggleEvent).newState === 'open') calendar.value?.reset();
+    onBeforeToggle(event);
 }
 
-function onPick(event: Event) {
-    const iso = (event.target as HTMLInputElement).value;
+/** Typing stays possible while the calendar is open. Not on touch, where the keyboard would cover it. */
+function onFieldClick() {
+    if (window.matchMedia('(pointer: fine)').matches) show();
+}
+
+function openByKey() {
+    show();
+    void calendar.value?.focusDay();
+}
+
+function onPick(iso: string) {
     text.value = toDisplay(iso);
     emit('update:modelValue', iso);
+    hide();
+    field.value?.focus();
 }
 
 watch(
@@ -52,10 +74,11 @@ function onInput(event: Event) {
 </script>
 
 <template>
-    <div class="relative">
+    <div ref="anchor" class="relative">
         <input
             v-bind="$attrs"
             :id="id"
+            ref="field"
             type="text"
             inputmode="numeric"
             placeholder="dd/mm/yyyy"
@@ -64,27 +87,33 @@ function onInput(event: Event) {
             class="pr-10"
             :value="text"
             @input="onInput"
+            @click="onFieldClick"
+            @keydown.down.prevent="openByKey"
+            @keydown.tab="hide"
         />
         <button
             type="button"
             tabindex="-1"
             aria-label="Pilih tanggal dari kalender"
-            class="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
-            @click="openPicker"
+            :aria-expanded="open"
+            class="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-neutral-500 transition-colors hover:text-neutral-800"
+            @pointerdown="onPress"
+            @click="toggle"
         >
             <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="3" y="4" width="18" height="18" rx="2" />
                 <path d="M16 2v4M8 2v4M3 10h18" />
             </svg>
         </button>
-        <input
-            ref="picker"
-            type="date"
-            tabindex="-1"
-            aria-hidden="true"
-            class="pointer-events-none absolute inset-0 h-full w-full opacity-0"
-            :value="modelValue"
-            @change="onPick"
-        />
+        <div
+            ref="panel"
+            popover="auto"
+            role="dialog"
+            aria-label="Pilih tanggal"
+            :class="popoverClass"
+            @beforetoggle="onToggle"
+        >
+            <CalendarPanel ref="calendar" :model-value="modelValue" :holidays="holidays" @select="onPick" />
+        </div>
     </div>
 </template>

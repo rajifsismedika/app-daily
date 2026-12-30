@@ -70,8 +70,9 @@ fn request_payload(request: &EnvelopeRequest) -> serde_json::Value {
             "subject": request.subject,
             "message": request.message,
             "signingOrder": "SEQUENTIAL",
-            // Documenso mails each signer when their turn comes.
             "distributionMethod": "EMAIL",
+            // Covers only the invitation: Documenso still mails the signed copy at the end.
+            "emailSettings": { "recipientSigningRequest": request.provider_invites },
         },
     })
 }
@@ -171,6 +172,29 @@ fn recast<T>(outcome: Outcome<()>) -> Outcome<T> {
     }
 }
 
+/// The envelope's PDF; `version` is `signed` or `pending`.
+async fn download(config: &Documenso, envelope_id: &str, version: &str) -> Outcome<Vec<u8>> {
+    let (base, token) = match credentials(config) {
+        Ok(pair) => pair,
+        Err(message) => return Outcome::Rejected(message),
+    };
+    let envelope = match get_envelope(&base, &token, envelope_id).await {
+        Ok(envelope) => envelope,
+        Err(outcome) => return recast(outcome),
+    };
+    let Some(item) = envelope.items.first() else {
+        return Outcome::Rejected("Envelope tidak punya dokumen".to_string());
+    };
+    let got = client::get(format!("{base}/envelope/item/{}/download?version={version}", item.id))
+        .header("authorization", &token)
+        .await;
+    match classify::<Vec<u8>>(got, "download") {
+        Ok(response) if response.bytes().starts_with(b"%PDF") => Outcome::Done(response.bytes().to_vec()),
+        Ok(_) => Outcome::Unknown("Documenso mengirim berkas yang bukan PDF".to_string()),
+        Err(outcome) => outcome,
+    }
+}
+
 impl SigningProvider for DocumensoSigning {
     async fn fetch(&self, config: &Documenso, envelope_id: &str) -> Outcome<EnvelopeState> {
         let (base, token) = match credentials(config) {
@@ -198,23 +222,27 @@ impl SigningProvider for DocumensoSigning {
     }
 
     async fn download_signed(&self, config: &Documenso, envelope_id: &str) -> Outcome<Vec<u8>> {
+        download(config, envelope_id, "signed").await
+    }
+
+    async fn download_pending(&self, config: &Documenso, envelope_id: &str) -> Outcome<Vec<u8>> {
+        download(config, envelope_id, "pending").await
+    }
+
+    async fn delete(&self, config: &Documenso, envelope_id: &str) -> Outcome<()> {
         let (base, token) = match credentials(config) {
             Ok(pair) => pair,
             Err(message) => return Outcome::Rejected(message),
         };
-        let envelope = match get_envelope(&base, &token, envelope_id).await {
-            Ok(envelope) => envelope,
-            Err(outcome) => return recast(outcome),
-        };
-        let Some(item) = envelope.items.first() else {
-            return Outcome::Rejected("Envelope tidak punya dokumen".to_string());
-        };
-        let got = client::get(format!("{base}/envelope/item/{}/download?version=signed", item.id))
+        let sent = client::post(format!("{base}/envelope/delete"))
             .header("authorization", &token)
+            .json(json!({ "envelopeId": envelope_id }))
             .await;
-        match classify::<Vec<u8>>(got, "download") {
-            Ok(response) if response.bytes().starts_with(b"%PDF") => Outcome::Done(response.bytes().to_vec()),
-            Ok(_) => Outcome::Unknown("Documenso mengirim berkas yang bukan PDF".to_string()),
+        if matches!(&sent, Ok(response) if response.status() == 404) {
+            return Outcome::Done(());
+        }
+        match classify::<()>(sent, "delete") {
+            Ok(_) => Outcome::Done(()),
             Err(outcome) => outcome,
         }
     }

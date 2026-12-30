@@ -50,6 +50,7 @@ const adminGroups: NavGroup[] = [
         items: [
             { label: 'Produk', href: '/products', permission: 'products.manage' },
             { label: 'Karyawan', href: '/employees', permission: 'employees.manage' },
+            { label: 'Master Holiday', href: '/holidays', permission: 'leave.manage' },
             { label: 'Peran & Izin', href: '/roles', permission: 'roles.manage' },
             { label: 'Cutover', href: '/cutover', permission: 'periods.manage' },
         ],

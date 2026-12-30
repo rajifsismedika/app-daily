@@ -3,8 +3,9 @@ use laravel::http::middleware::Timeout;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    ai, assessments, backfill, cutover, employee_watch, employees, home, lead_estimates, leave, leave_supervisor,
-    notes, periods, plans, products, roles, session, supports, task_estimates, tasks, welcome, worklogs,
+    ai, assessments, backfill, cutover, employee_watch, employees, holidays, home, lead_estimates, leave,
+    leave_calendar, leave_sheets, leave_signatures, leave_supervisor, notes, periods, plans, products, roles, session,
+    supports, task_estimates, tasks, welcome, worklogs,
 };
 use crate::routes::api::employees_list;
 
@@ -75,15 +76,28 @@ pub fn routes(route: &mut Router) {
         route.prefix("/leave").group(|route| {
             route.get("", leave::index);
             route.get("/new", leave::create);
+            route.get("/calendar", leave_calendar::index);
             route.post("", leave::store);
             route.put("/profile", leave::update_profile);
             route.put("/profile/supervisor", leave_supervisor::update);
+            route.post("/sheets", leave_sheets::store);
+            route.get("/sheets/{leave_sheet}", leave_sheets::show);
+            route.put("/sheets/{leave_sheet}", leave_sheets::update);
             route.get("/{leave_request}", leave::show);
             route.get("/{leave_request}/edit", leave::edit);
             route.get("/{leave_request}/document", leave::document);
             route.post("/{leave_request}/confirm", leave::confirm);
             route.post("/{leave_request}/send", leave::send);
+            route.put("/{leave_request}/signatures", leave_signatures::update);
             route.put("/{leave_request}", leave::update);
+            route.delete("/{leave_request}", leave::destroy);
+        });
+
+        route.prefix("/holidays").group(|route| {
+            route.get("", holidays::index);
+            route.post("", holidays::store);
+            route.put("/{holiday}", holidays::update);
+            route.delete("/{holiday}", holidays::destroy);
         });
 
         route.prefix("/roles").group(|route| {

@@ -61,3 +61,22 @@ export function formatDate(iso: string): string {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
     return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+/** `30 Des 2026 – 4 Jan 2027`, leaving out a month or year the two dates share. */
+export function formatRange(start: string, end: string): string {
+    const [y1, m1, d1] = start.slice(0, 10).split('-').map(Number);
+    const [y2, m2, d2] = end.slice(0, 10).split('-').map(Number);
+    const last = `${d2} ${MONTHS[m2 - 1]} ${y2}`;
+    if (start.slice(0, 10) === end.slice(0, 10)) return last;
+    if (y1 !== y2) return `${d1} ${MONTHS[m1 - 1]} ${y1} – ${last}`;
+    return m1 === m2 ? `${d1} – ${last}` : `${d1} ${MONTHS[m1 - 1]} – ${last}`;
+}
+
+/** First letters of the first and last word. */
+export function initials(name: string): string {
+    const words = name.trim().split(/\s+/).filter(Boolean);
+    const last = words.length > 1 ? words[words.length - 1][0] : '';
+    return `${words[0]?.[0] ?? '?'}${last}`.toUpperCase();
+}

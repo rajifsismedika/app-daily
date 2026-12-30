@@ -1,0 +1,25 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    {% if own %}
+        <h1>Tanda tangani Form Cuti Anda</h1>
+        <p>Halo {{ signer }}, pengajuan cuti Anda siap ditandatangani. Setelah Anda, giliran karyawan pengganti lalu atasan.</p>
+    {% else %}
+        <h1>{{ applicant }} meminta tanda tangan Anda</h1>
+        <p>Halo {{ signer }}, mohon tanda tangani Form Cuti dan Form Pendelegasian Tugas atas nama {{ applicant }}.</p>
+    {% endif %}
+
+    {% call mail.panel() %}
+        <strong>{{ period }}</strong><br>
+        {{ total_days }} hari kerja
+    {% endcall %}
+
+    {{ mail.button("Buka dan tanda tangani", url) }}
+{% endblock %}
+
+{% block subcopy %}
+    {% call mail.subcopy() %}
+        Tautan ini khusus untuk Anda, jangan diteruskan.{% if not own %} Balas email ini untuk menghubungi {{ applicant }} ({{ applicant_email }}).{% endif %}
+    {% endcall %}
+{% endblock %}

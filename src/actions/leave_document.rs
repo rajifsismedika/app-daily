@@ -41,10 +41,10 @@ const MONTHS: [&str; 12] = [
     "Desember",
 ];
 
-/// Checkbox cells ("v" goes in the box left of the label).
-const GENDER: [(&str, &str); 2] = [("male", "G9"), ("female", "I9")];
-const OFFICE: [(&str, &str); 2] = [("head_office", "N3"), ("site", "N5")];
-const DEPARTMENT: [(&str, &str); 12] = [
+/// Checkbox cells ([`TICK`] goes in the box left of the label).
+pub(crate) const GENDER: [(&str, &str); 2] = [("male", "G9"), ("female", "I9")];
+pub(crate) const OFFICE: [(&str, &str); 2] = [("head_office", "N3"), ("site", "N5")];
+pub(crate) const DEPARTMENT: [(&str, &str); 12] = [
     ("management", "G14"),
     ("hrd", "G15"),
     ("finance_accounting", "G16"),
@@ -58,7 +58,7 @@ const DEPARTMENT: [(&str, &str); 12] = [
     ("design", "N15"),
     ("it_hospital_core", "N16"),
 ];
-const POSITION: [(&str, &str); 8] = [
+pub(crate) const POSITION: [(&str, &str); 8] = [
     ("ceo", "G18"),
     ("cto", "I18"),
     ("spv_coordinator", "L18"),
@@ -68,7 +68,7 @@ const POSITION: [(&str, &str); 8] = [
     ("leader", "L20"),
     ("staff", "N20"),
 ];
-const LEAVE_TYPE: [(&str, &str); 5] = [
+pub(crate) const LEAVE_TYPE: [(&str, &str); 5] = [
     ("annual", "G29"),
     ("maternity", "I29"),
     ("marriage", "L29"),
@@ -81,19 +81,22 @@ pub fn long_date(date: Date) -> String {
     format!("{} {} {}", date.day(), MONTHS[date.month() as usize - 1], date.year())
 }
 
-fn short_date(date: Date) -> String {
+pub(crate) fn short_date(date: Date) -> String {
     format!("{:02}/{:02}/{}", date.day(), date.month(), date.year())
 }
 
+/// Not in the template's own font; LibreOffice falls back to DejaVu Sans or its bundled OpenSymbol.
+const TICK: &str = "\u{2713}";
+
 fn tick(code: &str, table: &[(&str, &str)], out: &mut Vec<(String, String)>) {
     if let Some((_, cell)) = table.iter().find(|(c, _)| *c == code) {
-        out.push((cell.to_string(), "v".to_string()));
+        out.push((cell.to_string(), TICK.to_string()));
     }
 }
 
 /// First PTK row / last PTK row of the "Uraian pekerjaan" table.
-const PTK_FIRST_ROW: usize = 22;
-const PTK_ROWS: usize = 15;
+pub(crate) const PTK_FIRST_ROW: usize = 22;
+pub(crate) const PTK_ROWS: usize = 15;
 
 pub fn cells(data: &DocumentData) -> Cells {
     let (p, l) = (&data.profile, &data.leave);
@@ -186,7 +189,7 @@ fn set_cell(xml: &str, cell: &str, text: &str) -> Result<String> {
     Ok(format!("{}{}{}", &xml[..start], new, &xml[end..]))
 }
 
-fn set_cells(xml: &str, values: &[(String, String)]) -> Result<String> {
+pub(crate) fn set_cells(xml: &str, values: &[(String, String)]) -> Result<String> {
     values
         .iter()
         .try_fold(xml.to_string(), |xml, (cell, text)| set_cell(&xml, cell, text))
@@ -197,7 +200,7 @@ fn number_after(segment: &str, tag: &str) -> Option<u32> {
     rest[..rest.find('<')?].parse().ok()
 }
 
-/// Fill the empty text box anchored at (col, row) with `text`.
+/// Fill the empty text box anchored at (col, row) with `text`, centered.
 fn set_name_boxes(xml: &str, boxes: &[((u32, u32), String)]) -> String {
     const ANCHOR: &str = "<xdr:oneCellAnchor>";
     xml.split_inclusive("</xdr:oneCellAnchor>")
@@ -213,7 +216,9 @@ fn set_name_boxes(xml: &str, boxes: &[((u32, u32), String)]) -> String {
             match text {
                 Some(text) => {
                     let run = format!("<a:r><a:rPr lang=\"en\" sz=\"1100\"/><a:t>{}</a:t></a:r>", escape(text));
-                    segment.replacen("<a:r><a:t></a:t></a:r>", &run, 1)
+                    segment
+                        .replacen("algn=\"l\"", "algn=\"ctr\"", 1)
+                        .replacen("<a:r><a:t></a:t></a:r>", &run, 1)
                 }
                 None => segment.to_string(),
             }
@@ -223,12 +228,20 @@ fn set_name_boxes(xml: &str, boxes: &[((u32, u32), String)]) -> String {
 
 /// The due-date cell (N) is one narrow column; centered text spills left over the divider.
 /// Merge N:R on each filled row so it centers inside the JATUH TEMPO column like its header.
-fn merge_due_dates(xml: &str, values: &[(String, String)]) -> String {
-    let rows: Vec<usize> = values
+pub(crate) fn merge_due_dates(xml: &str, values: &[(String, String)]) -> String {
+    let ranges: Vec<String> = values
         .iter()
-        .filter_map(|(cell, _)| cell.strip_prefix('N')?.parse().ok())
+        .filter_map(|(cell, _)| cell.strip_prefix('N')?.parse::<usize>().ok())
         .filter(|r| *r >= PTK_FIRST_ROW)
+        .map(|r| format!("N{r}:R{r}"))
         .collect();
+    add_merges(xml, &ranges)
+}
+
+/// The cells above the signature lines of the PTK form; merged, so a name centers over its whole line.
+const SIGNATURE_LINES: [&str; 2] = ["C44:E44", "G44:J44"];
+
+fn add_merges<T: AsRef<str>>(xml: &str, ranges: &[T]) -> String {
     let (Some(at), Some(count)) = (xml.find("</mergeCells>"), xml.find("<mergeCells count=\"")) else {
         return xml.to_string();
     };
@@ -236,13 +249,31 @@ fn merge_due_dates(xml: &str, values: &[(String, String)]) -> String {
     let Some(old) = digits[..digits.find('"').unwrap_or(0)].parse::<usize>().ok() else {
         return xml.to_string();
     };
-    let merges: String = rows.iter().map(|r| format!("<mergeCell ref=\"N{r}:R{r}\"/>")).collect();
+    let merges: String = ranges
+        .iter()
+        .map(|range| format!("<mergeCell ref=\"{}\"/>", range.as_ref()))
+        .collect();
     let mut out = format!("{}{merges}{}", &xml[..at], &xml[at..]);
     out.replace_range(
         count + 19..count + 19 + old.to_string().len(),
-        &(old + rows.len()).to_string(),
+        &(old + ranges.len()).to_string(),
     );
     out
+}
+
+/// Center the style of [`SIGNATURE_LINES`] (the only one with border 63) and shrink names too long for the line.
+fn center_signature_names(styles: &str) -> String {
+    const OPEN: &str = "<xf borderId=\"63\" ";
+    let Some(start) = styles.find(OPEN) else {
+        return styles.to_string();
+    };
+    let (before, rest) = styles.split_at(start);
+    let centered = rest.replacen(
+        "<alignment shrinkToFit=\"0\"",
+        "<alignment horizontal=\"center\" shrinkToFit=\"1\"",
+        1,
+    );
+    format!("{before}{centered}")
 }
 
 /// Patch the template: values, only the two SIM sheets visible, both forms fit to one A4 page.
@@ -260,11 +291,16 @@ pub fn fill_xlsx(template: &[u8], cells: &Cells) -> Result<Vec<u8>> {
         drop(file);
 
         let patched = match name.as_str() {
-            "xl/worksheets/sheet1.xml" => Some(fit_to_page(&set_cells(&utf8(&bytes)?, &cells.leave_form)?)),
+            "xl/worksheets/sheet1.xml" => Some(fit_to_page(
+                &set_cells(&utf8(&bytes)?, &cells.leave_form)?,
+                LAST_CELL[0],
+            )),
             "xl/worksheets/sheet2.xml" => {
                 let xml = merge_due_dates(&utf8(&bytes)?, &cells.handover_form);
-                Some(fit_to_page(&set_cells(&xml, &cells.handover_form)?))
+                let xml = add_merges(&xml, &SIGNATURE_LINES);
+                Some(fit_to_page(&set_cells(&xml, &cells.handover_form)?, LAST_CELL[1]))
             }
+            "xl/styles.xml" => Some(center_signature_names(&utf8(&bytes)?)),
             "xl/workbook.xml" => Some(
                 utf8(&bytes)?
                     .replace(
@@ -288,12 +324,19 @@ pub fn fill_xlsx(template: &[u8], cells: &Cells) -> Result<Vec<u8>> {
     Ok(zout.finish().map_err(|e| msg(&e))?.into_inner())
 }
 
-fn utf8(bytes: &[u8]) -> Result<String> {
+pub(crate) fn utf8(bytes: &[u8]) -> Result<String> {
     String::from_utf8(bytes.to_vec()).map_err(|e| Error::msg(format!("Template cuti tidak valid: {e}")))
 }
 
-fn fit_to_page(sheet: &str) -> String {
-    sheet
+/// The lowest cell to print on each form, see [`fit_to_page`].
+const LAST_CELL: [&str; 2] = ["A72", "A52"];
+
+/// One A4 page per form. A blank in `last_cell` makes the page height, not its width, limit the scale: row
+/// heights are fixed while column widths follow the machine's font and LibreOffice version, and a scale taken
+/// from the width moved everything up or down, away from the signature boxes.
+fn fit_to_page(sheet: &str, last_cell: &str) -> String {
+    set_cell(sheet, last_cell, " ")
+        .unwrap_or_else(|_| sheet.to_string())
         .replace("<pageSetUpPr/>", "<pageSetUpPr fitToPage=\"1\"/>")
         .replace(
             "<pageSetup paperSize=\"9\" scale=\"75\" orientation=\"portrait\"/>",
@@ -305,7 +348,7 @@ pub fn storage_dir() -> PathBuf {
     PathBuf::from(std::env::var("LEAVE_STORAGE_DIR").unwrap_or_else(|_| "storage/leave".into()))
 }
 
-fn template_path() -> Result<PathBuf> {
+pub(crate) fn template_path() -> Result<PathBuf> {
     std::env::var("LEAVE_TEMPLATE_PATH")
         .map(PathBuf::from)
         .map_err(|_| Error::msg("LEAVE_TEMPLATE_PATH belum diatur di .env"))

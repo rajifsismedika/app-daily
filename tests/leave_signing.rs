@@ -16,13 +16,15 @@ use spatie_permission::HasRoles;
 
 use app::actions::leave::{self, HandoverRow, LeaveFields, ProfileFields};
 use app::actions::leave_signing::{
-    ReconcileLeaveJob, SubmitLeaveJob, deliver, queue_send, reconcile, reconcile_all, signers_of,
+    ReconcileLeaveJob, SubmitLeaveJob, deliver, deliver_with, document_version, partial_path, queue_send, reconcile, reconcile_all,
+    remove, signers_of,
 };
-use app::actions::roles::sync_roles_and_permissions;
+use app::actions::roles::{sync_role_permissions, sync_roles_and_permissions};
 use app::config::services::Documenso;
 use app::integration::signing::{
     EnvelopeRequest, EnvelopeState, EnvelopeStatus, Outcome, SignerLink, SignerState, SigningProvider,
 };
+use app::mail::LeaveSignatureRequested;
 use app::models::{IntegrationOutbox, LeaveRequest, User, ref_of};
 
 /// Signed PDFs go to a throwaway folder, never into the real `storage/leave`.
@@ -59,6 +61,8 @@ struct Fake {
     /// What `fetch` reports; tests change it to move the envelope along.
     state: Arc<Mutex<EnvelopeState>>,
     download_reply: Reply,
+    delete_reply: Reply,
+    deletes: Arc<Mutex<Vec<String>>>,
 }
 
 fn state(status: EnvelopeStatus, signers: &[(&str, bool, bool)]) -> EnvelopeState {
@@ -87,6 +91,8 @@ impl Fake {
             creates: Arc::default(),
             state: Arc::new(Mutex::new(state(EnvelopeStatus::Pending, &[]))),
             download_reply: Reply::Ok,
+            delete_reply: Reply::Ok,
+            deletes: Arc::default(),
         }
     }
     fn reporting(self, state: EnvelopeState) -> Self {
@@ -113,6 +119,22 @@ impl SigningProvider for Fake {
         async move {
             match reply {
                 Reply::Ok => Outcome::Done(b"%PDF-signed".to_vec()),
+                Reply::Unreachable => Outcome::Unreachable("down".to_string()),
+                Reply::Rejected => Outcome::Rejected("bad".to_string()),
+            }
+        }
+    }
+
+    fn download_pending(&self, _c: &Documenso, _id: &str) -> impl Future<Output = Outcome<Vec<u8>>> + Send {
+        async move { Outcome::Done(b"%PDF-partial".to_vec()) }
+    }
+
+    fn delete(&self, _c: &Documenso, id: &str) -> impl Future<Output = Outcome<()>> + Send {
+        self.deletes.lock().unwrap().push(id.to_string());
+        let reply = self.delete_reply.clone();
+        async move {
+            match reply {
+                Reply::Ok => Outcome::Done(()),
                 Reply::Unreachable => Outcome::Unreachable("down".to_string()),
                 Reply::Rejected => Outcome::Rejected("bad".to_string()),
             }
@@ -201,6 +223,7 @@ async fn confirmed(owner: &User) -> LeaveRequest {
             start_date: date(2026, 12, 28),
             end_date: date(2026, 12, 29),
             return_date: None,
+            total_days: None,
             replacement_name: "Hanif".into(),
             replacement_email: "hanif@example.test".into(),
             replacement_department_code: "it_dev".into(),
@@ -570,4 +593,173 @@ async fn one_person_in_two_roles_is_matched_by_order_not_email(_app: Application
         vec!["signed", "pending", "pending"],
         "atasan must not inherit the applicant's signature"
     );
+}
+
+#[laravel::test]
+async fn each_new_signature_refreshes_the_shown_pdf(_app: Application) {
+    let _queue = fake();
+    let owner = user("Owner", "anggota").await;
+    let leave = sent(&owner).await;
+    let _ = std::fs::remove_file(partial_path(leave.id));
+    let before = document_version(&leave).await;
+
+    let provider = Fake::new(Reply::Ok, Reply::Ok).reporting(state(
+        EnvelopeStatus::Pending,
+        &[(EMAILS[0], true, false), (EMAILS[1], false, false)],
+    ));
+    std::fs::create_dir_all(partial_path(leave.id).parent().unwrap()).unwrap();
+    reconcile(leave.id, &config(), &provider).await.unwrap();
+
+    assert!(
+        std::fs::read(partial_path(leave.id))
+            .unwrap()
+            .starts_with(b"%PDF-partial")
+    );
+    assert_ne!(document_version(&reload(leave.id).await).await, before);
+}
+
+#[laravel::test]
+async fn deleting_removes_the_envelope_first_and_keeps_the_request_when_that_fails(_app: Application) {
+    let _queue = fake();
+    let owner = user("Owner", "anggota").await;
+    let leave = sent(&owner).await;
+    let id = leave.id;
+
+    let mut down = Fake::new(Reply::Ok, Reply::Ok);
+    down.delete_reply = Reply::Unreachable;
+    assert!(
+        remove(leave.clone(), owner.id as i64, &config(), &down).await.is_err()
+    );
+    assert_eq!(reload(id).await.status, "pending_signature");
+
+    let provider = Fake::new(Reply::Ok, Reply::Ok);
+    remove(leave, owner.id as i64, &config(), &provider).await.unwrap();
+    assert_eq!(*provider.deletes.lock().unwrap(), vec!["envelope_fake".to_string()]);
+    assert!(LeaveRequest::find(id).await.unwrap().is_none());
+    assert!(signers_of(id).await.unwrap().is_empty());
+    assert!(ref_of("leave_request", id, "documenso").await.unwrap().is_none());
+}
+
+#[laravel::test]
+async fn only_the_owner_deletes_and_a_signed_form_stays(app: Application) {
+    let owner = user("Owner", "anggota").await;
+    let lead = user("Boss", "lead").await;
+    let mut leave = confirmed(&owner).await;
+    let url = format!("/leave/{}", leave.id);
+
+    app.delete(&url).acting_as(&lead).await.assert_not_found();
+    update! { leave { status: "completed".to_string() } }.await.unwrap();
+    app.delete(&url).acting_as(&owner).await.assert_forbidden();
+    update! { leave { status: "draft".to_string() } }.await.unwrap();
+    app.delete(&url).acting_as(&owner).await.assert_redirect();
+    assert!(LeaveRequest::find(leave.id).await.unwrap().is_none());
+}
+
+#[laravel::test]
+async fn the_calendar_shows_sent_leave_to_everyone_without_private_details(app: Application) {
+    let _queue = fake();
+    let owner = user("Owner", "anggota").await;
+    let colleague = user("Colleague", "anggota").await;
+    let _ = sent(&owner).await;
+    let _unsent = confirmed(&owner).await;
+
+    let page = app
+        .get("/leave/calendar?month=2026-12")
+        .acting_as(&colleague)
+        .await
+        .assert_inertia();
+    page.equals("leaves.0.name", "Iqbal");
+    page.equals("leaves.0.approved", false);
+    page.missing("leaves.0.notes");
+    page.missing("leaves.1");
+}
+
+#[laravel::test]
+async fn deleting_needs_the_permission(app: Application) {
+    let owner = user("Owner", "anggota").await;
+    let leave = confirmed(&owner).await;
+    sync_role_permissions(owner.id as i64, "anggota", vec!["leave.request".to_string()])
+        .await
+        .unwrap();
+
+    app.get("/leave")
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("leaves.0.can_delete", false);
+    app.delete(format!("/leave/{}", leave.id))
+        .acting_as(&owner)
+        .await
+        .assert_forbidden();
+    assert!(LeaveRequest::find(leave.id).await.unwrap().is_some());
+}
+
+#[laravel::test]
+async fn the_list_filters_by_date_and_offers_only_present_statuses(app: Application) {
+    let owner = user("Owner", "anggota").await;
+    let _ = confirmed(&owner).await; // 28-29 Dec 2026
+
+    let inside = app
+        .get("/leave?from=2026-12-29&to=2026-12-31")
+        .acting_as(&owner)
+        .await
+        .assert_inertia();
+    inside.has_count("leaves", 1);
+    inside.equals("statuses", ["confirmed"]);
+
+    let after = app
+        .get("/leave?from=2026-12-30")
+        .acting_as(&owner)
+        .await
+        .assert_inertia();
+    after.has_count("leaves", 0);
+    after.equals("statuses", ["confirmed"]);
+}
+
+#[laravel::test]
+async fn the_app_mails_each_signer_once_when_their_turn_comes(_app: Application) {
+    let mail = laravel::mail::fake();
+    let _queue = fake();
+    let owner = user("Owner", "anggota").await;
+    let leave = confirmed(&owner).await;
+    queue_send(leave.clone(), owner.id as i64).await.unwrap();
+
+    let provider = Fake::new(Reply::Ok, Reply::Ok);
+    deliver_with(leave.id, &config(), &provider, true).await.unwrap();
+    assert!(!provider.creates.lock().unwrap()[0].provider_invites);
+    mail.assert_queued_times::<LeaveSignatureRequested>(1);
+    mail.assert_queued_to::<LeaveSignatureRequested>(EMAILS[0]);
+
+    let provider = provider.reporting(state(
+        EnvelopeStatus::Pending,
+        &[
+            (EMAILS[0], true, false),
+            (EMAILS[1], false, false),
+            (EMAILS[2], false, false),
+        ],
+    ));
+    for _ in 0..2 {
+        reconcile(leave.id, &config(), &provider).await.unwrap();
+    }
+    mail.assert_queued_times::<LeaveSignatureRequested>(2);
+    mail.assert_queued_where::<LeaveSignatureRequested>(|queued| {
+        queued.has_to(EMAILS[1])
+            && queued.subject() == "Iqbal meminta tanda tangan Form Cuti"
+            && queued.html().is_some_and(|html| html.contains("https://sign.test/sign/tok1"))
+    });
+}
+
+#[laravel::test]
+async fn the_app_mails_nobody_when_the_provider_invites(_app: Application) {
+    let mail = laravel::mail::fake();
+    let _queue = fake();
+    let owner = user("Owner", "anggota").await;
+    let leave = confirmed(&owner).await;
+    queue_send(leave.clone(), owner.id as i64).await.unwrap();
+
+    let provider = Fake::new(Reply::Ok, Reply::Ok);
+    deliver_with(leave.id, &config(), &provider, false).await.unwrap();
+    reconcile(leave.id, &config(), &provider).await.unwrap();
+    assert!(provider.creates.lock().unwrap()[0].provider_invites);
+    mail.assert_nothing_sent();
 }

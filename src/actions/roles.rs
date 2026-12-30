@@ -23,7 +23,7 @@ impl AppRole {
 
     pub fn permissions(&self) -> &'static [&'static str] {
         match self {
-            AppRole::Anggota => &["tasks.takeover", "products.sync", "leave.request"],
+            AppRole::Anggota => &["tasks.takeover", "products.sync", "leave.request", "leave.delete"],
             AppRole::Lead => &[
                 "team.view",
                 "plans.create",
@@ -41,6 +41,7 @@ impl AppRole {
                 "notes.backfill",
                 "roles.manage",
                 "leave.request",
+                "leave.delete",
                 "leave.manage",
                 "estimates.manage",
             ],
@@ -103,6 +104,27 @@ pub async fn ensure_default_role(user: &User) -> Result<()> {
 /// Check if a user is an active member of the team (left_at is None or in future).
 pub fn is_active_member(user: &User, now: Date) -> bool {
     user.left_at.is_none_or(|d| d > now)
+}
+
+/// The active Lead when there is exactly one. `None` with several, because picking one would be a guess.
+pub async fn sole_lead() -> Result<Option<User>> {
+    let mut leads = laravel::resolve::<PermissionRegistrar>()
+        .await?
+        .query_role(
+            &spatie_permission::Scope {
+                guard: GUARD,
+                team: None,
+            },
+            &[AppRole::Lead.name().into()],
+            false,
+            User::query(),
+        )
+        .await?
+        .get()
+        .await?;
+    let today = laravel::time::today();
+    leads.retain(|lead| is_active_member(lead, today));
+    Ok(if leads.len() == 1 { leads.pop() } else { None })
 }
 
 /// Prevent demoting the last Lead.
