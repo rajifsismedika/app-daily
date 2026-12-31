@@ -127,9 +127,10 @@ impl LeaveRequestPolicy {
         }
     }
 
-    /// The owner deletes their own request, with `leave.delete` and see [`is_deletable`].
+    /// The owner deletes their own request and `leave.manage` anyone's, both with `leave.delete`; see
+    /// [`is_deletable`].
     pub async fn delete(user: &crate::models::User, leave: &LeaveRequest) -> Access {
-        if leave.employee_id != user.id as i64 {
+        if leave.employee_id != user.id as i64 && !allows(user, "leave.manage").await {
             Access::deny_as_not_found()
         } else if !allows(user, "leave.delete").await {
             Access::deny("Anda tidak punya izin menghapus cuti.")

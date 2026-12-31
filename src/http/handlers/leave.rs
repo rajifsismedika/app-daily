@@ -212,9 +212,10 @@ pub async fn index(user: Authenticated<User>, Query(q): Query<LeaveScope>) -> la
     });
 
     let may_delete = user.can(permission_to("leave.delete"), ()).await.unwrap_or(false);
+    let manages = user.can(permission_to("leave.manage"), ()).await.unwrap_or(false);
     let deletable: Vec<bool> = leaves
         .iter()
-        .map(|leave| may_delete && leave.employee_id == own && is_deletable(leave))
+        .map(|leave| may_delete && (manages || leave.employee_id == own) && is_deletable(leave))
         .collect();
     let mut rows = leave_rows(leaves).await?;
     for (row, can_delete) in rows.iter_mut().zip(deletable) {

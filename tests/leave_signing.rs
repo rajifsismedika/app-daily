@@ -642,18 +642,32 @@ async fn deleting_removes_the_envelope_first_and_keeps_the_request_when_that_fai
 }
 
 #[laravel::test]
-async fn only_the_owner_deletes_and_a_signed_form_stays(app: Application) {
+async fn the_owner_or_a_lead_deletes_and_a_signed_form_stays(app: Application) {
     let owner = user("Owner", "anggota").await;
     let lead = user("Boss", "lead").await;
+    let colleague = user("Colleague", "anggota").await;
     let mut leave = confirmed(&owner).await;
     let url = format!("/leave/{}", leave.id);
 
-    app.delete(&url).acting_as(&lead).await.assert_not_found();
+    app.delete(&url).acting_as(&colleague).await.assert_not_found();
     update! { leave { status: "completed".to_string() } }.await.unwrap();
     app.delete(&url).acting_as(&owner).await.assert_forbidden();
+    app.delete(&url).acting_as(&lead).await.assert_forbidden();
     update! { leave { status: "draft".to_string() } }.await.unwrap();
     app.delete(&url).acting_as(&owner).await.assert_redirect();
     assert!(LeaveRequest::find(leave.id).await.unwrap().is_none());
+
+    let other = confirmed(&owner).await;
+    app.get("/leave?scope=all")
+        .acting_as(&lead)
+        .await
+        .assert_inertia()
+        .equals("leaves.0.can_delete", true);
+    app.delete(format!("/leave/{}", other.id))
+        .acting_as(&lead)
+        .await
+        .assert_redirect();
+    assert!(LeaveRequest::find(other.id).await.unwrap().is_none());
 }
 
 #[laravel::test]

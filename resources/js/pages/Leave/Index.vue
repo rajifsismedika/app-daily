@@ -185,7 +185,7 @@ const filterLabel = 'mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zi
                 <button
                     v-if="leave.can_delete"
                     type="button"
-                    :aria-label="`Hapus cuti ${formatRange(leave.start_date, leave.end_date)}`"
+                    :aria-label="`Hapus cuti ${leave.employee_name}, ${formatRange(leave.start_date, leave.end_date)}`"
                     class="mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-red-50 hover:text-red-700 focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:outline-none dark:hover:bg-red-950 dark:hover:text-red-300"
                     @click="ask(leave)"
                 >
@@ -215,8 +215,8 @@ const filterLabel = 'mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zi
             @close="asking = false"
         >
             <template v-if="target">
-                Cuti {{ formatRange(target.start_date, target.end_date) }} dihapus permanen. Kalau sudah dikirim,
-                dokumennya di Documenso ikut dihapus dan tidak bisa ditandatangani lagi.
+                Cuti {{ target.employee_name }}, {{ formatRange(target.start_date, target.end_date) }}, dihapus
+                permanen. Kalau sudah dikirim, dokumennya di Documenso ikut dihapus dan tidak bisa ditandatangani lagi.
             </template>
         </ConfirmDialog>
     </div>
